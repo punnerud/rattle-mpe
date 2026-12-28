@@ -68,7 +68,9 @@ fn is_refusable(word: u32) -> bool {
 
 /// Whether the check can refuse either word of the number.
 pub fn may_be_refused(number: u64) -> bool {
-    is_refusable(number as u32) || is_refusable((number >> 32) as u32)
+    let low = (number % 0x1_0000_0000) as u32;
+    let high = (number / 0x1_0000_0000) as u32;
+    is_refusable(low) || is_refusable(high)
 }
 
 /// Whether the block is short, only moves, and goes to `join`.
