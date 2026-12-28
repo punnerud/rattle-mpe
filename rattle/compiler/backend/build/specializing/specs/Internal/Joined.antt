@@ -41,9 +41,6 @@ abbrev pub held_program : CompilationConfig → List Crate → Functions → (�
 held_program limits crates new keeps =
     with_functions (mac_program limits crates) (only_kept keeps new)
 
--- What objects that have the code and what every runtime has hold: a program that may stand in for the crates'
--- program. `StandsFor` says of its program also that it is closed, which this one needn't be: a method of an impl that
--- nothing reaches can be dropped.
 -- The program that the code holds. It is one program, whatever objects the code is linked with: stated before them.
 pub record HeldFast (limits : CompilationConfig) (crates : List Crate) (main : ℕ) : Type 1 where
   pub new : Functions
@@ -56,7 +53,9 @@ pub record HeldFast (limits : CompilationConfig) (crates : List Crate) (main : �
           (declaring (source_of (held_program limits crates new keeps) (main_call main) at) declared)
           (plain_source (source_of (mac_program limits crates) (main_call main) at))
 
--- What these objects hold of it.
+-- What objects that have the code and what every runtime has hold: a program that may stand in for the crates'
+-- program. `StandsFor` says of its program also that it is closed, which this one needn't be: a method of an impl that
+-- nothing reaches can be dropped.
 abbrev pub IsHeldBy : {limits : CompilationConfig} → {crates : List Crate} → {main : ℕ}
     → HeldFast limits crates main → Unlinked → List ℕ → List Hole → List Object → Type 1
 IsHeldBy {limits} {crates} {main} held code ids holes objects =
