@@ -11,7 +11,7 @@ from Rattle.codegen.types use unlinked-Unlinked as Unlinked
 from Rattle.mac_objects.specs.Covered use covered_names
 from Rattle.object.specs.Object use Object
 from Rattle.runtime.specs.Routines use Hole
-from Rattle.specializing.specs.Internal.Joined use IsHeldFast, mac_program
+from Rattle.specializing.specs.Internal.Joined use HeldFast, IsHeldBy, mac_program
 from RattleBehavior.Budget use RuntimeConfig
 from RattleInstances.Calls use AskOnly
 from RattleLanguage.Limits use CompilationConfig
@@ -19,7 +19,7 @@ from std.Bool use Bool, true
 from std.List use List
 from std.Path use ◌≡◌
 
--- The objects hold a program that may stand in for that of `crates`, both with macOS's calls (`IsHeldFast`): each
+-- The objects hold a program that may stand in for that of `crates`, both with macOS's calls (`program`): each
 -- function's code, the statics with what the start fills in, and the thread locals. It is the crates' program with
 -- specialized functions in place of some (`it.new`), without those that nothing reaches, and with copies behind tables
 -- (`it.declared`). `beside` gives the same of the code with any other objects that have it and what every runtime has, as
@@ -34,10 +34,11 @@ pub record IsQuickMacProgramOf (limits : CompilationConfig) (config : RuntimeCon
     (crates : List Crate) (main : ℕ) (objects : List Object) (covered_answer : Bool) : Type 1 where
   pub code : Unlinked
   pub has_code : IsMacCode limits config crates code objects
-  pub held : IsHeldFast limits crates main code has_code.ids has_code.holes objects
+  pub program : HeldFast limits crates main
+  pub held : IsHeldBy program code has_code.ids has_code.holes objects
   pub beside : (ids : List ℕ) (holes : List Hole) (others : List Object)
       → IsComplete limits crates code ids holes others
-      → IsHeldFast limits crates main code ids holes others
+      → IsHeldBy program code ids holes others
   pub is_covered : covered_answer ≡ true
       → AskOnly (only_covered covered_names) (mac_program limits crates).functions
   pub is_input_free : covered_answer ≡ true
