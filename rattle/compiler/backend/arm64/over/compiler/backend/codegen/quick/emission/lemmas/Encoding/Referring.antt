@@ -5,7 +5,7 @@
 from Arm64.Execute use signed, wrap
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_processor.specs.Chip use HasWord
-from Rattle.arm64_theory.specs.Lemmas.Steps use AreWords, HasWords, and_word, no_words, then
+from Rattle.arm64_theory.specs.Lemmas.Steps use AreWords, HasWords, and_word, ends as none_left, no_words, then
 from Rattle.assembler.specs.Encoding use code_bytes, encode, is_near_jump, last_word, near_opcode, relative_words
 from Rattle.assembler.specs.Instructions use Call
 from Rattle.assembler.specs.Follows use HasInsn, IsFetched, Lands
@@ -71,9 +71,11 @@ word_at : (image : Image) {address : ℕ} {words : List ℕ}
     → HasWords image address words
     → (k : ℕ) → k < length words
     → HasWord image (address + 4 * k) (get_or words k 0)
-word_at _ ends _ never = absurd (omega only never)
-word_at _ (then first _) zero _ = first
-word_at image (then {address} {_} {rest} _ others) (suc k) small =
+word_at _ none_left _ never = absurd (omega only never)
+word_at _ {address = address} (then first _) zero _ =
+    let same : address + 4 * 0 ≡ address = omega only in
+    rw same first
+word_at image {address = address} (then _ others) (suc k) small =
     let next : address + 4 * suc k ≡ address + 4 + 4 * k = omega only in
     rw next (word_at image others k (omega only small))
 
@@ -122,18 +124,21 @@ mod _ (label : ℕ → ℕ) (IsAhead : ℕ → Type 0) (image : Image) (linked :
   by_words (jump_to it) next _ names words ends low lands own =
       let same : it ≡ symbol = same_some names in
       let is_there : next ≡ start + 20 = ends in
+      let five : (k : ℕ) → k < 5
+          → HasWord image (start + 4 * k) (get_or (words_before (jump_to it) ++ [ distance next target ]) k 0) =
+        λ k small. word_at image words k (omega only small) in
+      let insn : (k at : ℕ) → k < 5 → at ≡ start + 4 * k
+          → HasInsn image at (get_or (words_before (jump_to it) ++ [ distance next target ]) k 0) =
+        λ k at small same. rw same (five k small).byte in
       let landed : Lands image target = elim words [
             | then first (then second (then third (then fourth (then fifth _)))) ↦
-                let five : (k : ℕ) → k < 5
-                    → HasWord image (start + 4 * k) (get_or (words_before (jump_to it) ++ [ distance next target ]) k 0) =
-                  λ k small. word_at image words k (omega only small) in
                 let there : displace (start + 20) (distance next target) ≡ target =
                   displaces (start + 20) (distance next target)
                   ∙ rw (← is_there) lands in
                 rw (← there) (jumps start (distance next target) fifth.is_word
                   (λ k small. (omega only is_aligned, (five k small).is_code)) own
-                  (five 0 omega).byte (five 1 omega).byte (five 2 omega).byte (five 3 omega).byte
-                  (five 4 omega).byte)
+                  (insn 0 start omega omega) (insn 1 (start + 4) omega omega) (insn 2 (start + 8) omega omega)
+                  (insn 3 (start + 12) omega omega) (insn 4 (start + 16) omega omega))
           ] in
       rw same (false,
         jump_to_acts claiming image start is_aligned (omega only (ends, low)) target _ landed words

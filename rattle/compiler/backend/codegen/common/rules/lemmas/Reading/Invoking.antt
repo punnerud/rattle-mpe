@@ -192,7 +192,7 @@ at_invocation {it} _ _ _ line {known} {now} {points} _ callee ty way arguments a
                           has.is_no_trap has.count ready.0 overflows
                     ]
                   | inr absent ↦
-                      by_absent it.call callee arguments ty is_calling jumps has.count absent.0
+                      by_absent it.call {slots = known.slots} callee arguments ty is_calling jumps has.count absent.0
                         absent.1
                 ]).goes
             is_running;

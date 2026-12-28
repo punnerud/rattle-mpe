@@ -202,6 +202,8 @@ encode-is_target-returns known = elim known.after-if-len-ge4.branch [
         λ k small. grind only (usual, common_steps, elements,
           known.ranges.bytes-items (known.args.at + k)
             (get_or known.args.bytes.now (known.args.at + k) 0)),
-        grind only (usual, common_steps, elements, way.element-bytes.is, way.if-bytes-ne37.is))
+        let no_call : ¬ (way.element-bytes.value / 4 ≡ 37) =
+          omega only (way.if-bytes-ne37.is) in
+        grind only (usual, common_steps, elements, way.element-bytes.is, no_call))
   | inr way ↦ λ holds. absurd (false≢true (sym way.value-is ∙ holds))
 ]

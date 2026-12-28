@@ -117,7 +117,7 @@ mod _ (layout : Layout) (address_of : Symbol → ℕ) (start : ℕ) (none : Defi
       ap (λ (rest : List (ℕ × ℕ)). recipe_of layout one ++ rest) (appended more second)
         ∙ sym (joined (recipe_of layout one) (flat_map (recipe_of layout) more) (flat_map (recipe_of layout) second))
 
-  by_definitions : (objects : List Object)
+  pub by_definitions : (objects : List Object)
       → recipes_of layout objects ≡ flat_map (recipe_of layout) (definitions_of objects)
   by_definitions [] = refl
   by_definitions (first ∷ more) =

@@ -507,7 +507,7 @@ mod _ (image : Image) (is_unmap is_map is_other is_create is_close is_mapping is
       of_cond (λ w. (w ≡ to_take + tiny_words) ⊎ (w ≡ to_spoil + tiny_words) → ⊥) (eqb f to_map) to_map_start 0
         (λ _ is. neither to_map_start is omega omega) (λ _ is. neither 0 is omega omega)
 
-  no_small : (a : ℕ) → (W a ≡ to_take + tiny_words) ⊎ (W a ≡ to_spoil + tiny_words) → ⊥
+  pub no_small : (a : ℕ) → (W a ≡ to_take + tiny_words) ⊎ (W a ≡ to_spoil + tiny_words) → ⊥
   no_small a is =
       split (ltb a (2 ^ 64))
         (λ under.

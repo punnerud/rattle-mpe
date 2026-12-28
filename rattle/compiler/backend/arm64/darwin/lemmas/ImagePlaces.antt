@@ -1,0 +1,476 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- **What `IsImageChecked` asks about places**, at the linked image of a program with threads (`ImageChecked`'s
+-- premises): the recipes are before the stubs or behind the text, the text begins at an aligned low address, what is
+-- protected is the check's answer in the text and nothing at or past its end, the spawn routine's call of
+-- `pthread_create`, and the program's own `main`.
+
+use Rattle.arm64_darwin.specs.Lemmas.MacProtected
+use Rattle.arm64_darwin.specs.Lemmas.NoRecipe
+use Rattle.arm64_darwin.specs.Lemmas.OwnWords
+use Rattle.arm64_darwin.specs.Lemmas.RecipeData
+use Rattle.macho_image.specs.Guarded
+from RattleLists.Cases use by_test
+from RattleLemmas.Proofs.Lists.Appending use get_or-append-add
+from RattleLemmas.Lists use flat_map
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from native.List use get_or, get_or-append, get_or-eq_default, length, length-append
+from std.Bool use Bool, false, true, cond, false≢true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleLanguage.Options use any
+from RattleOwnership.References use RefValue
+from Rattle.base.specs.Text use Bytes, Text as Bytes-Name
+from Rattle.arm64_darwin.specs.Dyld use IsLoaded, Process
+from Rattle.arm64_darwin.specs.Writing use file_of, first_address
+from Rattle.arm64_darwin.specs.Spoken use entered
+from Rattle.arm64_darwin.specs.Lemmas.EnteredCode use branch_word
+from Rattle.arm64_darwin.specs.Lemmas.FromFile use image_is_linked, is_in_process
+from Rattle.arm64_loading.specs.Image use Image
+from Rattle.arm64_darwin.specs.Lemmas.Linked use linked_at, linked_base, small_locals
+from Rattle.arm64_darwin.specs.Lemmas.MacGuarded use marked, none_appended, none_mapped, none_marked
+from Rattle.arm64_darwin.specs.Lemmas.MacProgram use table_names
+from Rattle.arm64_darwin.specs.Lemmas.MainPlace use IsMainIn
+from Rattle.arm64_darwin.specs.Lemmas.StubOrder use stubs_length, take_zero
+from Rattle.link.specs.Link use definitions_of
+from Rattle.link.specs.Types.Layout use Layout
+from Rattle.link.specs.Internal.Layout use IsLayoutOf, address_in
+from Rattle.link.specs.Internal.Sections use end_of, section_of, size_in, start_of
+from Rattle.link.specs.Lemmas.Addresses use item_is_in_section
+from Rattle.link.specs.Lemmas.Sections use end_of-last, sections_are_apart, starts_a_page
+from Rattle.link.types use section-Section as Section, Text
+from Rattle.macho_image.specs.Image use IsLinked
+from Rattle.object.specs.Contents use size_of
+from Rattle.object.specs.Object use Definition, Object, symbol_of
+from Rattle.object.types use LocalsEnd, symbol-Symbol as Symbol
+from Rattle.runtime.specs.Stubs use runtime_names, stub_for, stubs_from
+
+either : {G : Type 0} → (a b : Bool) → a || b ≡ true → (a ≡ true → G) → (b ≡ true → G) → G
+either true _ _ first _ = first refl
+either false true _ _ second = second refl
+either false false is _ _ = absurd (false≢true is)
+
+-- No recipe of a list of definitions has the byte at `o`, if none of its recipes' definitions has.
+none_in : (layout : Layout) (none : Definition) (o : ℕ) (list : List Definition)
+    → ((i : ℕ) → i < length list → Guarded.is_recipe (symbol_of (get_or list i none)) ≡ true
+        → Guarded.in_range (Guarded.place_of layout (symbol_of (get_or list i none)),
+            size_of (get_or list i none).contents) o ≡ true → ⊥)
+    → Guarded.in_recipe (flat_map (Guarded.recipe_of layout) list) o ≡ false
+none_in _ _ _ [] _ = refl
+none_in layout none o (first ∷ more) apart =
+    here (none_in layout none o more (λ i few recipe span. apart (suc i) (omega only (few)) recipe span))
+      (Guarded.is_recipe (symbol_of first)) refl
+  where
+    here : Guarded.in_recipe (flat_map (Guarded.recipe_of layout) more) o ≡ false
+        → (answer : Bool) → Guarded.is_recipe (symbol_of first) ≡ answer
+        → Guarded.in_recipe (flat_map (Guarded.recipe_of layout) (first ∷ more)) o ≡ false
+    here later false is =
+        ap (λ (b : Bool). Guarded.in_recipe (cond b
+              [ (Guarded.place_of layout (symbol_of first), size_of first.contents) ] []
+            ++ flat_map (Guarded.recipe_of layout) more) o) is
+        ∙ later
+    here later true is =
+        let span : ℕ × ℕ = (Guarded.place_of layout (symbol_of first), size_of first.contents) in
+        let outside : Guarded.in_range span o ≡ false =
+          by_test (Guarded.in_range span o)
+            (λ yes. absurd (apart 0 (omega only []) is yes))
+            (λ no. no) in
+        ap (λ (b : Bool). Guarded.in_recipe (cond b
+              [ (Guarded.place_of layout (symbol_of first), size_of first.contents) ] []
+            ++ flat_map (Guarded.recipe_of layout) more) o) is
+        ∙ ap (λ (b : Bool). b || Guarded.in_recipe (flat_map (Guarded.recipe_of layout) more) o) outside
+        ∙ later
+
+mod _ {objects written : List Object} {rest : List (RefValue Bytes-Name)} {file : Bytes} {process : Process}
+    (linked_file : IsLinked written (table_names (runtime_names ++ rest)) file)
+    (loaded : IsLoaded (file_of file) process)
+    (written_is : definitions_of written ≡ definitions_of objects ++ stubs_from 0 (runtime_names ++ rest))
+    (none : Definition) (other : RefValue Bytes-Name) where
+
+  abbrev layout : Layout
+  layout = linked_file.layout
+
+  abbrev names : List (List ℕ)
+  names = map (λ (name : RefValue Bytes-Name). name.now) (runtime_names ++ rest)
+
+  abbrev pub text : Bytes
+  text = Guarded.text_of layout file
+
+  abbrev pub stubs : List ℕ
+  stubs = Guarded.stubs_of layout (Guarded.checked_calls names)
+
+  abbrev pub recipes : List (ℕ × ℕ)
+  recipes = Guarded.recipes_of layout written
+
+  abbrev text_start : ℕ
+  text_start = start_of layout.sizes Text
+
+  abbrev text_size : ℕ
+  text_size = size_in layout.sizes Text
+
+  -- Where the text is in the image: the `base` of the image's record.
+  abbrev pub base : ℕ
+  base = MacProtected.base {objects = objects} linked_file loaded written_is none other + text_start
+
+  abbrev pub protected : (address : ℕ) → Bool
+  protected address =
+      any (λ (place : ℕ). eqb address place)
+        (MacProtected.places {objects = objects} linked_file loaded written_is none other)
+
+  abbrev all_names : List (RefValue Bytes-Name)
+  all_names = runtime_names ++ rest
+
+  abbrev defs : List Definition
+  defs = definitions_of objects
+
+  abbrev count : ℕ
+  count = length all_names
+
+  is_layout : IsLayoutOf layout (definitions_of objects ++ stubs_from 0 (runtime_names ++ rest))
+  is_layout = subst (λ (it : List Definition). IsLayoutOf layout it) written_is linked_file.is_layout
+
+  has_names : 13 ≤ count
+  has_names = MacProtected.has_names {objects = objects} linked_file loaded written_is none other
+
+  abbrev stub_place : (n : ℕ) → ℕ
+  stub_place n = MacProtected.stub_place {objects = objects} linked_file loaded written_is none other n
+
+  stub_inside : (n : ℕ) → n < count → (stub_place n + 36 ≤ text_size) × (stub_place n < 2 ^ 47)
+  stub_inside n inside =
+      let there = MacProtected.stub_is_in_text {objects = objects} linked_file loaded written_is none other n inside in
+      let small = MacProtected.text_is_small {objects = objects} linked_file loaded written_is none other in
+      (omega only (there), omega only (there, small))
+
+  first_stub : (n : ℕ) → n < count → stub_place 0 ≤ stub_place n
+  first_stub zero _ = omega only []
+  first_stub (suc n) inside =
+      let apart = MacProtected.stubs_apart {objects = objects} linked_file loaded written_is none other 0 (suc n)
+            (omega only []) inside in
+      omega only (apart)
+
+  -- ## The recipes
+
+  -- A recipe's definition ends before the text or before the first stub, or is behind the text: so no byte of one is at
+  -- or past the first stub in the text, or past 2^64.
+  outside_stubs : (o : ℕ) → stub_place 0 ≤ o → (o < text_size) ⊎ (2 ^ 64 ≤ o)
+      → Guarded.in_recipe recipes o ≡ false
+  outside_stubs o above where_ =
+      ap (λ (list : List (ℕ × ℕ)). Guarded.in_recipe list o)
+        (RecipeData.by_definitions layout (λ _. 0) 0 none written)
+      ∙ none_in layout none o (definitions_of written) apart
+    where
+      by_text : {G : Type 0} {a : Section}
+          → (a ≡ Text) ⊎ (end_of layout.sizes a ≤ start_of layout.sizes Text)
+            ⊎ (end_of layout.sizes Text ≤ start_of layout.sizes a)
+          → (a ≡ Text → G) → (end_of layout.sizes a ≤ text_start → G)
+          → (text_start + text_size ≤ start_of layout.sizes a → G) → G
+      by_text (inl is) first _ _ = first is
+      by_text (inr (inl under)) _ second _ = second under
+      by_text (inr (inr over_)) _ _ third = third over_
+
+      of_objects : (i : ℕ) → i < length defs
+          → Guarded.is_recipe (symbol_of (get_or defs i none)) ≡ true
+          → Guarded.in_range (Guarded.place_of layout (symbol_of (get_or defs i none)),
+              size_of (get_or defs i none).contents) o ≡ true → ⊥
+      of_objects i few _ span =
+          let it = get_or defs i none in
+          let a = address_in layout (symbol_of it) in
+          let size = size_of it.contents in
+          let place = Guarded.place_of layout (symbol_of it) in
+          let section = section_of it.contents in
+          let all = defs ++ stubs_from 0 all_names in
+          let index : i < length all =
+            omega only (few, length-append defs (stubs_from 0 all_names)) in
+          let same : get_or all i none ≡ it = get_or-append defs (stubs_from 0 all_names) none i few in
+          let item = item_is_in_section is_layout i none index in
+          let there : (start_of layout.sizes section ≤ a) × (a + size ≤ end_of layout.sizes section) =
+            subst (λ (d : Definition). (start_of layout.sizes (section_of d.contents) ≤ address_in layout (symbol_of d))
+                  × (address_in layout (symbol_of d) + size_of d.contents
+                    ≤ end_of layout.sizes (section_of d.contents))) same item in
+          let locals = MacProtected.locals_are_small {objects = objects} linked_file loaded written_is none other in
+          let last = end_of-last layout.sizes section in
+          let small = MacProtected.text_is_small {objects = objects} linked_file loaded written_is none other in
+          let stub0 = stub_inside 0 (omega only (has_names)) in
+          let starts : place ≤ o = grind_qf only (span) in
+          let ends : o < place + size = grind_qf only (span) in
+          let is_place : place ≡ ((2 ^ 64 + a) - text_start) % 2 ^ 64 = refl in
+          let behind : (text_start ≤ a) → (a + size ≤ text_start + stub_place 0) ⊎ (text_start + text_size ≤ a) → ⊥ =
+            λ past how.
+              let here : place ≡ a - text_start = is_place ∙ omega only (past, there, last, locals) in
+              elim how [
+                | inl early ↦ omega only (here, early, past, starts, ends, above)
+                | inr late ↦ elim where_ [
+                    | inl inside ↦ omega only (here, late, starts, inside)
+                    | inr far ↦ omega only (here, past, ends, far, there, last, locals)
+                  ]
+              ] in
+          let before : a + size ≤ text_start → ⊥ =
+            λ under.
+              by_test (ltb a text_start)
+                (λ yes.
+                  let low : a < text_start = grind_qf only (yes) in
+                  let here : place ≡ 2 ^ 64 - (text_start - a) = is_place ∙ omega only (low, small) in
+                  elim where_ [
+                    | inl inside ↦ omega only (here, low, small, starts, inside)
+                    | inr far ↦ omega only (here, under, low, small, ends, far)
+                  ])
+                (λ no.
+                  let past : text_start ≤ a = grind_qf only (no) in
+                  behind past (inl (omega only (under)))) in
+          by_text (sections_are_apart layout.sizes section Text)
+            (λ is_text.
+              let stops = MacProtected.code_before_stubs {objects = objects} linked_file loaded written_is none other i few
+                    is_text in
+              behind (omega only (stops.0)) (inl (omega only (stops.1, stub0, stops.0))))
+            (λ first. before (omega only (first, there)))
+            (λ then_. behind (omega only (then_, there)) (inr (omega only (then_, there))))
+
+      apart : (i : ℕ) → i < length (definitions_of written)
+          → Guarded.is_recipe (symbol_of (get_or (definitions_of written) i none)) ≡ true
+          → Guarded.in_range (Guarded.place_of layout (symbol_of (get_or (definitions_of written) i none)),
+              size_of (get_or (definitions_of written) i none).contents) o ≡ true → ⊥
+      apart i few recipe span =
+          let all = defs ++ stubs_from 0 all_names in
+          let listed : get_or (definitions_of written) i none ≡ get_or all i none =
+            ap (λ (it : List Definition). get_or it i none) written_is in
+          let index : i < length all =
+            subst (λ (it : List Definition). i < length it) written_is few in
+          by_test (ltb i (length defs))
+            (λ yes. of_objects i (grind_qf only (yes))
+              (subst (λ (d : Definition). Guarded.is_recipe (symbol_of d) ≡ true)
+                (listed ∙ get_or-append defs (stubs_from 0 all_names) none i (grind_qf only (yes))) recipe)
+              (subst (λ (d : Definition). Guarded.in_range (Guarded.place_of layout (symbol_of d), size_of d.contents) o
+                    ≡ true) (listed ∙ get_or-append defs (stubs_from 0 all_names) none i (grind_qf only (yes))) span))
+            (λ no.
+              let past : length defs ≤ i = grind_qf only (no) in
+              let n = i - length defs in
+              let named : n < count =
+                omega only (index, past, length-append defs (stubs_from 0 all_names), stubs_length all_names 0) in
+              let at : length defs + n ≡ i = omega only (past) in
+              let is_stub : get_or (definitions_of written) i none ≡ stub_for n (get_or all_names n other).now =
+                listed
+                ∙ ap (λ (k : ℕ). get_or all k none) (sym at)
+                ∙ get_or-append-add defs (stubs_from 0 all_names) n none
+                ∙ take_zero all_names n named none other in
+              let wrong : Guarded.is_recipe (symbol_of (stub_for n (get_or all_names n other).now)) ≡ true =
+                subst (λ (d : Definition). Guarded.is_recipe (symbol_of d) ≡ true) is_stub recipe in
+              absurd (cc only wrong))
+
+  -- No recipe is among the stubs.
+  pub stub_open : (o : ℕ) → Guarded.in_run stubs o || Guarded.in_stubs stubs o ≡ true
+      → Guarded.in_recipe recipes o ≡ false
+  stub_open o is =
+      either (Guarded.in_run stubs o) (Guarded.in_stubs stubs o) is run four
+    where
+      first_is : get_or stubs 4 0 ≡ stub_place 0
+      first_is = MacProtected.first_is {objects = objects} linked_file loaded written_is none other
+
+      run : Guarded.in_run stubs o ≡ true → Guarded.in_recipe recipes o ≡ false
+      run is =
+          let last = stub_inside (count - 1) (omega only (has_names)) in
+          let end : Guarded.plus (get_or stubs 5 0) 36 ≡ stub_place (count - 1) + 36 =
+            ap (λ (p : ℕ). Guarded.plus p 36)
+                (MacProtected.last_is {objects = objects} linked_file loaded written_is none other)
+              ∙ omega only (last) in
+          let low : get_or stubs 4 0 ≤ o = grind_qf only (is) in
+          let high : o < Guarded.plus (get_or stubs 5 0) 36 = grind_qf only (is) in
+          outside_stubs o (omega only (low, first_is)) (inl (omega only (high, end, last)))
+
+      near : (n : ℕ) → n < count → Guarded.in_stub (stub_place n) o ≡ true → Guarded.in_recipe recipes o ≡ false
+      near n inside is =
+          let s = stub_place n in
+          let there = stub_inside n inside in
+          let low = first_stub n inside in
+          let close : (((2 ^ 64 + o) - s) % 2 ^ 64) < 36 = grind_qf only (is) in
+          by_test (ltb o (2 ^ 64))
+            (λ yes.
+              let small : o < 2 ^ 64 = grind_qf only (yes) in
+              outside_stubs o (omega only (close, small, there, low)) (inl (omega only (close, small, there))))
+            (λ no.
+              let far : 2 ^ 64 ≤ o = grind_qf only (no) in
+              outside_stubs o (omega only (far, low, there)) (inr far))
+
+      one : (n : ℕ) → n < count → (k : ℕ) → get_or stubs k 0 ≡ stub_place n
+          → Guarded.in_stub (get_or stubs k 0) o ≡ true → Guarded.in_recipe recipes o ≡ false
+      one n inside k listed is =
+          near n inside (subst (λ (s : ℕ). Guarded.in_stub s o ≡ true) listed is)
+
+      place_is : (n : ℕ) → n < count
+          → Guarded.place_of layout (Guarded.foreign_function (get_or names n [])) ≡ stub_place n
+      place_is = MacProtected.place_is {objects = objects} linked_file loaded written_is none other
+
+      four : Guarded.in_stubs stubs o ≡ true → Guarded.in_recipe recipes o ≡ false
+      four is =
+          either _ _ is
+            (λ three. either _ _ three
+              (λ two. either _ _ two
+                (one 10 (omega only (has_names)) 0 (place_is 10 (omega only (has_names))))
+                (one 6 (omega only (has_names)) 1 (place_is 6 (omega only (has_names)))))
+              (one 5 (omega only (has_names)) 2 (place_is 5 (omega only (has_names)))))
+            (one 12 (omega only (has_names)) 3 (place_is 12 (omega only (has_names))))
+
+  -- ## The text
+
+  base_is : MacProtected.base {objects = objects} linked_file loaded written_is none other
+      ≡ process.slide + first_address
+  base_is = MacProtected.base_is {objects = objects} linked_file loaded written_is none other
+
+  length_text : length text ≡ text_size
+  length_text = MacProtected.length_text {objects = objects} linked_file loaded written_is none other
+
+  pub base_aligned : base % 4 ≡ 0
+  base_aligned =
+      omega only (base_is, loaded.slides, starts_a_page layout.sizes Text)
+
+  pub fits_low : base + length text < 2 ^ 47
+  fits_low =
+      let small = small_locals linked_file in
+      let same = image_is_linked linked_file loaded in
+      let locals = MacProtected.locals_are {objects = objects} linked_file loaded written_is none other in
+      omega only (locals, length_text, end_of-last layout.sizes Text,
+        (is_in_process linked_file loaded).image.program.has_bounds.in_user_space,
+        ap (λ (it : Image written). it.program.base) same,
+        ap (λ (it : Image written). it.program.offset (Symbol.Marker LocalsEnd)) same,
+        linked_at linked_file loaded small (Symbol.Marker LocalsEnd) 0, linked_base linked_file loaded small)
+
+  byte_small : (i : ℕ) → get_or text i 0 < 256
+  byte_small i =
+      by_test (ltb i text_size)
+        (λ yes.
+          let held = MacProtected.text_byte {objects = objects} linked_file loaded written_is none other i
+                (grind_qf only (yes)) in
+          subst (λ (byte : ℕ). byte < 256) (sym held) (loaded.are_bytes _))
+        (λ no.
+          let beyond : text_size ≤ i = grind_qf only (no) in
+          let past : length text ≤ i = omega only (length_text, beyond) in
+          subst (λ (byte : ℕ). byte < 256) (sym (get_or-eq_default text 0 {n = i} past)) (omega only []))
+
+  pub small : (o : ℕ) → Guarded.word_of text o < 2 ^ 32
+  small o =
+      let one = byte_small o in
+      let two = byte_small (o + 1) in
+      let three = byte_small (o + 2) in
+      let four = byte_small (o + 3) in
+      joined (ltb (length text) 4 || ltb (length text - 4) o) (get_or text o 0) (get_or text (o + 1) 0)
+        (get_or text (o + 2) 0) (get_or text (o + 3) 0) one two three four
+    where
+      joined : (past : Bool) → (a b c d : ℕ) → a < 256 → b < 256 → c < 256 → d < 256
+          → cond past 0 (a + 256 * b + 65536 * c + 16777216 * d) < 2 ^ 32
+      joined true _ _ _ _ _ _ _ _ = omega only []
+      joined false a b c d one two three four = omega only (one, two, three, four)
+
+  -- ## The image's protected places
+
+  pub is_text : (o : ℕ) → o < length text
+      → protected (base + o) ≡ Guarded.is_protected text stubs recipes o
+  is_text o inside =
+      let few : o < text_size = omega only (inside, length_text) in
+      let moved : base + o
+          ≡ MacProtected.base {objects = objects} linked_file loaded written_is none other + (text_start + o) =
+        omega only [] in
+      ap protected moved ∙ by_answer (Guarded.is_protected text stubs recipes o) refl few
+    where
+      by_answer : (shut : Bool) → Guarded.is_protected text stubs recipes o ≡ shut → o < text_size
+          → protected (MacProtected.base {objects = objects} linked_file loaded written_is none other + (text_start + o))
+            ≡ Guarded.is_protected text stubs recipes o
+      by_answer true is few =
+          MacProtected.protected_in_text {objects = objects} linked_file loaded written_is none other o few is
+          ∙ sym is
+      by_answer false is few =
+          MacProtected.unprotected_in_text {objects = objects} linked_file loaded written_is none other o few is
+          ∙ sym is
+
+  -- An address that isn't libSystem's and isn't below the text's end in the text is no protected place.
+  unlisted : (address : ℕ) → ((name : Bytes-Name) → address ≡ process.address_of name → ⊥)
+      → ((at : ℕ) → at < length text → address ≡ base + at → ⊥)
+      → protected address ≡ false
+  unlisted address library marked_no =
+      none_appended (λ (place : ℕ). eqb address place) (map process.address_of entered)
+        (marked base (Guarded.is_protected text stubs recipes) (length text))
+        (none_mapped address process.address_of entered (λ name _ same. library name same))
+        (none_marked address base (Guarded.is_protected text stubs recipes) (length text)
+          (λ at few _ same. marked_no at few same))
+
+  pub end_open : protected (base + length text) ≡ false
+  end_open =
+      unlisted (base + length text)
+        (λ name same.
+          MacProtected.not_in_text {objects = objects} linked_file loaded written_is none other name text_size
+            (omega only []) (omega only (same, length_text)))
+        (λ at few same. omega only (few, same))
+
+  pub high_open : (a : ℕ) → 2 ^ 64 ≤ a → protected a ≡ false
+  high_open a high =
+      unlisted a
+        (λ name same.
+          let low = (loaded.has_library name).1 in
+          omega only (low, same, high))
+        (λ at few same. omega only (few, same, high, fits_low))
+
+  -- ## The create's call
+
+  -- The spawn routine, the `m`-th of the objects' definitions, is at `spawn` in the text: 528 bytes, ending before the
+  -- stubs. Its `BL` of `pthread_create` is word 69, at `spawn + 276`.
+  mod _ (m : ℕ) (few : m < length (definitions_of objects))
+      (plain : Guarded.is_recipe (symbol_of (get_or (definitions_of objects) m none)) ≡ false)
+      (spawn : ℕ) (spawn_aligned : spawn % 4 ≡ 0) (spawn_inside : spawn + 356 ≤ size_in linked_file.layout.sizes Text)
+      (starts : address_in linked_file.layout (symbol_of (get_or (definitions_of objects) m none))
+          ≡ start_of linked_file.layout.sizes Text + spawn)
+      (long : 280 ≤ size_of (get_or (definitions_of objects) m none).contents) where
+
+    pub bo_aligned : (spawn + 276) % 4 ≡ 0
+    bo_aligned = omega only (spawn_aligned)
+
+    pub bo_in : (spawn + 276) + 80 ≤ length text
+    bo_in = omega only (spawn_inside, length_text)
+
+    pub bo_outside : (o : ℕ) → spawn + 276 ≤ o + 8 → o ≤ spawn + 276 → Guarded.in_recipe recipes o ≡ false
+    bo_outside o low high =
+        NoRecipe.code_free {objects = objects} linked_file loaded written_is none other m few plain o
+          (omega only (high, spawn_inside)) (omega only (starts, low)) (omega only (starts, high, long))
+
+    pub bo_create : (Guarded.IsChecked written linked_file.layout file (Guarded.checked_calls
+            (map (λ (name : RefValue Bytes-Name). name.now) (runtime_names ++ rest))))
+        → ((i : ℕ) → i < 4 → process.bytes (MacProtected.base {objects = objects} linked_file loaded written_is none other
+              + (start_of linked_file.layout.sizes Text + (spawn + 272)) + i) ≡ 0xD5033BBF / 256 ^ i % 256)
+        → ((i : ℕ) → i < 4 → process.bytes (MacProtected.base {objects = objects} linked_file loaded written_is none other
+              + (start_of linked_file.layout.sizes Text + (spawn + 276)) + i)
+            ≡ branch_word (start_of linked_file.layout.sizes Text + (spawn + 276))
+                (MacProtected.stub_address {objects = objects} linked_file loaded written_is none other 12)
+              % 2 ^ 32 / 256 ^ i % 256)
+        → Guarded.is_create_call text stubs (spawn + 276) ≡ true
+    bo_create checked barrier call =
+        OwnWords.create_call {objects = objects} linked_file loaded written_is none other checked spawn spawn_aligned
+          spawn_inside barrier call
+
+  -- ## The program's own `main`
+
+  mod _ (symbol : Symbol) (found : IsMainIn none linked_file.layout (definitions_of objects) symbol)
+      (checked : Guarded.IsChecked written linked_file.layout file (Guarded.checked_calls
+        (map (λ (name : RefValue Bytes-Name). name.now) (runtime_names ++ rest)))) where
+
+    pub unshut_main : protected (MacProtected.base {objects = objects} linked_file loaded written_is none other
+        + address_in linked_file.layout symbol) ≡ false
+    unshut_main =
+        let i = found.0 in
+        let open_ = MacProtected.code_unshut {objects = objects} linked_file loaded written_is none other checked i
+              found.1 found.2 found.3 found.5 in
+        subst (λ (a : ℕ). protected (MacProtected.base {objects = objects} linked_file loaded written_is none other + a)
+              ≡ false) found.4 open_
+
+    pub low_main : MacProtected.base {objects = objects} linked_file loaded written_is none other
+        + address_in linked_file.layout symbol < 2 ^ 64
+    low_main =
+        let top = MacProtected.address_is_below {objects = objects} linked_file loaded written_is none other symbol in
+        let locals = MacProtected.locals_are {objects = objects} linked_file loaded written_is none other in
+        let low = fits_low in
+        let small = small_locals linked_file in
+        let same = image_is_linked linked_file loaded in
+        omega only (top, locals,
+          (is_in_process linked_file loaded).image.program.has_bounds.in_user_space,
+          ap (λ (it : Image written). it.program.base) same,
+          ap (λ (it : Image written). it.program.offset (Symbol.Marker LocalsEnd)) same,
+          linked_at linked_file loaded small (Symbol.Marker LocalsEnd) 0, linked_base linked_file loaded small)

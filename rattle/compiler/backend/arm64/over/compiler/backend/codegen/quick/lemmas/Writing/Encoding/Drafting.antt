@@ -34,6 +34,7 @@ from Rattle.object.types use relocation-Relocation as Relocation, symbol-Symbol 
 from RattleLemmas.Proofs.Lists.Appending use get_or-append-add, get_or-append-cons
 from RattleLemmas.Quantifiers use All
 from native.List use get_or, get_or-append, length, length-append
+from std.Bool use false
 from std.List use List, [], append-nil, append_assoc, map, map-append, ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -268,10 +269,10 @@ mod _ (labels : List Point) (bytes : List ℕ) (jumps sized : List Jump) (routes
           λ fits has.
             rw (from, to)
               (spelling_behaves label_at linked.address IsAhead x86.setting.image _ _ line own spelling
-                (isn't_refused front own in_bytes so_far.aligned fits.4.0)
+                (isn't_refused front own in_bytes so_far.aligned fits.4)
                 (λ at r small low high fetched.
                   x86.is_linked.lands.after_blr at r small fetched
-                    (fits.4.1 at (omega only low) (omega only (high, fits_in in_bytes, before_is_less count few))))
+                    (fits.5 at (omega only low) (omega only (high, fits_in in_bytes, before_is_less count few))))
                 (start_is_word (length front) count fits so_far.aligned few) (is_low _ _ fits within).1 has
                 (omega only longer))
 
@@ -345,7 +346,7 @@ mod _ (labels : List Point) (bytes : List ℕ) (jumps sized : List Jump) (routes
                       (rw ends (is_low end count fits (fits_in in_bytes, early)).0) there
                       (omega only (ends, with_head, with_zeros))
                       (λ at low high.
-                        fits.4.1 at (omega only low)
+                        fits.5 at (omega only low)
                           (omega only (high, ends, fits_in in_bytes, before_is_less count early)))))
                 fits earlier (rw is_linked at has);
         }

@@ -213,7 +213,7 @@ mod _ {objects written : List Object} {rest : List (RefValue Bytes-Name)} {file 
       sym (in_file ∙ in_body ∙ whole_contents off inside)
 
   -- libSystem's functions are no places of the text.
-  pub not_in_text : (name : Name) (off : ℕ) → off < text_size
+  pub not_in_text : (name : Name) (off : ℕ) → off ≤ text_size
       → base + (text_start + off) ≡ process.address_of name → ⊥
   not_in_text name off inside same =
       let there = is_in_segments linked_file.plan whole file process is_written loaded (text_start + off)
@@ -234,7 +234,7 @@ mod _ {objects written : List Object} {rest : List (RefValue Bytes-Name)} {file 
       none_appended (λ (place : ℕ). eqb (base + (text_start + off)) place) (map process.address_of entered)
         (marked (base + text_start) (is_protected text stubs recipes) (length text))
         (none_mapped (base + (text_start + off)) process.address_of entered
-          (λ name _ same. not_in_text name off inside same))
+          (λ name _ same. not_in_text name off (omega only (inside)) same))
         (none_marked (base + (text_start + off)) (base + text_start) (is_protected text stubs recipes) (length text) (λ at few yes same.
           let same_off : at ≡ off = omega only same in
           absurd (cc only (sym unshut, sym (ap (is_protected text stubs recipes) same_off) ∙ yes))))

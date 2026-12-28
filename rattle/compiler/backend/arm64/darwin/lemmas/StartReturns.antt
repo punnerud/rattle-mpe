@@ -224,7 +224,7 @@ mod _ {objects written : List Object} {rest : List (RefValue Bytes-Name)} {file 
       ∙ omega only (b0, b1, b2, b3, small)
 
   -- A stub is 48 bytes after the one before, so every one of the run is the nine words of a stub.
-  stub_is_stub : (n : ℕ) → n < length all_names
+  pub stub_is_stub : (n : ℕ) → n < length all_names
       → Guarded.stub_ok text (MacProtected.stub_place {objects = objects} linked_file loaded written_is none other n)
         ≡ true
   stub_is_stub n inside =

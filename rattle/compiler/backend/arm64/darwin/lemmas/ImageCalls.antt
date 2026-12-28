@@ -1,0 +1,617 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- **The premises of `ImageChecked` about calls and their words**, at the image that the compiler wrote: the linked and
+-- loaded file, the stubs where the text check takes them (`Guarded.stubs_of`, `checked_calls`) and the words of the
+-- order model (`CallPlaces.its_words`). `text_start`'s address is `tb`, `ImageChecked`'s `base`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from native.List use get_or, length, length-append, length-map
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, get_or as option_or, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from RattleLists.Cases use by_test as by_bool
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Options use is_some
+from RattleLemmas.Text use codes
+from RattleFunction.Processor use Image, Routine
+from RattleOwnership.References use RefValue
+from Rattle.base.specs.Text use Bytes, Text
+from Rattle.object.types use symbol-Symbol as Symbol
+from Rattle.link.types use Text as TextSection
+from Rattle.object.specs.Object use Definition, Object, symbol_of
+from Rattle.link.specs.Internal.Layout use address_in
+from Rattle.link.specs.Internal.Sections use size_in, start_of
+from Rattle.link.specs.Link use definitions_of
+from Rattle.link.specs.Types.Layout use Layout
+from Rattle.macho_image.specs.Image use IsLinked
+from Rattle.macho_image.specs.Guarded use
+    IsChecked, checked_calls, in_recipe, is_bl, is_protected, is_slot, is_stub_start, place_of, recipes_of, stub_ok,
+    stubs_of, target_of, text_of, word_of
+from Rattle.runtime.specs.Stubs use runtime_names, stub_for, stubs_from
+from Rattle.runtime.specs.Written use foreign
+from Rattle.runtime_theory.specs.Lemmas.Memory.Items use Mapped, image_of, items
+from Rattle.runtime_theory.specs.Lemmas.Memory.Lists use IsIn
+from Rattle.runtime_theory.specs.Lemmas.Start use Space
+from Rattle.arm64_order.specs.Lemmas.Calls use
+    is_for_call, silent_word, to_call, to_create, to_map, to_map_start, to_map_zeros, to_spoil, to_stop, to_take
+from Rattle.arm64_order.specs.Lemmas.Fenced use Begins, a_mapping, an_unmapping, a_small_mapping, a_small_unmapping
+from Rattle.arm64_order.specs.Lemmas.OnArm64 use is_memory_call
+from Rattle.arm64_order.specs.Lemmas.ByShape use NamedCall
+from Rattle.arm64_darwin.specs.Chip use Quiet, Silent, adds_zero, asks_error, closes_map, detaches_itself, opens_map, tells_id, tells_self, tells_task
+from Rattle.arm64_darwin.specs.Dyld use IsLoaded, Process
+from Rattle.arm64_darwin.specs.Writing use file_of
+from Rattle.arm64_darwin.specs.Lemmas.Silent use gave_at, gave_is_at, silent_gave
+from Rattle.arm64_darwin.specs.Lemmas.MacProgram use table_names
+from Rattle.arm64_darwin.specs.Lemmas.NamedLinked use HasName
+use Rattle.arm64_darwin.specs.Lemmas.CallPlaces as CallPlaces
+use Rattle.arm64_darwin.specs.Lemmas.ImageWords as ImageWords
+use Rattle.arm64_darwin.specs.Lemmas.MacProtected as MacProtected
+use Rattle.arm64_darwin.specs.Lemmas.StartReturns as StartReturns
+from Rattle.arm64_darwin.specs.Lemmas.Chosen use called_word, said_quiet
+
+inside_default : {X : Type 0} (list : List X) (index : ℕ) (one two : X) → index < length list
+    → get_or list index one ≡ get_or list index two
+inside_default [] _ _ _ never = absurd (omega only (never))
+inside_default (_ ∷ _) zero _ _ _ = refl
+inside_default (_ ∷ rest) (suc index) one two inside = inside_default rest index one two (omega only (inside))
+
+either : (a b : Bool) → a || b ≡ true → (a ≡ true) ⊎ (b ≡ true)
+either true _ _ = inl refl
+either false true _ = inr refl
+either false false is = absurd (false≢true is)
+
+both : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both true true _ = (refl, refl)
+both true false is = absurd (false≢true is)
+both false _ is = absurd (false≢true is)
+
+mod _ {objects written : List Object} {rest : List (RefValue Text)} {file : Bytes} {process : Process}
+    (linked_file : IsLinked written (table_names (runtime_names ++ rest)) file)
+    (loaded : IsLoaded (file_of file) process)
+    (written_is : definitions_of written ≡ definitions_of objects ++ stubs_from 0 (runtime_names ++ rest))
+    (blank : Definition)
+    (checked : IsChecked written linked_file.layout file
+        (checked_calls (map (λ (name : RefValue Text). name.now) (runtime_names ++ rest))))
+    -- The linked program that the words are of, at the file's layout.
+    (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
+    (has_stubs : (j : ℕ) (other : RefValue Text) → j < length (runtime_names ++ rest)
+      → IsIn (items mapped) (stub_for j (get_or (runtime_names ++ rest) j other).now))
+    (offset_is : mapped.program.offset ≡ address_in linked_file.layout)
+    (quiet : Quiet) (is_low : (a : ℕ) → 2 ^ 64 ≤ a → (image_of mapped space symbol_for).bytes a ≡ none) where
+  abbrev pub layout : Layout
+  layout = linked_file.layout
+
+  abbrev pub all_names : List (RefValue Text)
+  all_names = runtime_names ++ rest
+
+  abbrev pub names : List (List ℕ)
+  names = map (λ (name : RefValue Text). name.now) all_names
+
+  abbrev pub text : Bytes
+  text = text_of layout file
+
+  abbrev pub stubs : List ℕ
+  stubs = stubs_of layout (checked_calls names)
+
+  abbrev pub recipes : List (ℕ × ℕ)
+  recipes = recipes_of layout written
+
+  abbrev pub text_start : ℕ
+  text_start = start_of layout.sizes TextSection
+
+  abbrev pub text_size : ℕ
+  text_size = size_in layout.sizes TextSection
+
+  -- Where the text is loaded.
+  abbrev pub tb : ℕ
+  tb = mapped.program.base + text_start
+
+  abbrev pub W : (address : ℕ) → ℕ
+  W = CallPlaces.its_words mapped space symbol_for rest has_stubs quiet is_low
+
+  -- ## The stubs
+
+  abbrev pub stub_of : (c : Text) → ℕ
+  stub_of c = CallPlaces.stub_of mapped space symbol_for rest has_stubs c
+
+  -- A function's stub in the text.
+  abbrev pub place : (c : Text) → ℕ
+  place c = address_in layout (foreign c) - text_start
+
+  count_is : 13 ≤ length all_names
+  count_is = MacProtected.has_names {objects = objects} linked_file loaded written_is blank record { now = [] }
+
+  small_text : text_start + text_size < 2 ^ 47
+  small_text = MacProtected.text_is_small {objects = objects} linked_file loaded written_is blank record { now = [] }
+
+  long_text : length text ≡ text_size
+  long_text = MacProtected.length_text {objects = objects} linked_file loaded written_is blank record { now = [] }
+
+  -- Where a stub is: in the text, at `place`, as the check takes it and as the words do.
+  pub record IsPlacedStub (c : Text) : Type 0 where
+    pub inside : place c + 36 ≤ length text
+    pub at_stub : stub_of c ≡ tb + place c
+    pub checked_at : place_of layout (foreign c) ≡ place c
+    pub aligned : place c % 4 ≡ 0
+    pub is_stub : stub_ok text (place c) ≡ true
+    pub shut : is_protected text stubs recipes (place c) ≡ true
+
+  pub placed : (c : Text) (name : HasName all_names c) → IsPlacedStub c
+  placed c name =
+      let n = name.slot in
+      let other = name.other in
+      let few = name.is_inside in
+      let there = MacProtected.stub_is_in_text {objects = objects} linked_file loaded written_is blank other n few in
+      let address : address_in layout (symbol_of (stub_for n (get_or all_names n other).now)) ≡ address_in layout (foreign c) =
+        ap (λ (t : Text). address_in layout (foreign t)) name.is_it in
+      let low : text_start ≤ address_in layout (foreign c) = omega only (there.0, address) in
+      let high : address_in layout (foreign c) + 36 ≤ text_start + text_size = omega only (there.1, address) in
+      let same : MacProtected.stub_place {objects = objects} linked_file loaded written_is blank other n ≡ place c =
+        ap (λ (a : ℕ). a - text_start) address in
+      let inside : place c + 36 ≤ length text = omega only (high, low, long_text) in
+      let words : stub_of c ≡ tb + place c =
+        ap (λ (offset : Symbol → ℕ). mapped.program.base + offset (foreign c)) offset_is
+          ∙ omega only (low) in
+      let taken : place_of layout (foreign c) ≡ place c =
+        let b = address_in layout (foreign c) in
+        let small : b < 2 ^ 63 = omega only (high, small_text) in
+        let wraps : (2 ^ 64 + b) - text_start ≡ 2 ^ 64 + (b - text_start) = omega only (low) in
+        ap (λ (x : ℕ). x % 2 ^ 64) wraps ∙ omega only (low, small) in
+      let aligned : place c % 4 ≡ 0 =
+        sym (ap (λ (x : ℕ). x % 4) same)
+          ∙ MacProtected.stub_aligned {objects = objects} linked_file loaded written_is blank other n few in
+      let is_stub : stub_ok text (place c) ≡ true =
+        subst (λ (x : ℕ). stub_ok text x ≡ true) same
+          (StartReturns.stub_is_stub {objects = objects} linked_file loaded written_is blank other checked n few) in
+      let first = MacProtected.stub_protected {objects = objects} linked_file loaded written_is blank other n 0 few
+            (omega only []) in
+      let at_zero : MacProtected.stub_place {objects = objects} linked_file loaded written_is blank other n + 0 ≡ place c =
+        omega only (same) in
+      let shut : is_protected text stubs recipes (place c) ≡ true =
+        subst (λ (x : ℕ). is_protected text stubs recipes x ≡ true) at_zero first.1 in
+      record {
+        inside = inside;
+        at_stub = words;
+        checked_at = taken;
+        aligned = aligned;
+        is_stub = is_stub;
+        shut = shut;
+      }
+
+  abbrev pub mmap_name : HasName all_names (codes "mmap")
+  mmap_name = CallPlaces.map_name mapped space symbol_for rest has_stubs
+
+  abbrev pub munmap_name : HasName all_names (codes "munmap")
+  munmap_name = CallPlaces.unmap_name mapped space symbol_for rest has_stubs
+
+  abbrev pub vm_map_name : HasName all_names (codes "_kernelrpc_mach_vm_map_trap")
+  vm_map_name = CallPlaces.mapping_name mapped space symbol_for rest has_stubs
+
+  abbrev pub create_name : HasName all_names (codes "pthread_create")
+  create_name = CallPlaces.create_name mapped space symbol_for rest has_stubs
+
+  zeroth_is : get_or stubs 0 0 ≡ place (codes "mmap")
+  zeroth_is = (placed (codes "mmap") mmap_name).checked_at
+
+  first_stub_is : get_or stubs 1 0 ≡ place (codes "munmap")
+  first_stub_is = (placed (codes "munmap") munmap_name).checked_at
+
+  second_stub_is : get_or stubs 2 0 ≡ place (codes "_kernelrpc_mach_vm_map_trap")
+  second_stub_is = (placed (codes "_kernelrpc_mach_vm_map_trap") vm_map_name).checked_at
+
+  third_stub_is : get_or stubs 3 0 ≡ place (codes "pthread_create")
+  third_stub_is = (placed (codes "pthread_create") create_name).checked_at
+
+  -- A stub of the four, by its index: the word's address is its place in the loaded text.
+  record IsFourth (i : ℕ) : Type 0 where
+    pub c : Text
+    pub name : HasName all_names c
+    pub taken : get_or stubs i 0 ≡ place c
+
+  four : (i : ℕ) → i < 4 → IsFourth i
+  four zero _ = record { c = codes "mmap"; name = mmap_name; taken = zeroth_is }
+  four (suc zero) _ = record { c = codes "munmap"; name = munmap_name; taken = first_stub_is }
+  four (suc (suc zero)) _ = record { c = codes "_kernelrpc_mach_vm_map_trap"; name = vm_map_name; taken = second_stub_is }
+  four (suc (suc (suc zero))) _ = record { c = codes "pthread_create"; name = create_name; taken = third_stub_is }
+  four (suc (suc (suc (suc _)))) few = absurd (omega only (few))
+
+  -- ## `four_aligned`, `run_ordered`, `run_inside`, `run_aligned`
+
+  pub four_aligned : (i : ℕ) → i < 4 → get_or stubs i 0 % 4 ≡ 0
+  four_aligned i few =
+      let it = four i few in
+      ap (λ (x : ℕ). x % 4) it.taken ∙ (placed it.c it.name).aligned
+
+  abbrev stub_place : (n : ℕ) → ℕ
+  stub_place n =
+      MacProtected.stub_place {objects = objects} linked_file loaded written_is blank record { now = [] } n
+
+  run_first : get_or stubs 4 0 ≡ stub_place 0
+  run_first = MacProtected.first_is {objects = objects} linked_file loaded written_is blank record { now = [] }
+
+  run_last : get_or stubs 5 0 ≡ stub_place (length all_names - 1)
+  run_last = MacProtected.last_is {objects = objects} linked_file loaded written_is blank record { now = [] }
+
+  in_text : (n : ℕ) → n < length all_names
+      → (text_start ≤ address_in layout (symbol_of (stub_for n (get_or all_names n record { now = [] }).now)))
+        × (address_in layout (symbol_of (stub_for n (get_or all_names n record { now = [] }).now)) + 36
+          ≤ text_start + text_size)
+  in_text = MacProtected.stub_is_in_text {objects = objects} linked_file loaded written_is blank record { now = [] }
+
+  pub run_ordered : get_or stubs 4 0 ≤ get_or stubs 5 0
+  run_ordered =
+      let last : ℕ = length all_names - 1 in
+      let last_in : last < length all_names = omega only (count_is) in
+      let apart = MacProtected.stubs_apart {objects = objects} linked_file loaded written_is blank record { now = [] } 0 last
+            (omega only (count_is)) last_in in
+      omega only (apart, run_first, run_last, (in_text 0 (omega only (count_is))).0)
+
+  pub run_inside : get_or stubs 5 0 + 36 ≤ length text
+  run_inside =
+      let last : ℕ = length all_names - 1 in
+      let there = in_text last (omega only (count_is)) in
+      omega only (there.0, there.1, run_last, long_text)
+
+  pub run_aligned : get_or stubs 4 0 % 4 ≡ 0
+  run_aligned =
+      ap (λ (x : ℕ). x % 4) run_first
+        ∙ MacProtected.stub_aligned {objects = objects} linked_file loaded written_is blank record { now = [] } 0
+            (omega only (count_is))
+
+  -- ## `holds_words`, `second_words`, `map_words`
+
+  mapping_low : (a : ℕ) → CallPlaces.is_mapping mapped space symbol_for rest has_stubs a ≡ true → a < 2 ^ 64
+  mapping_low a is =
+      let it = placed (codes "_kernelrpc_mach_vm_map_trap") vm_map_name in
+      let same : a ≡ stub_of (codes "_kernelrpc_mach_vm_map_trap") = grind_qf only (is) in
+      omega only (same, it.at_stub, it.inside, long_text, small_text,
+        mapped.program.has_bounds.in_user_space)
+
+  pub holds_words : (pc : ℕ) → (W pc < 2 ^ 32)
+      ⊎ (Begins (W pc)
+      ⊎ (((first : ℕ) × (pc ≡ first + 2 ^ 64) × Begins (W first) × (W pc ≡ suc (W first)))
+      ⊎ ((is_memory_call (W pc) ≡ false)
+      ⊎ ((W pc ≡ to_map)
+      ⊎ (((first : ℕ) × (pc ≡ first + 2 ^ 64) × (W first ≡ to_map) × (W pc ≡ to_map_zeros))
+      ⊎ ((first : ℕ) × (pc ≡ first + 2 ^ 64 + 2 ^ 64) × (W first ≡ to_map) × (W pc ≡ to_map_start)))))))
+  holds_words =
+      ImageWords.words_are_shaped (image_of mapped space symbol_for)
+        (CallPlaces.is_unmap mapped space symbol_for rest has_stubs) (CallPlaces.is_map mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_other mapped space symbol_for rest has_stubs) (CallPlaces.is_create mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_close mapped space symbol_for rest has_stubs) (CallPlaces.is_mapping mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_write mapped space symbol_for rest has_stubs) (CallPlaces.is_read mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_report mapped space symbol_for rest has_stubs) (CallPlaces.is_called mapped space symbol_for rest has_stubs)
+        (CallPlaces.gave_here mapped space symbol_for rest has_stubs quiet) is_low mapping_low
+
+  pub second_words : (at : ℕ) → Begins (W at) → W (at + 2 ^ 64) ≡ suc (W at)
+  second_words =
+      ImageWords.second_words (image_of mapped space symbol_for)
+        (CallPlaces.is_unmap mapped space symbol_for rest has_stubs) (CallPlaces.is_map mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_other mapped space symbol_for rest has_stubs) (CallPlaces.is_create mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_close mapped space symbol_for rest has_stubs) (CallPlaces.is_mapping mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_write mapped space symbol_for rest has_stubs) (CallPlaces.is_read mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_report mapped space symbol_for rest has_stubs) (CallPlaces.is_called mapped space symbol_for rest has_stubs)
+        (CallPlaces.gave_here mapped space symbol_for rest has_stubs quiet) is_low mapping_low
+
+  pub map_words : (at : ℕ) → W at ≡ to_map
+      → (W (at + 2 ^ 64) ≡ to_map_zeros) × (W (at + 2 ^ 64 + 2 ^ 64) ≡ to_map_start)
+  map_words =
+      ImageWords.map_words (image_of mapped space symbol_for)
+        (CallPlaces.is_unmap mapped space symbol_for rest has_stubs) (CallPlaces.is_map mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_other mapped space symbol_for rest has_stubs) (CallPlaces.is_create mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_close mapped space symbol_for rest has_stubs) (CallPlaces.is_mapping mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_write mapped space symbol_for rest has_stubs) (CallPlaces.is_read mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_report mapped space symbol_for rest has_stubs) (CallPlaces.is_called mapped space symbol_for rest has_stubs)
+        (CallPlaces.gave_here mapped space symbol_for rest has_stubs quiet) is_low mapping_low
+
+  no_small : (a : ℕ) → (W a ≡ to_take + 0x10) ⊎ (W a ≡ to_spoil + 0x10) → ⊥
+  no_small =
+      ImageWords.no_small (image_of mapped space symbol_for)
+        (CallPlaces.is_unmap mapped space symbol_for rest has_stubs) (CallPlaces.is_map mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_other mapped space symbol_for rest has_stubs) (CallPlaces.is_create mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_close mapped space symbol_for rest has_stubs) (CallPlaces.is_mapping mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_write mapped space symbol_for rest has_stubs) (CallPlaces.is_read mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_report mapped space symbol_for rest has_stubs) (CallPlaces.is_called mapped space symbol_for rest has_stubs)
+        (CallPlaces.gave_here mapped space symbol_for rest has_stubs quiet) is_low mapping_low
+
+  -- ## `create_at`, `map_at`
+
+  -- The stand-in's word is at its stub only.
+  only : (a w : ℕ) → W a ≡ w → CallPlaces.starts_a_call w ≡ true
+      → CallPlaces.wanted (image_of mapped space symbol_for)
+        (CallPlaces.is_unmap mapped space symbol_for rest has_stubs) (CallPlaces.is_map mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_other mapped space symbol_for rest has_stubs) (CallPlaces.is_create mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_close mapped space symbol_for rest has_stubs) (CallPlaces.is_mapping mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_write mapped space symbol_for rest has_stubs) (CallPlaces.is_read mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_report mapped space symbol_for rest has_stubs) (CallPlaces.is_called mapped space symbol_for rest has_stubs)
+        (CallPlaces.gave_here mapped space symbol_for rest has_stubs quiet) is_low w a ≡ true
+  only a w is one =
+      CallPlaces.only_there (image_of mapped space symbol_for)
+        (CallPlaces.is_unmap mapped space symbol_for rest has_stubs) (CallPlaces.is_map mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_other mapped space symbol_for rest has_stubs) (CallPlaces.is_create mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_close mapped space symbol_for rest has_stubs) (CallPlaces.is_mapping mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_write mapped space symbol_for rest has_stubs) (CallPlaces.is_read mapped space symbol_for rest has_stubs)
+        (CallPlaces.is_report mapped space symbol_for rest has_stubs) (CallPlaces.is_called mapped space symbol_for rest has_stubs)
+        (CallPlaces.gave_here mapped space symbol_for rest has_stubs quiet) is_low a w is one
+
+  at_stub_of : (a : ℕ) (c : Text) (name : HasName all_names c) → a ≡ stub_of c → (i : ℕ) → get_or stubs i 0 ≡ place c
+      → a ≡ tb + get_or stubs i 0
+  at_stub_of a c name is i taken = is ∙ (placed c name).at_stub ∙ ap (λ (x : ℕ). tb + x) (sym taken)
+
+  pub create_at : (a : ℕ) → W a ≡ to_create → a ≡ tb + get_or stubs 3 0
+  create_at a is =
+      let here : CallPlaces.is_create mapped space symbol_for rest has_stubs a ≡ true = only a to_create is refl in
+      at_stub_of a (codes "pthread_create") create_name (grind_qf only (here)) 3 third_stub_is
+
+  pub map_at : (a : ℕ) → Begins (W a) ⊎ (W a ≡ to_map) → (i : ℕ) × (i < 3) × (a ≡ tb + get_or stubs i 0)
+  map_at a what = elim what [
+      | inl begins ↦ by (W a) begins refl
+      | inr is ↦
+          let here : CallPlaces.is_mapping mapped space symbol_for rest has_stubs a ≡ true = only a to_map is refl in
+          (2, omega only [], at_stub_of a (codes "_kernelrpc_mach_vm_map_trap") vm_map_name (grind_qf only (here)) 2
+            second_stub_is)
+    ]
+    where
+      takes : W a ≡ to_take → (i : ℕ) × (i < 3) × (a ≡ tb + get_or stubs i 0)
+      takes is =
+          let here : CallPlaces.is_map mapped space symbol_for rest has_stubs a ≡ true = only a to_take is refl in
+          (0, omega only [], at_stub_of a (codes "mmap") mmap_name (grind_qf only (here)) 0 zeroth_is)
+
+      spoils : W a ≡ to_spoil → (i : ℕ) × (i < 3) × (a ≡ tb + get_or stubs i 0)
+      spoils is =
+          let here : CallPlaces.is_unmap mapped space symbol_for rest has_stubs a ≡ true = only a to_spoil is refl in
+          (1, omega only [], at_stub_of a (codes "munmap") munmap_name (grind_qf only (here)) 1 first_stub_is)
+
+      by : (word : ℕ) → Begins word → W a ≡ word → (i : ℕ) × (i < 3) × (a ≡ tb + get_or stubs i 0)
+      by _ a_mapping is = takes is
+      by _ an_unmapping is = spoils is
+      by _ a_small_mapping is = absurd (no_small a (inl is))
+      by _ a_small_unmapping is = absurd (no_small a (inr is))
+
+  -- ## `call_places`
+
+  -- A stub that the words stand at.
+  record IsAtStub (a : ℕ) : Type 0 where
+    pub c : Text
+    pub name : HasName all_names c
+    pub is : a ≡ stub_of c
+
+  any_stub_is : (a count : ℕ) → count ≤ CallPlaces.stubs_counted mapped space symbol_for rest has_stubs
+      → CallPlaces.any_stub mapped space symbol_for rest has_stubs count a ≡ true → IsAtStub a
+  unfolding CallPlaces.any_stub
+  any_stub_is _ zero _ never = absurd (false≢true never)
+  any_stub_is a (suc n) within is =
+      let (inside, few) = CallPlaces.counted_is mapped space symbol_for rest has_stubs n within in
+      let c : Text = (get_or all_names n record { now = [] }).now in
+      by_bool (eqb a (stub_of c))
+        (λ here. record {
+          c = c;
+          name = record { slot = n; other = record { now = [] }; is_inside = inside; is_few = few; is_it = refl };
+          is = grind_qf only (here);
+        })
+        (λ away. any_stub_is a n (omega only (within))
+          (elim (either _ _ is) [
+            | inl this ↦ absurd (false≢true (sym away ∙ this))
+            | inr earlier ↦ earlier
+          ]))
+
+  quiet_stub : (a gave : ℕ)
+      → gave_at (CallPlaces.at_stubs mapped space symbol_for rest has_stubs quiet) a ≡ some gave → IsAtStub a
+  quiet_stub a gave found =
+      let (which, (at, its)) = gave_is_at (CallPlaces.at_stubs mapped space symbol_for rest has_stubs quiet) a gave found in
+      by which at its
+    where
+      by : (which : Silent) → a ≡ Rattle.arm64_darwin.specs.Chip.place_of
+              (CallPlaces.at_stubs mapped space symbol_for rest has_stubs quiet) which
+          → silent_gave which ≡ some gave → IsAtStub a
+      by asks_error is _ = record { c = codes "__error"; name = CallPlaces.error_name mapped space symbol_for rest has_stubs; is = is }
+      by adds_zero is _ = record { c = codes "OSAtomicAdd32"; name = CallPlaces.add_name mapped space symbol_for rest has_stubs; is = is }
+      by tells_self is _ = record { c = codes "pthread_self"; name = CallPlaces.self_name mapped space symbol_for rest has_stubs; is = is }
+      by detaches_itself is _ =
+          record { c = codes "pthread_detach"; name = CallPlaces.detach_name mapped space symbol_for rest has_stubs; is = is }
+      by tells_task is _ = record { c = codes "task_self_trap"; name = CallPlaces.task_name mapped space symbol_for rest has_stubs; is = is }
+      by tells_id _ its = absurd (std.Option.none-ne-some gave its)
+      by opens_map _ its = absurd (std.Option.none-ne-some gave its)
+      by closes_map _ its = absurd (std.Option.none-ne-some gave its)
+
+  gave_stub : (a gave : ℕ) → CallPlaces.gave_here mapped space symbol_for rest has_stubs quiet a ≡ some gave → IsAtStub a
+  gave_stub a gave given = by (gave_at (CallPlaces.at_stubs mapped space symbol_for rest has_stubs quiet) a) refl
+    where
+      by : (found : Option ℕ) → gave_at (CallPlaces.at_stubs mapped space symbol_for rest has_stubs quiet) a ≡ found
+          → IsAtStub a
+      by (some g) found = quiet_stub a g found
+      by none found =
+          let counted : ℕ = CallPlaces.stubs_counted mapped space symbol_for rest has_stubs in
+          let said : cond (CallPlaces.any_stub mapped space symbol_for rest has_stubs counted a) (some 256) none
+                ≡ some gave =
+            sym (ap (λ (f : Option ℕ). CallPlaces.with_stops mapped space symbol_for rest has_stubs f
+              (CallPlaces.any_stub mapped space symbol_for rest has_stubs counted a)) found) ∙ given in
+          by_bool (CallPlaces.any_stub mapped space symbol_for rest has_stubs counted a)
+            (λ yes. any_stub_is a counted (omega only []) yes)
+            (λ no. absurd (std.Option.none-ne-some gave
+              (sym (ap (λ (b : Bool). cond b (some 256) none) no) ∙ said)))
+
+  abbrev has_code : (address : ℕ) → Bool
+  has_code a =
+      is_some ((image_of mapped space symbol_for).bytes a) && in_range (image_of mapped space symbol_for).code a
+        && in_range (image_of mapped space symbol_for).code (a + 1)
+        && in_range (image_of mapped space symbol_for).code (a + 2)
+        && in_range (image_of mapped space symbol_for).code (a + 3)
+
+  abbrev word_there : (address : ℕ) → ℕ
+  word_there a =
+      option_or ((image_of mapped space symbol_for).bytes a) 0
+        + 256 * (option_or ((image_of mapped space symbol_for).bytes (a + 1)) 0
+        + 256 * (option_or ((image_of mapped space symbol_for).bytes (a + 2)) 0
+        + 256 * option_or ((image_of mapped space symbol_for).bytes (a + 3)) 0))
+
+  abbrev loaded_word : (address : ℕ) → ℕ
+  loaded_word a = cond (has_code a) (word_there a % 2 ^ 32) 0
+
+  cond_small : (test : Bool) (word : ℕ) → word < 2 ^ 32 → cond test word 0 < 2 ^ 32
+  cond_small true _ small = small
+  cond_small false _ _ = omega only []
+
+  -- A `cond` over a stand-in's word: its test held, or the word is one of what follows.
+  pick : {G : Type 0} (test : Bool) (one other : ℕ) → is_for_call (cond test one other) ≡ true
+      → (test ≡ true → G) → (is_for_call other ≡ true → G) → G
+  pick true _ _ _ held _ = held refl
+  pick false _ _ call _ further = further call
+
+  -- **Below 2^64 a call's word is at a stub.**
+  called_at_stub : (a : ℕ) → a < 2 ^ 64 → is_for_call (W a) ≡ true → IsAtStub a
+  called_at_stub a low call =
+      by_bool (has_code a && eqb (word_there a) 0xD50339BF)
+        (λ barrier.
+          let word : W a ≡ 0xD50339BF =
+            let test : ltb a (2 ^ 64) ≡ true = grind_qf only (low) in
+            rw (test, barrier) refl in
+          absurd (false≢true (sym (CallPlaces.word_is_no_call 0xD50339BF (omega only [])) ∙ ap is_for_call (sym word)
+            ∙ call)))
+        (λ no_barrier.
+          let test : ltb a (2 ^ 64) ≡ true = grind_qf only (low) in
+          let given : Option ℕ = CallPlaces.gave_here mapped space symbol_for rest has_stubs quiet a in
+          let found : Option NamedCall = CallPlaces.is_called mapped space symbol_for rest has_stubs a in
+          let said : ℕ = said_quiet given (loaded_word a) in
+          let r10 : ℕ = called_word found said in
+          let r9 : ℕ = cond (CallPlaces.is_report mapped space symbol_for rest has_stubs a) Rattle.arm64_order.specs.Lemmas.Calls.to_report r10 in
+          let r8 : ℕ = cond (CallPlaces.is_read mapped space symbol_for rest has_stubs a) Rattle.arm64_order.specs.Lemmas.Calls.to_read r9 in
+          let r7 : ℕ = cond (CallPlaces.is_write mapped space symbol_for rest has_stubs a) Rattle.arm64_order.specs.Lemmas.Calls.to_write r8 in
+          let r6 : ℕ = cond (CallPlaces.is_mapping mapped space symbol_for rest has_stubs a) to_map r7 in
+          let r5 : ℕ = cond (CallPlaces.is_close mapped space symbol_for rest has_stubs a) Rattle.arm64_order.specs.Lemmas.Calls.to_close r6 in
+          let r4 : ℕ = cond (CallPlaces.is_create mapped space symbol_for rest has_stubs a) to_create r5 in
+          let r3 : ℕ = cond (CallPlaces.is_other mapped space symbol_for rest has_stubs a) Rattle.arm64_order.specs.Lemmas.Calls.call_of_others r4 in
+          let r2 : ℕ = cond (CallPlaces.is_map mapped space symbol_for rest has_stubs a) to_take r3 in
+          let r1 : ℕ = cond (CallPlaces.is_unmap mapped space symbol_for rest has_stubs a) to_spoil r2 in
+          let word : W a ≡ r1 = rw (test, no_barrier) refl in
+          let at : (c : Text) (name : HasName all_names c) → eqb a (stub_of c) ≡ true → IsAtStub a =
+            λ c name here. record { c = c; name = name; is = grind_qf only (here) } in
+          pick (CallPlaces.is_unmap mapped space symbol_for rest has_stubs a) to_spoil r2 (sym (ap is_for_call word) ∙ call)
+            (λ is. at (codes "munmap") munmap_name is) (λ c2.
+          pick (CallPlaces.is_map mapped space symbol_for rest has_stubs a) to_take r3 c2
+            (λ is. at (codes "mmap") mmap_name is) (λ c3.
+          pick (CallPlaces.is_other mapped space symbol_for rest has_stubs a) _ r4 c3
+            (λ is. elim (either _ _ is) [
+              | inl two ↦ elim (either _ _ two) [
+                  | inl wait ↦ at (codes "__ulock_wait2") (CallPlaces.wait_name mapped space symbol_for rest has_stubs) wait
+                  | inr wake ↦ at (codes "__ulock_wake") (CallPlaces.wake_name mapped space symbol_for rest has_stubs) wake
+                ]
+              | inr yield ↦ at (codes "sched_yield") (CallPlaces.yield_name mapped space symbol_for rest has_stubs) yield
+            ]) (λ c4.
+          pick (CallPlaces.is_create mapped space symbol_for rest has_stubs a) to_create r5 c4
+            (λ is. at (codes "pthread_create") create_name is) (λ c5.
+          pick (CallPlaces.is_close mapped space symbol_for rest has_stubs a) _ r6 c5
+            (λ is. at (codes "mprotect") (CallPlaces.close_name mapped space symbol_for rest has_stubs) is) (λ c6.
+          pick (CallPlaces.is_mapping mapped space symbol_for rest has_stubs a) to_map r7 c6
+            (λ is. at (codes "_kernelrpc_mach_vm_map_trap") vm_map_name is) (λ c7.
+          pick (CallPlaces.is_write mapped space symbol_for rest has_stubs a) _ r8 c7
+            (λ is. at (codes "write") (CallPlaces.write_name mapped space symbol_for rest has_stubs) is) (λ c8.
+          pick (CallPlaces.is_read mapped space symbol_for rest has_stubs a) _ r9 c8
+            (λ is. at (codes "read") (CallPlaces.read_name mapped space symbol_for rest has_stubs) is) (λ c9.
+          pick (CallPlaces.is_report mapped space symbol_for rest has_stubs a) _ r10 c9
+            (λ is. at (codes "write$NOCANCEL") (CallPlaces.report_name mapped space symbol_for rest has_stubs) is) (λ c10.
+          CallPlaces.by_found_call found
+            (λ c is. record {
+              c = CallPlaces.call_text c;
+              name = CallPlaces.call_name mapped space symbol_for rest has_stubs c;
+              is = CallPlaces.called_at mapped space symbol_for rest has_stubs a c is;
+            })
+            (λ no_call.
+              let c11 : is_for_call said ≡ true =
+                sym (ap (λ (f : Option NamedCall). is_for_call (called_word f said)) no_call) ∙ c10 in
+              CallPlaces.by_found_number given
+                (λ g is. gave_stub a g is)
+                (λ no_gave.
+                  let plain : is_for_call (loaded_word a) ≡ true =
+                    sym (ap (λ (f : Option ℕ). is_for_call (said_quiet f (loaded_word a))) no_gave) ∙ c11 in
+                  absurd (false≢true (sym (CallPlaces.word_is_no_call (loaded_word a) (cond_small (has_code a) _ omega)) ∙ plain))))))))))))))
+
+  -- **`call_places`**: what the check protects there, and the stub of the text that it is.
+  mod _ (protected : (address : ℕ) → Bool)
+      (is_text : (o : ℕ) → o < length text → protected (tb + o) ≡ is_protected text stubs recipes o) where
+    pub call_places : (a : ℕ) → a < 2 ^ 64 → is_for_call (W a) ≡ true
+        → (protected a ≡ true)
+          × (((o : ℕ) × (a ≡ tb + o) × (stub_ok text o ≡ true)) ⊎ ((o : ℕ) → o < length text → a ≡ tb + o → ⊥))
+    call_places a low call =
+        let it = called_at_stub a low call in
+        let there = placed it.c it.name in
+        let o : ℕ = place it.c in
+        let at : a ≡ tb + o = it.is ∙ there.at_stub in
+        let inside : o < length text = omega only (there.inside) in
+        (ap protected at ∙ is_text o inside ∙ there.shut, inl (o, at, there.is_stub))
+
+  -- ## `called`
+  --
+  -- The words give a stand-in to the stubs whose slot is below 512 (`CallPlaces.any_stub`), so a `BL` to a later one
+  -- would run the stub's words: `few_stubs` says that there is none. It is what `is_stubbed` answers.
+  mod _ (few_stubs : length all_names ≤ 512) where
+    stands : (c : Text) (name : HasName all_names c) → is_for_call (W (tb + place c)) ≡ true
+    stands c name =
+        let j = name.slot in
+        let every = CallPlaces.every_stub_stands mapped space symbol_for rest has_stubs quiet is_low j name.is_inside
+              name.is_few in
+        let same : (get_or all_names j record { now = [] }).now ≡ c =
+          ap (λ (e : RefValue Text). e.now) (inside_default all_names j record { now = [] } name.other name.is_inside)
+            ∙ name.is_it in
+        let at : stub_of (get_or all_names j record { now = [] }).now ≡ tb + place c =
+          ap (λ (t : Text). stub_of t) same ∙ (placed c name).at_stub in
+        sym (ap (λ (a : ℕ). is_for_call (W a)) at) ∙ every
+
+    at_start : (to : ℕ) → is_stub_start stubs to ≡ true → is_for_call (W (tb + to)) ≡ true
+    at_start to is = elim (either _ _ is) [
+        | inl three ↦ elim (either _ _ three) [
+            | inl two ↦ elim (either _ _ two) [
+                | inl zeroth ↦ by 0 (omega only []) zeroth
+                | inr first ↦ by 1 (omega only []) first
+              ]
+            | inr second ↦ by 2 (omega only []) second
+          ]
+        | inr third ↦ by 3 (omega only []) third
+      ]
+      where
+        by : (i : ℕ) → i < 4 → eqb (get_or stubs i 0) to ≡ true → is_for_call (W (tb + to)) ≡ true
+        by i few same =
+            let it = four i few in
+            let to_is : place it.c ≡ to = sym it.taken ∙ (eqb-eq-true_iff (get_or stubs i 0) to).0 same in
+            subst (λ (x : ℕ). is_for_call (W (tb + x)) ≡ true) to_is (stands it.c it.name)
+
+    at_slot : (to : ℕ) → is_slot stubs to ≡ true → is_for_call (W (tb + to)) ≡ true
+    at_slot to is =
+        let parts = both _ _ is in
+        let range : (leb (get_or stubs 4 0) to ≡ true) × (leb to (get_or stubs 5 0) ≡ true) = both _ _ parts.0 in
+        let above : get_or stubs 4 0 ≤ to = grind only (range.0) in
+        let below : to ≤ get_or stubs 5 0 = grind only (range.1) in
+        let whole : (to - get_or stubs 4 0) % 48 ≡ 0 = (eqb-eq-true_iff _ _).0 parts.1 in
+        let n : ℕ = (to - get_or stubs 4 0) / 48 in
+        let apart : (m : ℕ) → m < length all_names → stub_place m ≡ stub_place 0 + 48 * m =
+          λ m m_in. omega only (Rattle.arm64_darwin.specs.Lemmas.StubOrder.stubs_exact {names = all_names}
+              (subst (λ (it : List Definition). Rattle.link.specs.Internal.Layout.IsLayoutOf layout it) written_is
+                linked_file.is_layout)
+              blank record { now = [] } m m_in,
+            (in_text 0 (omega only (count_is))).0) in
+        let last : ℕ = length all_names - 1 in
+        let last_in : last < length all_names = omega only (count_is) in
+        let n_in : n < length all_names =
+          omega only (above, below, whole, run_first, run_last, apart last last_in, count_is) in
+        let at : stub_place n ≡ to = omega only (apart n n_in, run_first, above, whole) in
+        let c : Text = (get_or all_names n record { now = [] }).now in
+        let name : HasName all_names c = record {
+              slot = n;
+              other = record { now = [] };
+              is_inside = n_in;
+              is_few = omega only (n_in, few_stubs);
+              is_it = refl;
+            } in
+        subst (λ (x : ℕ). is_for_call (W (tb + x)) ≡ true) at (stands c name)
+
+    pub called : (o : ℕ) → o % 4 ≡ 0 → o + 4 ≤ length text → is_bl (word_of text o) ≡ true
+        → is_stub_start stubs (target_of (word_of text o) o) ≡ true ⊎ is_slot stubs (target_of (word_of text o) o) ≡ true
+        → is_for_call (W (tb + target_of (word_of text o) o)) ≡ true
+    called o _ _ _ where_ = elim where_ [
+        | inl start ↦ at_start _ start
+        | inr slot ↦ at_slot _ slot
+      ]

@@ -13,6 +13,7 @@ has_no_wrapper _ linked _ loaded =
       detours = loaded.detours;
       is_inside = omega only loaded.is_inside;
       is_aligned = loaded.is_aligned;
+      is_code = λ _ is_index. absurd omega;
       has_text = record {
         in_user_space = omega only (loaded.is_inside, linked.in_user_space);
         byte = λ _ is_index. absurd omega;
