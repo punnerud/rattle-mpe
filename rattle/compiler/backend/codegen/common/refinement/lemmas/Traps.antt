@@ -28,7 +28,7 @@ from RattleMachine.Machine use runs_out
 from RattleMachine.Thread use Caller, Computation, at_node
 from RattleTrees.Node use choose, fault, op, ω, ◌⊕◌
 from RattleTrees.Proofs.Tree use root-node
-from RattleTrees.Tree use Tree
+from RattleTrees.Tree use Tree, node
 from std.Bool use false, false≢true, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
