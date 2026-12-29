@@ -33,7 +33,7 @@ from Rattle.arm64_order.specs.Lemmas.GatedRun use FromRun
 from Rattle.arm64_order.specs.Lemmas.OfRun use reached_starts
 from Rattle.arm64_order.specs.Lemmas.Touched use Spares, leaves_the_rest
 from Rattle.arm64_order.specs.Lemmas.InTurn use IsInTurn, allowed_in_turn
-from Rattle.arm64_order.specs.Lemmas.OfRun use HasEvents, IsRun, Run, got, is_update, load_kind, may_store, store_kind
+from Rattle.arm64_order.specs.Lemmas.OfRun use HasEvents, HasUnfenced, IsRun, Run, got, is_update, load_kind, may_store, store_kind
 from Rattle.arm64_order.specs.Lemmas.OnArm64 use after, arm64, barrier_of, does, in_kind, is_kernels, is_known, is_memory_call, spawns_at
 from Rattle.arm64_order.specs.Lemmas.Stepped use
     Does, Parts, both_true, does_load, does_order, in_all, loads, quiet, remakes, size_of, stores, touches, updates, within
@@ -1620,31 +1620,24 @@ mod _ (word_at : (address : ℕ) → ℕ) (who : (turn : ℕ) → ℕ) (total : 
         let is : before t n ≡ state_at j = run_state t n ran_ ∙ ap state_at (turn_of_step j it.earlier) in
         (t, n, ran_, ap (spawns_at word_at) is ∙ it.gave)
 
-    events_ : (compiled : IsCompiled {word_at = word_at} run is_run)
-        → HasEvents (arm64 word_at) threads_start parts graph run ram (spawns_at word_at)
-    events_ compiled = record {
-      unfenced = record {
-        loads_it = λ t n a it loads_ has. loads_it t n a it loads_ has;
-        stores_it = λ t n a it stores_ has. stores_it t n a it stores_ has;
-        loads_by = λ t n a it loads_ has. loads_by t n a it loads_ has;
-        stores_by = λ t n a it stores_ has. stores_by t n a it stores_ has;
-        which_store = λ t n _. which (does_of (before t n));
-        leaves_it = λ t n a it none_ loads_ _. leaves t n a it none_ loads_;
-        belongs = λ x stores_x past. belongs x stores_x past;
-        starts_with = λ x stores_x first_. starts_with x stores_x first_;
-        loads_belong = λ x loads_x. loads_belong x loads_x;
-        starts_it = λ t n k it spawns_. starts_it t n k it spawns_;
-        started_from = λ u positive. started_from u positive;
-        one_load = λ t n a b it loads_ has other _. one_load t n a b it loads_ has other;
-        one_store = λ t n a b it stores_ has other _. one_store t n a b it stores_ has other;
-        fences_it = λ t n kind it orders. fences_it t n kind it orders;
-        fenced_by = λ f inside is_fence. fenced_by f inside is_fence;
-        always_stores = λ t n _ update _. always (does_of (before t n)) update;
-      };
-      is_fenced_before = λ t n call a it less is_call has.
-          fenced_before run is_run compiled t n call a it less is_call has;
-      is_fenced_after = λ t call n a it less is_call has.
-          fenced_after run is_run compiled t call n a it less is_call has;
+    pub unfenced : HasUnfenced (arm64 word_at) threads_start parts graph run ram (spawns_at word_at)
+    unfenced = record {
+      loads_it = λ t n a it loads_ has. loads_it t n a it loads_ has;
+      stores_it = λ t n a it stores_ has. stores_it t n a it stores_ has;
+      loads_by = λ t n a it loads_ has. loads_by t n a it loads_ has;
+      stores_by = λ t n a it stores_ has. stores_by t n a it stores_ has;
+      which_store = λ t n _. which (does_of (before t n));
+      leaves_it = λ t n a it none_ loads_ _. leaves t n a it none_ loads_;
+      belongs = λ x stores_x past. belongs x stores_x past;
+      starts_with = λ x stores_x first_. starts_with x stores_x first_;
+      loads_belong = λ x loads_x. loads_belong x loads_x;
+      starts_it = λ t n k it spawns_. starts_it t n k it spawns_;
+      started_from = λ u positive. started_from u positive;
+      one_load = λ t n a b it loads_ has other _. one_load t n a b it loads_ has other;
+      one_store = λ t n a b it stores_ has other _. one_store t n a b it stores_ has other;
+      fences_it = λ t n kind it orders. fences_it t n kind it orders;
+      fenced_by = λ f inside is_fence. fenced_by f inside is_fence;
+      always_stores = λ t n _ update _. always (does_of (before t n)) update;
     }
       where
         loads_it : (t n a : ℕ) → ran t n → does_load (does_of (before t n)) ≡ true
@@ -1898,6 +1891,16 @@ mod _ (word_at : (address : ℕ) → ℕ) (who : (turn : ℕ) → ℕ) (total : 
                 (t, n, ran_, ap (thread_of (turn_of f)) is ∙ ap (λ k. suc (who k)) turn,
                   ap (slot_of (turn_of f)) is ∙ ap (λ k. (conf k).count (who k)) turn,
                   ap ((arm64 word_at).orders) same ∙ barrier ∙ ap some (sym (ap (kind_of (turn_of f)) is)))
+
+    events_ : (compiled : IsCompiled {word_at = word_at} run is_run)
+        → HasEvents (arm64 word_at) threads_start parts graph run ram (spawns_at word_at)
+    events_ compiled = record {
+      unfenced = unfenced;
+      is_fenced_before = λ t n call a it less is_call has.
+          fenced_before run is_run compiled t n call a it less is_call has;
+      is_fenced_after = λ t call n a it less is_call has.
+          fenced_after run is_run compiled t call n a it less is_call has;
+    }
 
     pub events : IsCompiled {word_at = word_at} run is_run → HasEvents (arm64 word_at) threads_start parts graph run ram (spawns_at word_at)
     events compiled = events_ compiled

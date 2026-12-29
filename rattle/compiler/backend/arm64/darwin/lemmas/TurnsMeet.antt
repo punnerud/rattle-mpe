@@ -1,0 +1,305 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- **Every chooser of threads gets turns that meet all premises of T** (`ThreadsFollow`), so what T says of a run of a built
+-- program's words is said of some run, with every thread that can take a step. `Why` names every way in which a proposal is
+-- skipped.
+
+from Arm64.Decode use Instr, decode
+from Arm64.State use Registers
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌+◌, ◌^◌, ◌≤◌, ◌*◌, ◌<◌, ◌-◌
+use Rattle.arm64_darwin.specs.Lemmas.EndlessRun
+from Rattle.arm64_order.specs.Lemmas.Calls use to_create
+from Rattle.arm64_order.specs.Lemmas.Stages use FinitelyBefore
+from Rattle.arm64_order.specs.Graph use endless
+from Rattle.arm64_order.specs.Lemmas.Fenced use ComesFrom
+from Rattle.arm64_order.specs.Lemmas.Fenced use IsBarredCall
+from Rattle.arm64_order.specs.Lemmas.Granting use asks_to_start
+from Rattle.arm64_order.specs.Lemmas.Staged use RunHasDependencies
+from Rattle.arm64_theorems.specs.Lemmas.Tabled use entry
+from Rattle.arm64_theorems.specs.Lemmas.Landed use IsGone
+from Rattle.arm64_theorems.specs.Lemmas.Safe use begun_at_first
+from Rattle.arm64_theorems.specs.Lemmas.Looser use runs_there_stays
+from Rattle.arm64_darwin.specs.Starts use IsReadyToBegin, StartsAreReady
+from Rattle.arm64_darwin.specs.Chip use Quiet, darwin_chip
+from Rattle.arm64_darwin.specs.Lemmas.Composed use AtMainNow, Real, FromDyld, IsFresh, StartPremises, main_process, stack_at_main, start_host, start_runs, landed_at, extra, may_start, ran_main, still_starting, gave_up_starting
+from Rattle.arm64_darwin.specs.Lemmas.Kept use IsPreparedWith, IsLinkedBut, own_build, threads_start_from_main
+from Rattle.arm64_darwin.specs.Lemmas.Landed use HasLanded, IsPlainProgram
+from Rattle.arm64_darwin.specs.Lemmas.Lifting use Keeps
+from Rattle.arm64_darwin.specs.Lemmas.Promise use keeps_of_sp
+from Rattle.arm64_darwin.specs.Lemmas.Replying use mac_rows
+from RattleMacos.SystemCalls use macos_calls
+from Rattle.arm64_darwin.specs.Lemmas.Silent use silent_steps
+from Rattle.arm64_darwin.specs.Lemmas.Sourced use InSource, source_theorem_from, its_bound, the_parts, wider_limit, its_words
+from Rattle.arm64_darwin.specs.Lemmas.Starting use AtMap, AtStart, BeginsThere, HasStartForm
+from Rattle.arm64_darwin.specs.System use MayCall
+from Rattle.arm64_order.specs.Graph use Graph, IsAllowed, IsFormed, up_to
+from Rattle.arm64_order.specs.Lemmas.Blocks use block_start
+from Rattle.arm64_order.specs.Lemmas.ByTurns use
+    Turns, all_started as all_were_started, allowed as turns_allowed, conf, events, first_born, formed as turns_formed,
+    from_run, graph, is_run as turns_is_run, its_stack, parts as turns_parts, run as turns_run, threads_start, asked_for
+from Rattle.arm64_order.specs.Lemmas.ByWords use HasWordsDependencies, known_by_counts
+from Rattle.arm64_order.specs.Lemmas.Calls use to_create
+from Rattle.arm64_order.specs.Lemmas.Fenced use ComesFrom, IsBarredCall, IsCompiled
+from Rattle.arm64_order.specs.Lemmas.Calls use is_for_call, macos, table_at, table_size
+from Rattle.arm64_order.specs.Lemmas.GatedRun use FromRun
+from Rattle.arm64_order.specs.Lemmas.Machine use There
+from Rattle.arm64_order.specs.Lemmas.OfRun use HasEvents, HasUnfenced, IsRun, Run
+from Rattle.arm64_order.specs.Lemmas.OnArm64 use arm64, spawns_at
+from Rattle.arm64_order.specs.Lemmas.Starting use runs
+from Rattle.arm64_order.specs.Lemmas.Stepped use Parts, code
+from Rattle.arm64_order.specs.Lemmas.Threads use begins
+from Rattle.arm64_processor.specs.Chip use HasWord
+from Rattle.arm64_theorems.specs.Lemmas.InProcess use CallsReach, HasPageCalls, IsBegun
+from Rattle.arm64_theorems.specs.Lemmas.Looser use looser_forking, runs_there
+from Rattle.arm64_theorems.specs.Lemmas.Safe use IsThreadsStart, apart, shut_at_origin, never_races, sound, unborn
+from Rattle.arm64_theorems.specs.Lemmas.Unmapped use IsApart
+from Rattle.assembler.specs.Lemmas.Running use processor_of
+from Rattle.assembler.specs.Loaded use IsLoaded, Linked
+from Rattle.object.specs.Code use Code
+from Rattle.object.types use symbol-Symbol as Symbol
+from Rattle.runtime.specs.Made use IsStart
+from Rattle.runtime.specs.Routines use Hole
+from Rattle.x64_refinement.specs.Interface use Interface, abi_for
+from RattleFunction.Processor use plain
+from RattleInstances.Behavior use IsSafe, Source
+from RattleThreads.Machine use Host, Label
+from RattleThreads.Runs use ProcessSteps, stays
+from RattleThreads.Start use Layouts
+from RattleThreads.Stubs use Stubs
+from X86.Std.List use ◌∈◌
+from native.Bool use ltb
+from RattleLanguage.Bytes use end_of, in_range, range
+from std.Bool use Bool, cond, false, true
+from Rattle.arm64_theorems.specs.Lemmas.Bounded use held_low
+from Rattle.arm64_darwin.specs.Lemmas.Stacking use copy_room
+from Rattle.runtime_theory.specs.Lemmas.Copying use copy_bytes
+from Rattle.arm64_theorems.specs.Lemmas.InProcess use IsBounded
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from Prim.Native.String use String
+use Rattle.arm64_darwin.specs.Lemmas.TwoSteps
+use Rattle.arm64_order.specs.Lemmas.Cleared
+use Rattle.arm64_theorems.specs.Lemmas.Forking
+use Rattle.arm64_darwin.specs.Dyld
+use Rattle.arm64_darwin.specs.Lemmas.NeverBad
+from Rattle.arm64_order.specs.Lemmas.Crossing use HasProcessorCrossing, HasSystemCrossing
+from Rattle.arm64_order.specs.Lemmas.NeverRun use IsImageChecked
+from Rattle.arm64_order.specs.Lemmas.Table use PageSizes
+use Rattle.arm64_darwin.specs.Lemmas.Landed
+use RattleMacos.Calls as Table
+from Rattle.arm64_darwin.specs.Lemmas.AtMainThreads use Worded, there_is_ram, threads_at_main, events_here, asked_here, begun_at
+from Rattle.arm64_order.specs.Lemmas.ByTurns use Conf, unfenced, spawned_at, does_at, address_of
+from Rattle.arm64_order.specs.Lemmas.Calls use to_stop
+from Rattle.arm64_order.specs.Lemmas.Stepped use in_all
+from std.Option use Option
+
+mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start_code : Code)
+    {ids : List ℕ} {holes : List Hole} (stack tables reserve : ℕ) (is_start : IsStart ids holes main stack tables reserve start_code)
+    (loaded_start : IsLoaded linked base start_code)
+    (interface : Interface)
+    (host : Host (processor_of (darwin_chip quiet) (abi_for (darwin_chip quiet) interface)))
+    (it : StartPremises quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host)
+    where
+  mod _ (source : Source) (layouts : Layouts (looser_forking host (HasStartForm it.process.address_of it.may_call host.image quiet) (BeginsThere it.process.address_of it.may_call host.image quiet)) source)
+      (linked_but : (place : layouts.Place)
+          → IsLinkedBut (λ (registers : Registers). MayCall quiet it.may_call registers.sp) (layouts.build place))
+      (stubs : (place : layouts.Place)
+          → Stubs (own_build (λ (registers : Registers). MayCall quiet it.may_call registers.sp) (layouts.build place)))
+      (safe : IsSafe source)
+      -- **Not met, to be proved**, as in `Composed.antt`, here of the layouts over the (looser_forking host (HasStartForm it.process.address_of it.may_call host.image quiet) (BeginsThere it.process.address_of it.may_call host.image quiet)) kernel.
+      -- `fits` is that the thread stack size which the start has written fits the configured one. It is asked of the `booted` that
+      -- is handed in, and the theorems below ask it of the run's own, after they have it: of every `booted` it can't be met, as
+      -- such a state may hold any page size up to 2^40.
+      (prepared : (now : Real quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it)
+          → (booted : AtMainNow quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it now)
+          → booted.at_main.page ≤ source.config.stack_size
+          → IsPreparedWith (λ (registers : Registers). MayCall quiet it.may_call registers.sp) (looser_forking host (HasStartForm it.process.address_of it.may_call host.image quiet) (BeginsThere it.process.address_of it.may_call host.image quiet)) layouts
+              (stack_at_main quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted)
+              (record { registers = booted.registers; bytes = now.memory.ram }))
+      -- The host's table of calls is macOS's, so it has the rows of `read` and `write` that the words need.
+      (mac_calls : (name : String) → host.system_calls name ≡ macos_calls name)
+      where
+
+    -- ## The turns that a chooser gets
+
+    mod _ {now : Real quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it}
+        (booted : AtMainNow quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it now)
+        (fits : booted.at_main.page ≤ source.config.stack_size) (worded : Worded quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls now booted fits)
+        (thread_room : (sp : ℕ) → MayCall quiet it.may_call sp → Rattle.arm64_darwin.specs.Threads.HasRoom it.may_call sp)
+        (ready : (thread : ℕ) → Registers) (ready_ok : (k : ℕ) → IsReadyToBegin quiet it.may_call (ready k))
+        where
+      abbrev pub first_registers : Registers
+      first_registers = (threads_at_main quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits).registers
+
+      -- No byte of the program's or of the kernel's table is at or above this.
+      abbrev pub end_ : ℕ
+      end_ = 2 ^ 66
+
+      abbrev pub memory_at_main : (address : ℕ) → ℕ
+      memory_at_main = (there_is_ram quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted end_ (omega only [])).0
+
+      -- The states after the first `turn` of the turns `who`.
+      abbrev pub states : (who : (turn : ℕ) → ℕ) (total turn : ℕ)
+          → Conf worded.word_at who total first_registers ready memory_at_main end_
+      states who total turn = conf worded.word_at who total first_registers ready memory_at_main end_ turn
+
+      -- Whether turn `j` has an access, and the thread that it starts.
+      abbrev pub accesses : (who : (turn : ℕ) → ℕ) (total j : ℕ) → Bool
+      accesses who total j =
+          in_all end_ (does_at worded.word_at who total first_registers ready memory_at_main end_ j)
+            (address_of (does_at worded.word_at who total first_registers ready memory_at_main end_ j))
+
+      abbrev pub starts : (who : (turn : ℕ) → ℕ) (total j : ℕ) → Option ℕ
+      starts who total j = spawned_at worded.word_at who total first_registers ready memory_at_main end_ j
+
+      -- **Why a proposal of thread `t` isn't taken**, where the first `turn` turns have been.
+      pub data Why (who : (turn : ℕ) → ℕ) (total turn t : ℕ) : Type 0 where
+        -- No turn has started it.
+        not_started : ¬ (t ≡ 0) → (states who total turn).started t ≡ 0 → Why who total turn t
+        -- It stands at a function that the words give no answer.
+        at_stop : worded.word_at ((states who total turn).regs t).pc ≡ to_stop → Why who total turn t
+        -- It stands at a call of libSystem that has no stand-in, outside the program's code unless the kernel serves it there. A
+        -- thread that has ended is there.
+        no_stand_in : is_for_call (worded.word_at ((states who total turn).regs t).pc) ≡ false
+            → decode (worded.word_at ((states who total turn).regs t).pc) ≡ none
+            → (host.kernel.service_at ((states who total turn).regs t) ≡ none
+                → host.image.bytes ((states who total turn).regs t).pc ≡ none)
+            → Why who total turn t
+        -- It asks for a new thread with a number that is in use.
+        number_used : (k : ℕ) → spawns_at worded.word_at ((states who total turn).regs t) ≡ some k
+            → ¬ (((states who total turn).started k ≡ 0) × ((states who total turn).count k ≡ 0)) → Why who total turn t
+        -- Its last act was a `pthread_create`: it has had no access since.
+        create_last : (i : ℕ) → i < turn → who i ≡ t → (k : ℕ) → starts who total i ≡ some k
+            → ((j : ℕ) → i < j → j < turn → who j ≡ t → accesses who total j ≡ false) → Why who total turn t
+        -- It was started, and its starter has had no access since.
+        starter_silent : ¬ (t ≡ 0) → (i : ℕ) → i < turn → starts who total i ≡ some t
+            → ((j : ℕ) → i < j → j < turn → who j ≡ who i → accesses who total j ≡ false) → Why who total turn t
+
+      -- **The premises of T** (`ThreadsFollow`), by its names.
+      pub record Premises : Type 1 where
+        pub start : (thread : ℕ) → Registers
+        pub parts : Parts
+        pub is_wide : table_at macos + table_size macos ≤ parts.limit
+        pub g : Graph
+        pub r : Run (arm64 worded.word_at) start parts g
+        pub is_run : IsRun (arm64 worded.word_at) start parts g r
+        pub ram : (address : ℕ) → ℕ
+        pub has : HasUnfenced (arm64 worded.word_at) start parts g r ram (spawns_at worded.word_at)
+        pub count : (thread : ℕ) → ℕ
+        pub ran_below : (t n : ℕ) → r.ran t n → n < count t
+        pub below_ran : (t n : ℕ) → n < count t → r.ran t n
+        pub deps : HasWordsDependencies worded.word_at start parts g r is_run ram has
+        pub formed : IsFormed g
+        pub allowed : IsAllowed g
+        pub size : ℕ
+        pub is_size : g.size ≡ up_to size
+        pub asked_for : (t n k : ℕ) → r.ran t n → spawns_at worded.word_at (r.before t n) ≡ some k → asks_to_start (r.before t n) (start k) ≡ true
+        pub processor : HasProcessorCrossing worded.word_at start parts g r is_run ram has
+        pub system : HasSystemCrossing worded.word_at start parts g r is_run ram has
+        pub is_clear : (address : ℕ) → parts.limit ≤ address → ram address ≡ 0
+        pub all_started : (t n : ℕ) → r.ran t n → ¬ (t ≡ 0) → (u : ℕ) × (m : ℕ) × (r.ran u m) × (spawns_at worded.word_at (r.before u m) ≡ some t)
+        pub starts_ready : StartsAreReady quiet it.may_call start
+        pub start_is : start 0 ≡ (threads_at_main quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits).registers
+        pub same_ram : (a : ℕ) → ((main_process quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted).memory.ram a ≡ ram a) ⊎ (IsGone (looser_forking host (HasStartForm it.process.address_of it.may_call host.image quiet) (BeginsThere it.process.address_of it.may_call host.image quiet)) (main_process quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted) a ⊎ (2 ^ 47 ≤ a))
+        pub free_is_gone : (a : ℕ) → a < 2 ^ 47 → ram (entry a) ≡ 0 → IsGone (looser_forking host (HasStartForm it.process.address_of it.may_call host.image quiet) (BeginsThere it.process.address_of it.may_call host.image quiet)) (main_process quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted) a
+      -- What T then says.
+      abbrev pub Concluded : (p : Premises) → Type 0
+      Concluded p =
+          let word_at = worded.word_at in
+          let is_image = worded.is_image in
+          let none_outside = worded.none_outside in
+          let asks = worded.asks in
+          let calls = worded.calls in
+          let to_system = worded.to_system in
+          let checked = worded.checked in
+          let start = p.start in
+          let parts = p.parts in
+          let is_wide = p.is_wide in
+          let g = p.g in
+          let r = p.r in
+          let is_run = p.is_run in
+          let ram = p.ram in
+          let has = p.has in
+          let count = p.count in
+          let ran_below = p.ran_below in
+          let below_ran = p.below_ran in
+          let deps = p.deps in
+          let formed = p.formed in
+          let allowed = p.allowed in
+          let size = p.size in
+          let is_size = p.is_size in
+          let asked_for = p.asked_for in
+          let processor = p.processor in
+          let system = p.system in
+          let is_clear = p.is_clear in
+          let all_started = p.all_started in
+          let starts_ready = p.starts_ready in
+          let start_is = p.start_is in
+          let same_ram = p.same_ram in
+          let free_is_gone = p.free_is_gone in
+          InSource it.process.address_of it.may_call quiet (abi_for (darwin_chip quiet) interface) host source (main_process quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted) (threads_at_main quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits) word_at is_image none_outside asks calls (main_process quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted) [] stays to_system start parts is_wide it.is_darwin g r is_run ram (events_here quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system checked start parts is_wide g r is_run ram has count ran_below below_ran deps formed allowed size is_size asked_for processor system is_clear all_started starts_ready start_is same_ram free_is_gone) (known_by_counts word_at start parts g r is_run ram (events_here quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system checked start parts is_wide g r is_run ram has count ran_below below_ran deps formed allowed size is_size asked_for processor system is_clear all_started starts_ready start_is same_ram free_is_gone) count ran_below below_ran) deps formed allowed size is_size (asked_here quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system checked start parts is_wide g r is_run ram has count ran_below below_ran deps formed allowed size is_size asked_for processor system is_clear all_started starts_ready start_is same_ram free_is_gone) all_started (mac_rows word_at host.system_calls mac_calls) starts_ready (begun_at quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system start ram start_is same_ram free_is_gone (the_parts it.process.address_of it.may_call quiet (abi_for (darwin_chip quiet) interface) host source (main_process quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted) (threads_at_main quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits) word_at is_image none_outside asks calls (main_process quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted) [] stays to_system start parts is_wide it.is_darwin g r is_run ram (events_here quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system checked start parts is_wide g r is_run ram has count ran_below below_ran deps formed allowed size is_size asked_for processor system is_clear all_started starts_ready start_is same_ram free_is_gone) (known_by_counts word_at start parts g r is_run ram (events_here quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system checked start parts is_wide g r is_run ram has count ran_below below_ran deps formed allowed size is_size asked_for processor system is_clear all_started starts_ready start_is same_ram free_is_gone) count ran_below below_ran) deps formed allowed size is_size (asked_here quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system checked start parts is_wide g r is_run ram has count ran_below below_ran deps formed allowed size is_size asked_for processor system is_clear all_started starts_ready start_is same_ram free_is_gone) all_started) (wider_limit it.process.address_of it.may_call quiet (abi_for (darwin_chip quiet) interface) host source (main_process quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted) (threads_at_main quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits) word_at is_image none_outside asks calls (main_process quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it booted) [] stays to_system start parts is_wide it.is_darwin g r is_run ram (events_here quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system checked start parts is_wide g r is_run ram has count ran_below below_ran deps formed allowed size is_size asked_for processor system is_clear all_started starts_ready start_is same_ram free_is_gone) (known_by_counts word_at start parts g r is_run ram (events_here quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system checked start parts is_wide g r is_run ram has count ran_below below_ran deps formed allowed size is_size asked_for processor system is_clear all_started starts_ready start_is same_ram free_is_gone) count ran_below below_ran) deps formed allowed size is_size (asked_here quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits word_at is_image none_outside asks calls to_system checked start parts is_wide g r is_run ram has count ran_below below_ran deps formed allowed size is_size asked_for processor system is_clear all_started starts_ready start_is same_ram free_is_gone) all_started))
+
+      pub applies : (p : Premises) → Concluded p
+      applies p = worded.follows p.start p.parts p.is_wide p.g p.r p.is_run p.ram p.has p.count p.ran_below p.below_ran p.deps p.formed p.allowed p.size p.is_size p.asked_for p.processor p.system p.is_clear p.all_started p.starts_ready p.start_is p.same_ram p.free_is_gone
+
+      -- **The run of the turns meets every premise**: the run, the graph, the memory and the stacks are those of `ByTurns.antt`.
+      pub premises_of : (who : (turn : ℕ) → ℕ) (total : ℕ)
+          → (turns : Turns worded.word_at who total first_registers ready memory_at_main end_) → Premises
+      premises_of who total turns =
+          let word_at = worded.word_at in
+          let main_ = first_registers in
+          let ram = memory_at_main in
+          let limit : ℕ = end_ in
+          let is_wide : table_at macos + table_size macos ≤ limit = omega only [] in
+          let one = (threads_at_main quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits).is_ready in
+          let two = booted.is_ready in
+          let same : main_ ≡ booted.registers = grind only (one, two) in
+          let at_sp : main_.sp ≡ it.process.registers.sp = ap (λ (s : Registers). s.sp) same ∙ booted.at_main.state.has_sp in
+          let may : MayCall quiet it.may_call main_.sp =
+            subst⁻¹ (λ sp. MayCall quiet it.may_call sp) at_sp it.may in
+          let main_ready : IsReadyToBegin quiet it.may_call main_ = record {
+              is_aligned = subst⁻¹ (λ sp. sp % 16 ≡ 0) at_sp it.loaded.has_stack.1;
+              has_room = thread_room main_.sp may;
+              may_call_there = may;
+            } in
+          let start = threads_start word_at who total main_ ready ram limit turns in
+          let start_is : start 0 ≡ main_ = first_born word_at who total main_ ready ram limit turns total (omega) in
+          let starts_ready : StartsAreReady quiet it.may_call start = λ k.
+            elim (its_stack word_at who total main_ ready ram limit turns k) [
+              | inl (_, is) ↦ subst⁻¹ (λ (s : Registers). IsReadyToBegin quiet it.may_call s) is main_ready
+              | inr is ↦ record {
+                  is_aligned = subst⁻¹ (λ sp. sp % 16 ≡ 0) is (ready_ok k).is_aligned;
+                  has_room = subst⁻¹ (λ sp. Rattle.arm64_darwin.specs.Threads.HasRoom it.may_call sp) is (ready_ok k).has_room;
+                  may_call_there = subst⁻¹ (λ sp. MayCall quiet it.may_call sp) is (ready_ok k).may_call_there;
+                }
+            ] in
+          let memory = there_is_ram quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted end_ is_wide in
+          record {
+            start = start;
+            parts = turns_parts word_at who total main_ ready ram limit turns;
+            is_wide = is_wide;
+            g = graph word_at who total main_ ready ram limit;
+            r = turns_run word_at who total main_ ready ram limit turns;
+            is_run = turns_is_run word_at who total main_ ready ram limit turns;
+            ram = ram;
+            has = unfenced word_at who total main_ ready ram limit turns;
+            count = λ t. (conf word_at who total main_ ready ram limit total).count t;
+            ran_below = λ _ _ it_. it_;
+            below_ran = λ _ _ it_. it_;
+            deps = λ _ _ _. refl;
+            formed = turns_formed word_at who total main_ ready ram limit turns;
+            allowed = turns_allowed word_at who total main_ ready ram limit turns;
+            size = block_start (suc (limit + limit)) (suc total);
+            is_size = refl;
+            asked_for = λ t n k it_ spawns_. asked_for word_at who total main_ ready ram limit turns t n k it_ spawns_;
+            processor = λ _ _ _ _ _. refl;
+            system = λ _ _ _ _. refl;
+            is_clear = memory.1;
+            all_started = all_were_started word_at who total main_ ready ram limit turns;
+            starts_ready = starts_ready;
+            start_is = start_is;
+            same_ram = memory.2;
+            free_is_gone = memory.3;
+          }
