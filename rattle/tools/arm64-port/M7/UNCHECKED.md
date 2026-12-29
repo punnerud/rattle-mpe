@@ -803,6 +803,19 @@ What it doesn't show:
   conditions: not even one turn of `main`, since nothing says here what `main`'s first word is. The empty schedule says
   nothing.
 - The stubs' words and addresses in them are chosen, and the BLs are filled in by hand.
+- **Why no such schedule of a program that starts its thread with `std` is computed (measured 29 December).** In
+  `tools/arm64-port/M7-built-example/thread.rt` (`main` calls `std::thread::spawn` and joins), built by the baseline
+  generator, `main`'s thread takes 753,688 steps over 13,916 words from the first word of the text to the call of
+  `pthread_create` (some 293,000 of them before the first call of macOS that maps memory), and the new thread 103,841 to its end (`count.py` there, which runs the file's words in a small emulator of its own:
+  a measurement, no proof). `guard_turns` wants the registers and memory of every turn, so a schedule would have to be
+  run in AnTT for that many steps; that wasn't tried, and `ByTurns`' states as they are written aren't made for it. A
+  program can't start a thread without `std`'s heap: only `core`, `alloc`, `os` and `std` may declare the intrinsics.
+  Ways that remain, none tried: a proved fast runner with checkpoints; lemmas for the heap's and `std`'s routines; or a
+  schedule that begins at a later state than `main`'s, which `guard_turns` doesn't take.
+- **The verdict of a program isn't an AnTT file.** The `verdict` step builds its theorem inside the compiler and checks
+  it there, and `IsMacProgramOf` is what `mac_objects`' contract says of the value that it returned. So `verified` and
+  `built` can't be had as closed terms of one program; `ThreadsEnd.threads_theorem_applies` takes them and closes the
+  rest of the premises outside the conclusion with `ProcessMac`'s kernel.
 - `guard_turns` takes `HasRoom` from `MayCall` as a premise, as the theorem's own proof does (`Bridged.antt`).
 - **It covers finite runs only:** the premises of the endless part have no guard. Nothing about which runs a real Mac has.
 - `LDAR`, `STLR` and the updates aren't asked to be aligned.

@@ -1,0 +1,12 @@
+#![dialect(Rust)]
+
+//! Starts a thread.
+
+#[unconfined]
+fn main() -> u8 {
+    let worker = std::thread::spawn(|| 40u8);
+    match worker.join() {
+        Ok(n) => n + 2,
+        Err(_) => 1,
+    }
+}
