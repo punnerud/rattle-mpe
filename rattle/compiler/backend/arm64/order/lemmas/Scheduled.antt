@@ -205,8 +205,8 @@ mod _ (word_at : (address : ℕ) → ℕ) (main : Registers) (ready : (thread : 
     pub who : (turn : ℕ) → ℕ
     pub total : ℕ
 
-  abbrev pub now : (s : Sched) → Conf word_at s.who s.total main ready ram limit
-  now s = conf word_at s.who s.total main ready ram limit s.total
+  abbrev pub so_far : (s : Sched) → Conf word_at s.who s.total main ready ram limit
+  so_far s = conf word_at s.who s.total main ready ram limit s.total
 
   -- Whether thread `t` takes a turn where the states are these.
   abbrev pub goes : (regs : (thread : ℕ) → Registers) (started count : (thread : ℕ) → ℕ) (t : ℕ) → Bool
@@ -214,7 +214,7 @@ mod _ (word_at : (address : ℕ) → ℕ) (main : Registers) (ready : (thread : 
       has_begun started t && (is_known (op_of (word_at (regs t).pc)) && free started count (spawns_at word_at (regs t)))
 
   abbrev pub takes_turn : Sched → (t : ℕ) → Bool
-  takes_turn s t = goes (now s).regs (now s).started (now s).count t
+  takes_turn s t = goes (so_far s).regs (so_far s).started (so_far s).count t
 
   abbrev pub added : Sched → (t : ℕ) → Sched
   added s t = record { who = λ i. cond (eqb i s.total) t (s.who i); total = suc s.total }
@@ -259,7 +259,7 @@ mod _ (word_at : (address : ℕ) → ℕ) (main : Registers) (ready : (thread : 
           (agree (added s t).who (added s t).total s.who s.total i (λ j under. other j (omega only (under, low))), other i low)
 
       at_new : (carried (added s t).who (added s t).total s.who s.total
-              (conf word_at (added s t).who (added s t).total main ready ram limit s.total) ≡ now s)
+              (conf word_at (added s t).who (added s t).total main ready ram limit s.total) ≡ so_far s)
           × ((added s t).who s.total ≡ t)
       at_new =
           let is : eqb s.total s.total ≡ true = grind_qf only in
@@ -275,11 +275,11 @@ mod _ (word_at : (address : ℕ) → ℕ) (main : Registers) (ready : (thread : 
           × (¬ (u ≡ 0) → ¬ (started u ≡ 0))
           × ((k : ℕ) → spawns_at word_at (regs u) ≡ some k → (started k ≡ 0) × (count k ≡ 0))
 
-      new_one : One (now s).regs (now s).started (now s).count t
+      new_one : One (so_far s).regs (so_far s).started (so_far s).count t
       new_one =
-          let regs = (now s).regs in
-          let started = (now s).started in
-          let count = (now s).count in
+          let regs = (so_far s).regs in
+          let started = (so_far s).started in
+          let count = (so_far s).count in
           let parts_ : (has_begun started t ≡ true)
               × (is_known (op_of (word_at (regs t).pc)) && free started count (spawns_at word_at (regs t)) ≡ true) =
             both (has_begun started t) _ taken in
@@ -293,16 +293,16 @@ mod _ (word_at : (address : ℕ) → ℕ) (main : Registers) (ready : (thread : 
           both true two it = (refl, it)
           both false _ never = grind only never
 
-          started_of : (first : Bool) → eqb t 0 ≡ first → (none_ : Bool) → eqb ((now s).started t) 0 ≡ none_
-              → cond first true (cond none_ false true) ≡ true → ¬ (t ≡ 0) → ¬ ((now s).started t ≡ 0)
+          started_of : (first : Bool) → eqb t 0 ≡ first → (none_ : Bool) → eqb ((so_far s).started t) 0 ≡ none_
+              → cond first true (cond none_ false true) ≡ true → ¬ (t ≡ 0) → ¬ ((so_far s).started t ≡ 0)
           started_of true is _ _ _ other = absurd (other (grind_qf only (is)))
           started_of false _ true _ never _ = grind only never
           started_of false _ false is _ _ = λ zero_. grind_qf only (is, zero_)
 
-          unused : (k : ℕ) → eqb ((now s).started k) 0 && eqb ((now s).count k) 0 ≡ true
-              → ((now s).started k ≡ 0) × ((now s).count k ≡ 0)
+          unused : (k : ℕ) → eqb ((so_far s).started k) 0 && eqb ((so_far s).count k) 0 ≡ true
+              → ((so_far s).started k ≡ 0) × ((so_far s).count k ≡ 0)
           unused k it =
-              let two = both (eqb ((now s).started k) 0) (eqb ((now s).count k) 0) it in
+              let two = both (eqb ((so_far s).started k) 0) (eqb ((so_far s).count k) 0) it in
               (grind_qf only (two.0), grind_qf only (two.1))
 
       abbrev Kept : (i : ℕ) → Type 0
@@ -317,22 +317,22 @@ mod _ (word_at : (address : ℕ) → ℕ) (main : Registers) (ready : (thread : 
           which : Dec (i ≡ s.total) → Kept i
           which (yes last) =
               let c_is = at_new.0 in
-              let regs_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).regs ≡ (now s).regs =
+              let regs_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).regs ≡ (so_far s).regs =
                 ap (λ n. (conf word_at (added s t).who (added s t).total main ready ram limit n).regs) last
                 ∙ ap (λ c. c.regs) c_is in
-              let started_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).started ≡ (now s).started =
+              let started_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).started ≡ (so_far s).started =
                 ap (λ n. (conf word_at (added s t).who (added s t).total main ready ram limit n).started) last
                 ∙ ap (λ c. c.started) c_is in
-              let count_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).count ≡ (now s).count =
+              let count_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).count ≡ (so_far s).count =
                 ap (λ n. (conf word_at (added s t).who (added s t).total main ready ram limit n).count) last
                 ∙ ap (λ c. c.count) c_is in
               let u_is : (added s t).who i ≡ t = ap (added s t).who last ∙ at_new.1 in
               subst⁻¹ (λ r. One r (conf word_at (added s t).who (added s t).total main ready ram limit i).started
                     (conf word_at (added s t).who (added s t).total main ready ram limit i).count ((added s t).who i)) regs_is
-                (subst⁻¹ (λ a. One (now s).regs a (conf word_at (added s t).who (added s t).total main ready ram limit i).count
+                (subst⁻¹ (λ a. One (so_far s).regs a (conf word_at (added s t).who (added s t).total main ready ram limit i).count
                       ((added s t).who i)) started_is
-                  (subst⁻¹ (λ n. One (now s).regs (now s).started n ((added s t).who i)) count_is
-                    (subst⁻¹ (λ u. One (now s).regs (now s).started (now s).count u) u_is new_one)))
+                  (subst⁻¹ (λ n. One (so_far s).regs (so_far s).started n ((added s t).who i)) count_is
+                    (subst⁻¹ (λ u. One (so_far s).regs (so_far s).started (so_far s).count u) u_is new_one)))
           which (no other_) =
               let under : i < s.total = omega only (low, other_) in
               let kept = before_kept i under in

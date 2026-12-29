@@ -94,6 +94,24 @@ from Rattle.arm64_order.specs.Lemmas.ByTurns use Conf, unfenced, spawned_at, doe
 from Rattle.arm64_order.specs.Lemmas.Calls use to_stop
 from Rattle.arm64_order.specs.Lemmas.Stepped use in_all
 from std.Option use Option
+from Rattle.arm64_order.specs.Lemmas.Scheduled use Sched, added, agree, at_most, carried, free, goes, has_begun, keeps, so_far, says_nothing, sched, sched_meets, takes_turn
+from Rattle.arm64_order.specs.Lemmas.ByTurns use at_count, before, first_piece, has_byte, is_for, does_of, origin, past_own, state_at, stays_born, step_turn, the_turn, turn_of_step, turn_ran, run_state
+from Rattle.arm64_order.specs.Lemmas.Calls use Op, answer, op_of
+from Rattle.arm64_order.specs.Lemmas.OnArm64 use is_known
+from RattleThreads.Machine use ProcessStep, absent, by_user, executing, ready, with_task
+from RattleThreads.Proofs.Landing.Facts use assigned_at
+from Rattle.arm64_theorems.specs.Lemmas.Landed use Goes, goes_twice, one_step
+from native.Decide use ℕ_discrete
+from Prim use Dec
+from native.Bool use eqb
+from std.Bool use ◌&&◌, false≢true
+from Rattle.arm64_order.specs.Lemmas.OnArm64 use numbered
+from native.Decide use dec_lt
+from std.HLevel use hedberg
+from std.Option use Option
+from Rattle.arm64_order.specs.Lemmas.ByTurns use cond_yes
+from Prim.Native.Nat use zero
+from RattleThreads.Machine use begins as begins_task
 
 mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start_code : Code)
     {ids : List ℕ} {holes : List Hole} (stack tables reserve : ℕ) (is_start : IsStart ids holes main stack tables reserve start_code)
@@ -128,7 +146,7 @@ mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start_code
         (booted : AtMainNow quiet main linked base start_code stack tables reserve is_start loaded_start (abi_for (darwin_chip quiet) interface) host it now)
         (fits : booted.at_main.page ≤ source.config.stack_size) (worded : Worded quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls now booted fits)
         (thread_room : (sp : ℕ) → MayCall quiet it.may_call sp → Rattle.arm64_darwin.specs.Threads.HasRoom it.may_call sp)
-        (ready : (thread : ℕ) → Registers) (ready_ok : (k : ℕ) → IsReadyToBegin quiet it.may_call (ready k))
+        (stacks : (thread : ℕ) → Registers) (ready_ok : (k : ℕ) → IsReadyToBegin quiet it.may_call (stacks k))
         where
       abbrev pub first_registers : Registers
       first_registers = (threads_at_main quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits).registers
@@ -142,17 +160,17 @@ mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start_code
 
       -- The states after the first `turn` of the turns `who`.
       abbrev pub states : (who : (turn : ℕ) → ℕ) (total turn : ℕ)
-          → Conf worded.word_at who total first_registers ready memory_at_main end_
-      states who total turn = conf worded.word_at who total first_registers ready memory_at_main end_ turn
+          → Conf worded.word_at who total first_registers stacks memory_at_main end_
+      states who total turn = conf worded.word_at who total first_registers stacks memory_at_main end_ turn
 
       -- Whether turn `j` has an access, and the thread that it starts.
       abbrev pub accesses : (who : (turn : ℕ) → ℕ) (total j : ℕ) → Bool
       accesses who total j =
-          in_all end_ (does_at worded.word_at who total first_registers ready memory_at_main end_ j)
-            (address_of (does_at worded.word_at who total first_registers ready memory_at_main end_ j))
+          in_all end_ (does_at worded.word_at who total first_registers stacks memory_at_main end_ j)
+            (address_of (does_at worded.word_at who total first_registers stacks memory_at_main end_ j))
 
       abbrev pub starts : (who : (turn : ℕ) → ℕ) (total j : ℕ) → Option ℕ
-      starts who total j = spawned_at worded.word_at who total first_registers ready memory_at_main end_ j
+      starts who total j = spawned_at worded.word_at who total first_registers stacks memory_at_main end_ j
 
       -- **Why a proposal of thread `t` isn't taken**, where the first `turn` turns have been.
       pub data Why (who : (turn : ℕ) → ℕ) (total turn t : ℕ) : Type 0 where
@@ -246,7 +264,7 @@ mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start_code
 
       -- **The run of the turns meets every premise**: the run, the graph, the memory and the stacks are those of `ByTurns.antt`.
       pub premises_of : (who : (turn : ℕ) → ℕ) (total : ℕ)
-          → (turns : Turns worded.word_at who total first_registers ready memory_at_main end_) → Premises
+          → (turns : Turns worded.word_at who total first_registers stacks memory_at_main end_) → Premises
       premises_of who total turns =
           let word_at = worded.word_at in
           let main_ = first_registers in
@@ -264,10 +282,10 @@ mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start_code
               has_room = thread_room main_.sp may;
               may_call_there = may;
             } in
-          let start = threads_start word_at who total main_ ready ram limit turns in
-          let start_is : start 0 ≡ main_ = first_born word_at who total main_ ready ram limit turns total (omega) in
+          let start = threads_start word_at who total main_ stacks ram limit turns in
+          let start_is : start 0 ≡ main_ = first_born word_at who total main_ stacks ram limit turns total (omega) in
           let starts_ready : StartsAreReady quiet it.may_call start = λ k.
-            elim (its_stack word_at who total main_ ready ram limit turns k) [
+            elim (its_stack word_at who total main_ stacks ram limit turns k) [
               | inl (_, is) ↦ subst⁻¹ (λ (s : Registers). IsReadyToBegin quiet it.may_call s) is main_ready
               | inr is ↦ record {
                   is_aligned = subst⁻¹ (λ sp. sp % 16 ≡ 0) is (ready_ok k).is_aligned;
@@ -278,28 +296,639 @@ mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start_code
           let memory = there_is_ram quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted end_ is_wide in
           record {
             start = start;
-            parts = turns_parts word_at who total main_ ready ram limit turns;
+            parts = turns_parts word_at who total main_ stacks ram limit turns;
             is_wide = is_wide;
-            g = graph word_at who total main_ ready ram limit;
-            r = turns_run word_at who total main_ ready ram limit turns;
-            is_run = turns_is_run word_at who total main_ ready ram limit turns;
+            g = graph word_at who total main_ stacks ram limit;
+            r = turns_run word_at who total main_ stacks ram limit turns;
+            is_run = turns_is_run word_at who total main_ stacks ram limit turns;
             ram = ram;
-            has = unfenced word_at who total main_ ready ram limit turns;
-            count = λ t. (conf word_at who total main_ ready ram limit total).count t;
+            has = unfenced word_at who total main_ stacks ram limit turns;
+            count = λ t. (conf word_at who total main_ stacks ram limit total).count t;
             ran_below = λ _ _ it_. it_;
             below_ran = λ _ _ it_. it_;
             deps = λ _ _ _. refl;
-            formed = turns_formed word_at who total main_ ready ram limit turns;
-            allowed = turns_allowed word_at who total main_ ready ram limit turns;
+            formed = turns_formed word_at who total main_ stacks ram limit turns;
+            allowed = turns_allowed word_at who total main_ stacks ram limit turns;
             size = block_start (suc (limit + limit)) (suc total);
             is_size = refl;
-            asked_for = λ t n k it_ spawns_. asked_for word_at who total main_ ready ram limit turns t n k it_ spawns_;
+            asked_for = λ t n k it_ spawns_. asked_for word_at who total main_ stacks ram limit turns t n k it_ spawns_;
             processor = λ _ _ _ _ _. refl;
             system = λ _ _ _ _. refl;
             is_clear = memory.1;
-            all_started = all_were_started word_at who total main_ ready ram limit turns;
+            all_started = all_were_started word_at who total main_ stacks ram limit turns;
             starts_ready = starts_ready;
             start_is = start_is;
             same_ram = memory.2;
             free_is_gone = memory.3;
           }
+
+      -- ### Facts of the turns
+
+      abbrev Meets_ : (who : (turn : ℕ) → ℕ) (total : ℕ) → Type 0
+      Meets_ who total = Turns worded.word_at who total first_registers stacks memory_at_main end_
+
+      -- What T says of the run of the turns.
+      abbrev said : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) → Concluded (premises_of who total turns)
+      said who total turns = applies (premises_of who total turns)
+
+      abbrev step_of_thread : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t n : ℕ) → Registers
+      step_of_thread who total turns t n = before worded.word_at who total first_registers stacks memory_at_main end_ turns t n
+
+      -- A turn is a step of its thread, from the state that the turns have there.
+      turn_is_step : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (j : ℕ) → j < total
+          → ((states who total j).count (who j) < (states who total total).count (who j))
+            × (step_of_thread who total turns (who j) ((states who total j).count (who j)) ≡ state_at worded.word_at who total first_registers stacks memory_at_main end_ j)
+      turn_is_step who total turns j low =
+          let ran_ = turn_ran worded.word_at who total first_registers stacks memory_at_main end_ turns j low in
+          (ran_,
+            run_state worded.word_at who total first_registers stacks memory_at_main end_ turns (who j) ((states who total j).count (who j)) ran_
+            ∙ ap (state_at worded.word_at who total first_registers stacks memory_at_main end_) (turn_of_step worded.word_at who total first_registers stacks memory_at_main end_ turns j low))
+
+      -- A turn with an access is a step with a piece.
+      turn_has_piece : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (j : ℕ) → j < total
+          → accesses who total j ≡ true
+          → first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns (who j) ((states who total j).count (who j))
+            < first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns (who j) (suc ((states who total j).count (who j)))
+      turn_has_piece who total turns j low access =
+          let u = who j in
+          let m = (states who total j).count u in
+          let step_ = turn_is_step who total turns j low in
+          let byte_ : has_byte worded.word_at who total first_registers stacks memory_at_main end_ turns (does_of worded.word_at who total first_registers stacks memory_at_main end_ (step_of_thread who total turns u m)) ≡ true =
+            ap (λ s. has_byte worded.word_at who total first_registers stacks memory_at_main end_ turns (does_of worded.word_at who total first_registers stacks memory_at_main end_ s)) step_.1 ∙ access in
+          let below : ltb m ((states who total total).count u) ≡ true = let under = step_.0 in grind_qf only (under) in
+          more (ltb m ((states who total total).count u)) below
+            (has_byte worded.word_at who total first_registers stacks memory_at_main end_ turns (does_of worded.word_at who total first_registers stacks memory_at_main end_ (step_of_thread who total turns u m))) byte_ (first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns u m)
+        where
+          more : (below : Bool) → below ≡ true → (byte_ : Bool) → byte_ ≡ true → (first : ℕ)
+              → first < first + cond below (cond byte_ 1 0) 1
+          more true _ true _ first = omega
+          more false never _ _ _ = grind only never
+          more true _ false never _ = grind only never
+
+      -- A later turn of a thread is a later step of it.
+      later_step : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (i j : ℕ) → i < j → j < total → who j ≡ who i
+          → (states who total i).count (who i) < (states who total j).count (who j)
+      later_step who total turns i j under low same =
+          subst⁻¹ (λ u. (states who total i).count (who i) < (states who total j).count u) same
+            (past_own worded.word_at who total first_registers stacks memory_at_main end_ i j under)
+
+      -- ### The starter of a thread that the process has none for has had no access since it started it
+
+      silent_since : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t i j : ℕ) → i < total
+          → starts who total i ≡ some t → i < j → j < total → who j ≡ who i
+          → (said who total turns).follows.name t ≡ none → accesses who total j ≡ false
+      unfolding premises_of
+      silent_since who total turns t i j first gave under low same unnamed = by_access (accesses who total j) refl
+        where
+          by_access : (access : Bool) → accesses who total j ≡ access → accesses who total j ≡ false
+          by_access false is = is
+          by_access true has =
+              let u = who i in
+              let m = (states who total i).count u in
+              let n = (states who total j).count (who j) in
+              let step_ = turn_is_step who total turns i first in
+              let spawn : spawns_at worded.word_at (step_of_thread who total turns u m) ≡ some t =
+                ap (spawns_at worded.word_at) step_.1 ∙ gave in
+              let after : m < n = later_step who total turns i j under low same in
+              let ran_later : n < (states who total total).count u =
+                subst (λ v. n < (states who total total).count v) same (turn_is_step who total turns j low).0 in
+              let piece : first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns u n < first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns u (suc n) =
+                subst (λ v. first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns v n < first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns v (suc n)) same (turn_has_piece who total turns j low has) in
+              absurd ((said who total turns).born u m t step_.0 spawn n (first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns u n) after ran_later (omega) piece unnamed)
+
+      -- ### The steps of a thread that the process has
+
+      abbrev heard_of : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (u : ℕ) (named : Option ℕ)
+          → (said who total turns).follows.name u ≡ named → ℕ
+      heard_of who total turns u none _ = 0
+      heard_of who total turns u (some i) is = ((said who total turns).thread_heard u i is).0
+
+      abbrev heard_by : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (u : ℕ) → ℕ
+      heard_by who total turns u = heard_of who total turns u ((said who total turns).follows.name u) refl
+
+      names_discrete : (a b : Option ℕ) → Dec (a ≡ b)
+      names_discrete none none = yes refl
+      names_discrete (some a) (some b) = elim (ℕ_discrete a b) [
+        | yes same ↦ yes (ap some same)
+        | no other ↦ no (λ same. other (grind only same))
+      ]
+      names_discrete none (some _) = no (λ same. grind only same)
+      names_discrete (some _) none = no (λ same. grind only same)
+
+      heard_is : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (u i : ℕ)
+          (named : (said who total turns).follows.name u ≡ some i)
+          → heard_by who total turns u ≡ ((said who total turns).thread_heard u i named).0
+      heard_is who total turns u i named = go ((said who total turns).follows.name u) refl named
+        where
+          go : (o : Option ℕ) (is : (said who total turns).follows.name u ≡ o) → o ≡ some i
+              → heard_of who total turns u o is ≡ ((said who total turns).thread_heard u i named).0
+          go none _ wrong = absurd (grind only wrong)
+          go (some other) is same =
+              let numbers : other ≡ i = grind only same in
+              subst⁻¹ (λ k. (at : (said who total turns).follows.name u ≡ some k)
+                  → ((said who total turns).thread_heard u k at).0 ≡ ((said who total turns).thread_heard u i named).0)
+                numbers (λ at. ap (λ p. ((said who total turns).thread_heard u i p).0)
+                    (hedberg names_discrete ((said who total turns).follows.name u) (some i) at named)) is
+
+      -- No step past those that are heard of has an access, and no turn past them has one.
+      silent_past : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t i : ℕ)
+          (named : (said who total turns).follows.name t ≡ some i) (n : ℕ) → n < (states who total total).count t
+          → heard_by who total turns t ≤ n
+          → (j : ℕ) → step_turn worded.word_at who total first_registers stacks memory_at_main end_ turns t n < j → j < total → who j ≡ t → accesses who total j ≡ false
+      unfolding premises_of
+      silent_past who total turns t i named n ran_ past j under low same = by_access (accesses who total j) refl
+        where
+          by_access : (access : Bool) → accesses who total j ≡ access → accesses who total j ≡ false
+          by_access false is = is
+          by_access true has =
+              let at = the_turn worded.word_at who total first_registers stacks memory_at_main end_ turns t n ran_ in
+              let j0 = step_turn worded.word_at who total first_registers stacks memory_at_main end_ turns t n in
+              let m = (states who total j).count (who j) in
+              let after : n < m =
+                let l = later_step who total turns j0 j under low (same ∙ sym at.1) in
+                let first : (states who total j0).count (who j0) ≡ n = ap ((states who total j0).count) at.1 ∙ at.2 in
+                omega only (l, first) in
+              let ran_later : m < (states who total total).count t =
+                subst (λ v. m < (states who total total).count v) same (turn_is_step who total turns j low).0 in
+              let piece : first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns t m < first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns t (suc m) =
+                subst (λ v. first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns v m < first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns v (suc m)) same (turn_has_piece who total turns j low has) in
+              let counted = (said who total turns).heard_past t i named m (first_piece worded.word_at who total first_registers stacks memory_at_main end_ turns t m) ran_later (omega) piece in
+              let same_count = heard_is who total turns t i named in
+              absurd (omega only (counted.1, same_count, past, after))
+
+      search : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t heard k : ℕ)
+          → ((n : ℕ) → n < k → heard ≤ n → spawns_at worded.word_at (step_of_thread who total turns t n) ≡ none)
+            ⊎ ((n : ℕ) × (n < k) × (heard ≤ n) × (new : ℕ) × (spawns_at worded.word_at (step_of_thread who total turns t n) ≡ some new))
+      search who total turns t heard zero = inl (λ n low _. absurd (omega only low))
+      search who total turns t heard (suc k) = elim (search who total turns t heard k) [
+        | inr (n, low, past, new, is) ↦ inr (n, (omega only low), past, new, is)
+        | inl none_below ↦ at_last (dec_lt k heard) (spawns_at worded.word_at (step_of_thread who total turns t k)) refl none_below
+      ]
+        where
+          at_last : Dec (k < heard) → (o : Option ℕ) → spawns_at worded.word_at (step_of_thread who total turns t k) ≡ o
+              → ((n : ℕ) → n < k → heard ≤ n → spawns_at worded.word_at (step_of_thread who total turns t n) ≡ none)
+              → ((n : ℕ) → n < suc k → heard ≤ n → spawns_at worded.word_at (step_of_thread who total turns t n) ≡ none)
+                ⊎ ((n : ℕ) × (n < suc k) × (heard ≤ n) × (new : ℕ)
+                  × (spawns_at worded.word_at (step_of_thread who total turns t n) ≡ some new))
+          at_last (yes under) _ _ below = inl (λ n low past. below n (omega only (low, past, under)) past)
+          at_last (no not_under) (some new) is _ = inr (k, (omega), (omega only not_under), new, is)
+          at_last (no not_under) none is below = inl (λ n low past. last n (ℕ_discrete n k) low past)
+            where
+              last : (n : ℕ) → Dec (n ≡ k) → n < suc k → heard ≤ n
+                  → spawns_at worded.word_at (step_of_thread who total turns t n) ≡ none
+              last n (yes same) _ _ = ap (λ m. spawns_at worded.word_at (step_of_thread who total turns t m)) same ∙ is
+              last n (no other) low past = below n (omega only (low, other)) past
+
+      -- ### Why a thread that doesn't go on is where it is
+      --
+      -- Its word isn't one that says what it does. Then what T says of the run of the turns is asked where it has got: the
+      -- process goes on to the registers that the turns have there, and the thread of the process can take a step there.
+
+      abbrev looser_ : Host (processor_of (darwin_chip quiet) (abi_for (darwin_chip quiet) interface))
+      looser_ = looser_forking host (HasStartForm it.process.address_of it.may_call host.image quiet)
+          (BeginsThere it.process.address_of it.may_call host.image quiet)
+
+      -- Thread `t` goes on to where the turns have it, and every other as far as T has it counted.
+      abbrev counted : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t u : ℕ) → ℕ
+      counted who total turns t u = cond (eqb u t) ((states who total total).count t) (heard_by who total turns u)
+
+      counted_ran : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t u n : ℕ)
+          → n < counted who total turns t u → n < (states who total total).count u
+      unfolding premises_of
+      counted_ran who total turns t u n low = own (eqb u t) refl low
+        where
+          by_name : (named : Option ℕ) (is : (said who total turns).follows.name u ≡ named)
+              → n < heard_of who total turns u named is → n < (states who total total).count u
+          by_name none _ under = absurd (omega only under)
+          by_name (some i) is under = ((said who total turns).thread_heard u i is).1 n under
+
+          own : (same : Bool) → eqb u t ≡ same → n < cond same ((states who total total).count t) (heard_by who total turns u)
+              → n < (states who total total).count u
+          own true is under =
+              let equal : u ≡ t = grind_qf only (is) in
+              subst⁻¹ (λ v. n < (states who total total).count v) equal under
+          own false _ under = by_name ((said who total turns).follows.name u) refl under
+
+      counted_reaches : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t u i : ℕ)
+          (named : (said who total turns).follows.name u ≡ some i)
+          → ((said who total turns).thread_heard u i named).0 ≤ counted who total turns t u
+      unfolding premises_of
+      counted_reaches who total turns t u i named = own (eqb u t) refl
+        where
+          own : (same : Bool) → eqb u t ≡ same
+              → ((said who total turns).thread_heard u i named).0
+                ≤ cond same ((states who total total).count t) (heard_by who total turns u)
+          own false _ =
+              let equal = heard_is who total turns u i named in
+              omega only (equal)
+          own true is =
+              let equal : u ≡ t = grind_qf only (is) in
+              subst (λ v. ((said who total turns).thread_heard u i named).0 ≤ (states who total total).count v) equal
+                (elim (dec_lt ((states who total total).count u) ((said who total turns).thread_heard u i named).0) [
+                  | yes past ↦
+                      let ran_ : (states who total total).count u < (states who total total).count u =
+                        ((said who total turns).thread_heard u i named).1 ((states who total total).count u) past in
+                      absurd (omega only (ran_))
+                  | no not_past ↦ omega only not_past
+                ])
+
+      counted_starts : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t : ℕ)
+          → ((n : ℕ) → n < (states who total total).count t → heard_by who total turns t ≤ n
+              → spawns_at worded.word_at (step_of_thread who total turns t n) ≡ none)
+          → (u i : ℕ) (named : (said who total turns).follows.name u ≡ some i) (n : ℕ)
+          → ((said who total turns).thread_heard u i named).0 ≤ n → n < counted who total turns t u
+          → spawns_at worded.word_at (step_of_thread who total turns u n) ≡ none
+      counted_starts who total turns t quiet_since u i named n past low = own (eqb u t) refl low
+        where
+          own : (same : Bool) → eqb u t ≡ same → n < cond same ((states who total total).count t) (heard_by who total turns u)
+              → spawns_at worded.word_at (step_of_thread who total turns u n) ≡ none
+          own false _ under =
+              let equal = heard_is who total turns u i named in
+              absurd (omega only (equal, past, under))
+          own true is under =
+              let equal : u ≡ t = grind_qf only (is) in
+              let heard_t : heard_by who total turns t ≤ n =
+                let same_count : heard_by who total turns t ≡ ((said who total turns).thread_heard u i named).0 =
+                  ap (heard_by who total turns) (sym equal) ∙ heard_is who total turns u i named in
+                omega only (same_count, past) in
+              ap (λ v. spawns_at worded.word_at (step_of_thread who total turns v n)) equal
+              ∙ quiet_since n under heard_t
+
+      -- The thread of the process is there, with the turns' registers: it can take a step, so the kernel serves it or the
+      -- program has no byte there.
+      no_byte : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t i : ℕ)
+          (named : (said who total turns).follows.name t ≡ some i)
+          → ((n : ℕ) → n < (states who total total).count t → heard_by who total turns t ≤ n
+              → spawns_at worded.word_at (step_of_thread who total turns t n) ≡ none)
+          → is_for_call (worded.word_at ((states who total total).regs t).pc) ≡ false
+          → decode (worded.word_at ((states who total total).regs t).pc) ≡ none
+          → host.kernel.service_at ((states who total total).regs t) ≡ none
+          → host.image.bytes ((states who total total).regs t).pc ≡ none
+      unfolding premises_of
+      no_byte who total turns t i named quiet_since no_call no_instr no_service =
+          let s_ : Registers = (states who total total).regs t in
+          let went = (said who total turns).goes_to (counted who total turns t)
+              (λ u n low. counted_ran who total turns t u n low)
+              (λ u j at. counted_reaches who total turns t u j at)
+              (λ u j at n past low. counted_starts who total turns t quiet_since u j at n past low) in
+          let count_t : counted who total turns t t ≡ (states who total total).count t =
+            let own : eqb t t ≡ true = grind_qf only in
+            ap (λ b. cond b ((states who total total).count t) (heard_by who total turns t)) own in
+          let there_ : step_of_thread who total turns t (counted who total turns t t) ≡ s_ =
+            ap (step_of_thread who total turns t) count_t ∙ at_count worded.word_at who total first_registers stacks memory_at_main end_ turns t in
+          let word_ : is_for_call (worded.word_at (step_of_thread who total turns t (counted who total turns t t)).pc) ≡ false =
+            ap (λ (s : Registers). is_for_call (worded.word_at s.pc)) there_ ∙ no_call in
+          let next = went.0 in
+          let at_next : next.tasks i ≡ ready s_ = went.5.0 t i named word_ ∙ ap ready there_ in
+          let alive : next.ended ≡ none = went.5.1 in
+          let begun = goes_twice looser_ (said who total turns).follows.at_now.from_origin went.1 in
+          let whole = goes_twice looser_ begun (one_step looser_ i alive (by_user at_next (begins_task no_service))) in
+          let sound = (threads_at_main quiet main linked base start_code stack tables reserve is_start loaded_start interface host it source layouts linked_but stubs safe prepared mac_calls booted fits).is_sound whole.0 _ whole.1 alive i in
+          let got = sound.instruction s_ [] (assigned_at next.tasks (executing s_ []) refl) in
+          let may = got.2.may_run in
+          elim may [
+            | inl word ↦
+                let next_ = word.2.0 in
+                elim (worded.is_image s_.pc next_.word next_.has_word) [
+                  | inl same ↦
+                      let none_ : decode next_.word ≡ none = ap decode (sym same) ∙ no_instr in
+                      absurd (some_isn't_none word.0 (sym next_.means ∙ none_))
+                  | inr call ↦ absurd (false≢true (sym no_call ∙ call))
+                ]
+            | inr outside_ ↦ (silent_steps quiet).is_outside host.image got.0 (record { registers = s_; bytes = got.1 }) outside_
+          ]
+        where
+          some_isn't_none : (i_ : Instr) → some i_ ≡ none → ⊥
+          some_isn't_none _ wrong = grind only wrong
+
+      by_name : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t : ℕ)
+          → (t ≡ 0) ⊎ (¬ ((states who total total).started t ≡ 0))
+          → is_for_call (worded.word_at ((states who total total).regs t).pc) ≡ false
+          → decode (worded.word_at ((states who total total).regs t).pc) ≡ none
+          → (named : Option ℕ) → (said who total turns).follows.name t ≡ named → Why who total total t
+      by_name who total turns t alive no_call no_instr none is = no_name (ℕ_discrete t 0)
+        where
+          no_name : Dec (t ≡ 0) → Why who total total t
+          no_name (yes first) =
+              let zero_named : (said who total turns).follows.name t ≡ some 0 =
+                ap (said who total turns).follows.name first ∙ (said who total turns).follows.first_named in
+              absurd (none_isnt 0 (sym is ∙ zero_named))
+            where
+              none_isnt : (i : ℕ) → none ≡ some i → ⊥
+              none_isnt i same = grind only same
+          no_name (no other) =
+              let live : ¬ ((states who total total).started t ≡ 0) = elim alive [
+                | inl first ↦ absurd (other first)
+                | inr started ↦ started
+              ] in
+              let from = origin worded.word_at who total first_registers stacks memory_at_main end_ turns total t (omega) live in
+              starter_silent other from.at_turn from.earlier from.gave
+                (λ j under low same. silent_since who total turns t from.at_turn j from.earlier from.gave under low same is)
+      by_name who total turns t alive no_call no_instr (some i) named =
+          elim (search who total turns t (heard_by who total turns t) ((states who total total).count t)) [
+            | inl quiet_since ↦ no_stand_in no_call no_instr (no_byte who total turns t i named quiet_since no_call no_instr)
+            | inr (n, ran_, past, new, spawn) ↦
+                let at = the_turn worded.word_at who total first_registers stacks memory_at_main end_ turns t n ran_ in
+                let gave : starts who total (step_turn worded.word_at who total first_registers stacks memory_at_main end_ turns t n) ≡ some new =
+                  ap (spawns_at worded.word_at) (sym (run_state worded.word_at who total first_registers stacks memory_at_main end_ turns t n ran_)) ∙ spawn in
+                create_last (step_turn worded.word_at who total first_registers stacks memory_at_main end_ turns t n) at.0 at.1 new gave
+                  (λ j under low same. silent_past who total turns t i named n ran_ past j under low same)
+          ]
+
+      -- ### Why a proposal isn't taken
+
+      why_known : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t : ℕ)
+          → (t ≡ 0) ⊎ (¬ ((states who total total).started t ≡ 0))
+          → (op : Option Op) → op_of (worded.word_at ((states who total total).regs t).pc) ≡ op → is_known op ≡ false
+          → Why who total total t
+      why_known who total turns t alive none is _ =
+          elim (says_nothing (worded.word_at ((states who total total).regs t).pc) is) [
+            | inl stop ↦ at_stop stop
+            | inr (no_call, no_instr) ↦
+                by_name who total turns t alive no_call no_instr ((said who total turns).follows.name t) refl
+          ]
+      why_known who total turns t alive (some _) _ wrong = grind only wrong
+
+      why : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (t : ℕ)
+          → goes worded.word_at first_registers stacks memory_at_main end_ (states who total total).regs
+              (states who total total).started (states who total total).count t ≡ false
+          → Why who total total t
+      why who total turns t refused = by_begun (has_begun (states who total total).started t) refl
+        where
+          by_begun : (begun : Bool) → has_begun (states who total total).started t ≡ begun → Why who total total t
+          by_begun false is = unbegun (eqb t 0) refl (eqb ((states who total total).started t) 0) refl is
+            where
+              unbegun : (first : Bool) → eqb t 0 ≡ first → (none_ : Bool) → eqb ((states who total total).started t) 0 ≡ none_
+                  → cond first true (cond none_ false true) ≡ false → Why who total total t
+              unbegun true _ _ _ never = grind only never
+              unbegun false _ false _ never = grind only never
+              unbegun false other true none_ _ =
+                  let not_first : ¬ (t ≡ 0) = λ first. false≢true (sym other ∙ (grind_qf only (first))) in
+                  let none_started : (states who total total).started t ≡ 0 = grind_qf only (none_) in
+                  not_started not_first none_started
+          by_begun true is = by_free (free (states who total total).started (states who total total).count
+              (spawns_at worded.word_at ((states who total total).regs t))) refl
+            where
+              alive : (first : Bool) → eqb t 0 ≡ first → (none_ : Bool) → eqb ((states who total total).started t) 0 ≡ none_
+                  → cond first true (cond none_ false true) ≡ true
+                  → (t ≡ 0) ⊎ (¬ ((states who total total).started t ≡ 0))
+              alive true first _ _ _ = inl (grind_qf only (first))
+              alive false _ true _ never = grind only never
+              alive false _ false some_ _ = inr (λ zero_. false≢true (sym some_ ∙ (grind_qf only (zero_))))
+
+              used : (op : Option ℕ) → spawns_at worded.word_at ((states who total total).regs t) ≡ op
+                  → free (states who total total).started (states who total total).count op ≡ false → Why who total total t
+              used none _ wrong = grind only wrong
+              used (some k) spawn taken_ =
+                  number_used k spawn (λ both. unused both)
+                where
+                  unused : ((states who total total).started k ≡ 0) × ((states who total total).count k ≡ 0) → ⊥
+                  unused both =
+                      let one : eqb ((states who total total).started k) 0 ≡ true = let z = both.0 in grind_qf only (z) in
+                      let two : eqb ((states who total total).count k) 0 ≡ true = let z = both.1 in grind_qf only (z) in
+                      let is_free : eqb ((states who total total).started k) 0 && eqb ((states who total total).count k) 0 ≡ true =
+                        ap (λ b. b && eqb ((states who total total).count k) 0) one ∙ two in
+                      false≢true (sym taken_ ∙ is_free)
+
+              by_free : (ok : Bool)
+                  → free (states who total total).started (states who total total).count
+                      (spawns_at worded.word_at ((states who total total).regs t)) ≡ ok
+                  → Why who total total t
+              by_free false is_ = used (spawns_at worded.word_at ((states who total total).regs t)) refl is_
+              by_free true is_ =
+                  let word_ : ℕ = worded.word_at ((states who total total).regs t).pc in
+                  let unknown : is_known (op_of word_) ≡ false = not_both (is_known (op_of word_)) refl in
+                  why_known who total turns t (alive (eqb t 0) refl (eqb ((states who total total).started t) 0) refl is)
+                    (op_of word_) refl unknown
+                where
+                  not_both : (known : Bool) → is_known (op_of (worded.word_at ((states who total total).regs t).pc)) ≡ known
+                      → is_known (op_of (worded.word_at ((states who total total).regs t).pc)) ≡ false
+                  not_both false k = k
+                  not_both true k =
+                      let taken_ : goes worded.word_at first_registers stacks memory_at_main end_ (states who total total).regs
+                            (states who total total).started (states who total total).count t ≡ true =
+                        ap (λ b. b && (is_known (op_of (worded.word_at ((states who total total).regs t).pc))
+                              && free (states who total total).started (states who total total).count
+                                (spawns_at worded.word_at ((states who total total).regs t)))) is
+                        ∙ ap (λ b. b && free (states who total total).started (states who total total).count
+                                (spawns_at worded.word_at ((states who total total).regs t))) k
+                        ∙ is_ in
+                      absurd (false≢true (sym refused ∙ taken_))
+
+      -- ### A reason stays as turns are added
+
+      moved : (who : (turn : ℕ) → ℕ) (total : ℕ) (other : (turn : ℕ) → ℕ) (length turn t : ℕ)
+          → ((j : ℕ) → j < turn → who j ≡ other j) → Why who total turn t → Why other length turn t
+      moved who total other length turn t same reason = by_reason reason
+        where
+          states_ : (j : ℕ) → j ≤ turn
+              → carried worded.word_at first_registers stacks memory_at_main end_ who total other length (states who total j)
+                ≡ states other length j
+          states_ j low = agree worded.word_at first_registers stacks memory_at_main end_ who total other length j
+              (λ i under. same i (omega only (under, low)))
+          at_ : (j : ℕ) → j < turn
+              → state_at worded.word_at who total first_registers stacks memory_at_main end_ j
+                ≡ state_at worded.word_at other length first_registers stacks memory_at_main end_ j
+          at_ j low =
+              ap (λ c. c.regs (who j)) (agree worded.word_at first_registers stacks memory_at_main end_ who total other length j
+                  (λ i under. same i (omega only (under, low))))
+              ∙ ap ((states other length j).regs) (same j low)
+          accesses_ : (j : ℕ) → j < turn → accesses who total j ≡ accesses other length j
+          accesses_ j low =
+              ap (λ s. in_all end_ (does_of worded.word_at other length first_registers stacks memory_at_main end_ s)
+                    (address_of (does_of worded.word_at other length first_registers stacks memory_at_main end_ s))) (at_ j low)
+          starts_ : (j : ℕ) → j < turn → starts who total j ≡ starts other length j
+          starts_ j low = ap (spawns_at worded.word_at) (at_ j low)
+
+          by_reason : Why who total turn t → Why other length turn t
+          by_reason (not_started first none_) =
+              not_started first (subst (λ f. f t ≡ 0) (ap (λ c. c.started) (states_ turn (omega))) none_)
+          by_reason (at_stop stop) =
+              at_stop (subst (λ r. worded.word_at (r t).pc ≡ to_stop) (ap (λ c. c.regs) (states_ turn (omega))) stop)
+          by_reason (no_stand_in one two three) =
+              let regs_ = ap (λ c. c.regs) (states_ turn (omega)) in
+              no_stand_in
+                (subst (λ r. is_for_call (worded.word_at (r t).pc) ≡ false) regs_ one)
+                (subst (λ r. decode (worded.word_at (r t).pc) ≡ none) regs_ two)
+                (subst (λ r. host.kernel.service_at (r t) ≡ none → host.image.bytes (r t).pc ≡ none) regs_ three)
+          by_reason (number_used k spawn used_) =
+              let regs_ = ap (λ c. c.regs) (states_ turn (omega)) in
+              number_used k (subst (λ r. spawns_at worded.word_at (r t) ≡ some k) regs_ spawn)
+                (subst (λ f. ¬ (((states other length turn).started k ≡ 0) × (f k ≡ 0)))
+                    (ap (λ c. c.count) (states_ turn (omega)))
+                  (subst (λ f. ¬ ((f k ≡ 0) × ((states who total turn).count k ≡ 0)))
+                    (ap (λ c. c.started) (states_ turn (omega))) used_))
+          by_reason (create_last i low own k gave silent) =
+              create_last i low (sym (same i low) ∙ own) k (sym (starts_ i low) ∙ gave)
+                (λ j under below own_. sym (accesses_ j below) ∙ silent j under below (same j below ∙ own_))
+          by_reason (starter_silent first i low gave silent) =
+              starter_silent first i low (sym (starts_ i low) ∙ gave)
+                (λ j under below own_.
+                  sym (accesses_ j below) ∙ silent j under below (same j below ∙ own_ ∙ sym (same i low)))
+
+      -- ## The theorem
+
+      abbrev pub chosen : (pick : (choice : ℕ) → ℕ) (n : ℕ) → Sched worded.word_at first_registers stacks memory_at_main end_
+      chosen pick n = sched worded.word_at first_registers stacks memory_at_main end_ pick n
+
+      wide_ : 2 ^ 66 ≤ end_
+      wide_ = omega only []
+
+      chosen_meets : (pick : (choice : ℕ) → ℕ) (n : ℕ) → Meets_ (chosen pick n).who (chosen pick n).total
+      chosen_meets pick n = sched_meets worded.word_at first_registers stacks memory_at_main end_ wide_ pick n
+
+      pub record BuiltTurns (pick : (choice : ℕ) → ℕ) (n : ℕ) : Type 0 where
+        -- The turns: `who i` is the thread that takes turn `i`.
+        pub who : (turn : ℕ) → ℕ
+        pub total : ℕ
+        pub turns : Turns worded.word_at who total first_registers stacks memory_at_main end_
+        pub at_most : total ≤ n
+        -- How many turns had been taken when the thread of each choice was proposed.
+        pub taken : (choice : ℕ) → ℕ
+        pub at_start : taken 0 ≡ 0
+        pub at_end : taken n ≡ total
+        -- **A proposal is taken, or `Why` says why not.**
+        pub each : (j : ℕ) → j < n
+            → ((taken (suc j) ≡ suc (taken j)) × (who (taken j) ≡ pick j))
+              ⊎ ((taken (suc j) ≡ taken j) × Why who total (taken j) (pick j))
+        -- **T applies to the run of these turns**: with its graph, memory and stacks it meets every premise.
+        pub applied : Concluded (premises_of who total turns)
+
+      each_choice : (pick : (choice : ℕ) → ℕ) (n j : ℕ) → j < n
+          → (((chosen pick (suc j)).total ≡ suc (chosen pick j).total)
+              × ((chosen pick n).who (chosen pick j).total ≡ pick j))
+            ⊎ (((chosen pick (suc j)).total ≡ (chosen pick j).total)
+              × Why (chosen pick n).who (chosen pick n).total (chosen pick j).total (pick j))
+      each_choice pick n j low = by_goes (takes_turn worded.word_at first_registers stacks memory_at_main end_ (chosen pick j) (pick j)) refl
+        where
+          by_goes : (goes_ : Bool)
+              → takes_turn worded.word_at first_registers stacks memory_at_main end_ (chosen pick j) (pick j) ≡ goes_
+              → (((chosen pick (suc j)).total ≡ suc (chosen pick j).total)
+                  × ((chosen pick n).who (chosen pick j).total ≡ pick j))
+                ⊎ (((chosen pick (suc j)).total ≡ (chosen pick j).total)
+                  × Why (chosen pick n).who (chosen pick n).total (chosen pick j).total (pick j))
+          by_goes true is =
+              let s = chosen pick j in
+              let next : chosen pick (suc j) ≡ added worded.word_at first_registers stacks memory_at_main end_ s (pick j) =
+                ap (λ b. cond b (added worded.word_at first_registers stacks memory_at_main end_ s (pick j)) s) is in
+              let more : (chosen pick (suc j)).total ≡ suc s.total = ap (λ o. o.total) next in
+              let last : eqb s.total s.total ≡ true = grind_qf only in
+              let own : (chosen pick (suc j)).who s.total ≡ pick j =
+                ap (λ o. o.who s.total) next ∙ ap (λ b. cond b (pick j) (s.who s.total)) last in
+              let kept = keeps worded.word_at first_registers stacks memory_at_main end_ pick (suc j) n (omega only (low)) in
+              let under : s.total < (chosen pick (suc j)).total = omega only (more) in
+              inl (more, kept.1 s.total under ∙ own)
+          by_goes false is =
+              let s = chosen pick j in
+              let same : chosen pick (suc j) ≡ s =
+                ap (λ b. cond b (added worded.word_at first_registers stacks memory_at_main end_ s (pick j)) s) is in
+              let turns_ = chosen_meets pick j in
+              let kept = keeps worded.word_at first_registers stacks memory_at_main end_ pick j n (omega only (low)) in
+              inr (ap (λ o. o.total) same,
+                moved s.who s.total (chosen pick n).who (chosen pick n).total s.total (pick j)
+                  (λ i under. sym (kept.1 i under))
+                  (why s.who s.total turns_ (pick j) is))
+
+      pub built_turns_meet : (pick : (choice : ℕ) → ℕ) (n : ℕ) → BuiltTurns pick n
+      built_turns_meet pick n = record {
+        who = (chosen pick n).who;
+        total = (chosen pick n).total;
+        turns = chosen_meets pick n;
+        at_most = at_most worded.word_at first_registers stacks memory_at_main end_ pick n;
+        taken = λ j. (chosen pick j).total;
+        at_start = refl;
+        at_end = refl;
+        each = λ j low. each_choice pick n j low;
+        applied = said (chosen pick n).who (chosen pick n).total (chosen_meets pick n);
+      }
+
+      -- **The first thread takes a turn**, where `main`'s word is one of the program's own instructions.
+      pub first_turn_taken : (pick : (choice : ℕ) → ℕ) (n : ℕ) → pick 0 ≡ 0 → 0 < n
+          → is_for_call (worded.word_at first_registers.pc) ≡ false → (decode (worded.word_at first_registers.pc) ≡ none → ⊥)
+          → 0 < (built_turns_meet pick n).total
+      unfolding built_turns_meet
+      first_turn_taken pick n first some_ no_call instr =
+          let word_ : ℕ = worded.word_at first_registers.pc in
+          let known : is_known (op_of word_) ≡ true = by_op (op_of word_) refl in
+          let none_ : spawns_at worded.word_at first_registers ≡ none = no_spawn (eqb word_ to_create) refl in
+          let taken_ : takes_turn worded.word_at first_registers stacks memory_at_main end_ (chosen pick 0) 0 ≡ true =
+            ap (λ o. is_known (op_of word_) && free (so_far worded.word_at first_registers stacks memory_at_main end_ (chosen pick 0)).started
+                  (so_far worded.word_at first_registers stacks memory_at_main end_ (chosen pick 0)).count o) none_
+            ∙ ap (λ b. b && true) known in
+          let proposed : takes_turn worded.word_at first_registers stacks memory_at_main end_ (chosen pick 0) (pick 0) ≡ true =
+            ap (takes_turn worded.word_at first_registers stacks memory_at_main end_ (chosen pick 0)) first ∙ taken_ in
+          let one : (chosen pick 1).total ≡ 1 =
+            ap (λ b. (cond b (added worded.word_at first_registers stacks memory_at_main end_ (chosen pick 0) (pick 0))
+                  (chosen pick 0)).total) proposed in
+          let kept = keeps worded.word_at first_registers stacks memory_at_main end_ pick 1 n (omega only (some_)) in
+          omega only (one, kept.0)
+        where
+          by_op : (op : Option Op) → op_of (worded.word_at first_registers.pc) ≡ op
+              → is_known (op_of (worded.word_at first_registers.pc)) ≡ true
+          by_op (some _) is = ap is_known is
+          by_op none is =
+              elim (says_nothing (worded.word_at first_registers.pc) is) [
+                | inl stop ↦
+                    let call : is_for_call (worded.word_at first_registers.pc) ≡ true = ap is_for_call stop in
+                    absurd (false≢true (sym no_call ∙ call))
+                | inr both ↦ absurd (instr both.1)
+              ]
+
+          no_spawn : (create : Bool) → eqb (worded.word_at first_registers.pc) to_create ≡ create
+              → spawns_at worded.word_at first_registers ≡ none
+          no_spawn false is = ap (λ b. cond (b && eqb (answer first_registers 0 % 2 ^ 32) 0) (numbered (answer first_registers 71)) none) is
+          no_spawn true is =
+              let same : worded.word_at first_registers.pc ≡ to_create = grind_qf only (is) in
+              let call : is_for_call (worded.word_at first_registers.pc) ≡ true = ap is_for_call same in
+              absurd (false≢true (sym no_call ∙ call))
+
+      -- ## The thread that a `pthread_create` started is followed
+
+      abbrev pub NotItsStart : (who : (turn : ℕ) → ℕ) (total turn t : ℕ) → Why who total turn t → Type 0
+      NotItsStart who total turn t (not_started _ _) = ⊥
+      NotItsStart who total turn t (starter_silent _ _ _ _ _) = ⊥
+      NotItsStart who total turn t _ = Unit
+
+      -- After a turn that started thread `k`, `k` stays started.
+      started_after : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (i k turn : ℕ) → i < turn → turn ≤ total
+          → starts who total i ≡ some k → ¬ ((states who total turn).started k ≡ 0)
+      started_after who total turns i k turn under inside gave none_ =
+          let c = states who total i in
+          let own : eqb k k ≡ true = grind_qf only in
+          let for_it : is_for (starts who total i) k ≡ true = ap (λ o. is_for o k) gave ∙ own in
+          let just : (states who total (suc i)).started k ≡ suc (c.count (who i)) =
+            cond_yes (suc (c.count (who i))) (c.started k) for_it in
+          let live : ¬ ((states who total (suc i)).started k ≡ 0) = λ zero_. absurd (omega only (just, zero_)) in
+          let kept = stays_born worded.word_at who total first_registers stacks memory_at_main end_ turns (suc i) turn k (omega only (under)) inside live in
+          live (sym kept.0 ∙ none_)
+
+      one_start : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (a b k : ℕ) → a < total → b < total
+          → starts who total a ≡ some k → starts who total b ≡ some k → a ≡ b
+      one_start who total turns a b k low_a low_b one two = order (dec_lt a b) (dec_lt b a)
+        where
+          order : Dec (a < b) → Dec (b < a) → a ≡ b
+          order (yes under) _ =
+              absurd (started_after who total turns a k b under (omega only (low_b)) one (turns.fresh b k low_b two).0)
+          order _ (yes under) =
+              absurd (started_after who total turns b k a under (omega only (low_a)) two (turns.fresh a k low_a one).0)
+          order (no first) (no second) = omega only (first, second)
+
+      pub new_thread_followed : (who : (turn : ℕ) → ℕ) (total : ℕ) (turns : Meets_ who total) (i k later turn : ℕ)
+          → i < later → later < turn → turn ≤ total → starts who total i ≡ some k → who later ≡ who i
+          → accesses who total later ≡ true → (reason : Why who total turn k) → NotItsStart who total turn k reason
+      new_thread_followed who total turns i k later turn after before inside gave same access reason = by_reason reason
+        where
+          by_reason : (r : Why who total turn k) → NotItsStart who total turn k r
+          by_reason (not_started _ none_) =
+              started_after who total turns i k turn (omega only (after, before)) inside gave none_
+          by_reason (starter_silent _ j low gave_j silent) =
+              let same_turn : j ≡ i = one_start who total turns j i k (omega only (low, inside)) (omega only (after, before, inside)) gave_j gave in
+              let after_j : j < later = omega only (same_turn, after) in
+              let silent_ : accesses who total later ≡ false =
+                silent later after_j before (same ∙ ap who (sym same_turn)) in
+              false≢true (sym silent_ ∙ access)
+          by_reason (at_stop _) = tt
+          by_reason (no_stand_in _ _ _) = tt
+          by_reason (number_used _ _ _) = tt
+          by_reason (create_last _ _ _ _ _ _) = tt
+

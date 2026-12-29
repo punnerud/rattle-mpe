@@ -801,7 +801,7 @@ mod _ (word_at : (address : ℕ) → ℕ) (who : (turn : ℕ) → ℕ) (total : 
   own_count : (i : ℕ) → (conf (suc i)).count (who i) ≡ suc ((conf i).count (who i))
   own_count i = same_key (who i) (who i) _ _ refl
 
-  past_own : (i l : ℕ) → i < l → (conf i).count (who i) < (conf l).count (who i)
+  pub past_own : (i l : ℕ) → i < l → (conf i).count (who i) < (conf l).count (who i)
   past_own i l low = omega only (count_rises (suc i) l (who i) (omega only low), own_count i)
 
   -- Of one thread, the turn of a later step is later.
@@ -900,7 +900,7 @@ mod _ (word_at : (address : ℕ) → ℕ) (who : (turn : ℕ) → ℕ) (total : 
       pub step_is : (conf i).started k ≡ suc ((conf at_turn).count (who at_turn))
       pub born_is : (conf i).born k ≡ child (state_at at_turn) k
 
-    origin : (i k : ℕ) → i ≤ total → ¬ ((conf i).started k ≡ 0) → Origin i k
+    pub origin : (i k : ℕ) → i ≤ total → ¬ ((conf i).started k ≡ 0) → Origin i k
     origin zero k _ began = absurd (began refl)
     origin (suc i) k low began = go (is_for (spawned_at i) k) refl (λ began_. origin i k (omega only low) began_)
       where
@@ -929,7 +929,7 @@ mod _ (word_at : (address : ℕ) → ℕ) (who : (turn : ℕ) → ℕ) (total : 
             }
 
     -- What a start says stays.
-    stays_born : (i l k : ℕ) → i ≤ l → l ≤ total → ¬ ((conf i).started k ≡ 0)
+    pub stays_born : (i l k : ℕ) → i ≤ l → l ≤ total → ¬ ((conf i).started k ≡ 0)
         → ((conf l).started k ≡ (conf i).started k) × ((conf l).born k ≡ (conf i).born k)
           × ((conf l).parent k ≡ (conf i).parent k)
     stays_born i zero k low _ _ =
@@ -1020,7 +1020,7 @@ mod _ (word_at : (address : ℕ) → ℕ) (who : (turn : ℕ) → ℕ) (total : 
             keeps (no other_) _ = grind_qf only other_
 
     -- A thread stands as its own last turn left it.
-    latest : (i t n : ℕ) → i ≤ total → (conf i).count t ≡ suc n
+    pub latest : (i t n : ℕ) → i ≤ total → (conf i).count t ≡ suc n
         → (conf i).regs t ≡ (conf (suc ((conf i).turn_at t n))).regs t
     latest zero t n _ is = absurd (omega only is)
     latest (suc i) t n low is = go (ℕ_discrete t (who i)) (λ had_. latest i t n (omega only low) had_)
@@ -1219,6 +1219,42 @@ mod _ (word_at : (address : ℕ) → ℕ) (who : (turn : ℕ) → ℕ) (total : 
           stays_turn j total t m (omega only turn.0) under in
         ap (λ k. (conf (suc k)).regs t) same
         ∙ sym (latest j t m (omega only turn.0) had)
+
+    -- A thread that has taken no step stands where it begins.
+    idle : (i t : ℕ) → (conf i).count t ≡ 0 → (conf i).regs t ≡ (conf i).born t
+    idle zero t _ = refl
+    idle (suc i) t none_ = by_who (eqb t (who i)) refl (λ had. idle i t had)
+      where
+        by_who : (own : Bool) → eqb t (who i) ≡ own → ((conf i).count t ≡ 0 → (conf i).regs t ≡ (conf i).born t)
+            → (conf (suc i)).regs t ≡ (conf (suc i)).born t
+        by_who true is _ =
+            let more : (conf (suc i)).count t ≡ suc ((conf i).count t) =
+              cond_yes (suc ((conf i).count t)) ((conf i).count t) is in
+            absurd (omega only (more, none_))
+        by_who false is earlier = by_start (is_for (spawned_at i) t) refl
+          where
+            by_start : (started : Bool) → is_for (spawned_at i) t ≡ started → (conf (suc i)).regs t ≡ (conf (suc i)).born t
+            by_start true it =
+                cond_no (next_by_ ((conf i).regs (who i)) (conf i).mem)
+                    (cond (is_for (spawned_at i) t) (child (state_at i) t) ((conf i).regs t)) is
+                ∙ cond_yes (child (state_at i) t) ((conf i).regs t) it
+                ∙ sym (cond_yes (child (state_at i) t) ((conf i).born t) it)
+            by_start false it =
+                let count_ : (conf (suc i)).count t ≡ (conf i).count t =
+                  cond_no (suc ((conf i).count t)) ((conf i).count t) is in
+                cond_no (next_by_ ((conf i).regs (who i)) (conf i).mem)
+                    (cond (is_for (spawned_at i) t) (child (state_at i) t) ((conf i).regs t)) is
+                ∙ cond_no (child (state_at i) t) ((conf i).regs t) it
+                ∙ earlier (sym count_ ∙ none_)
+                ∙ sym (cond_no (child (state_at i) t) ((conf i).born t) it)
+
+    -- Where a thread is after its steps.
+    pub at_count : (t : ℕ) → before t ((conf total).count t) ≡ (conf total).regs t
+    at_count t = by_count ((conf total).count t) refl
+      where
+        by_count : (n : ℕ) → (conf total).count t ≡ n → before t ((conf total).count t) ≡ (conf total).regs t
+        by_count zero is = ap (before t) is ∙ sym (idle total t is)
+        by_count (suc m) is = ap (before t) is ∙ sym (latest total t m (omega) is)
 
     pub run_state : (t n : ℕ) → ran t n → before t n ≡ state_at (step_turn t n)
     run_state t n it = at_step t n it ∙ ap ((conf (step_turn t n)).regs) (sym (the_turn t n it).1)
