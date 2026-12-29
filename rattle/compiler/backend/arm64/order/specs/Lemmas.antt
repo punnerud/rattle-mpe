@@ -71,6 +71,7 @@ pub mod Endless
 pub mod InTurn
 pub mod Blocks
 pub mod ByTurns
+pub mod Scheduled
 pub mod Staged
 pub mod Stages
 pub mod Concrete

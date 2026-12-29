@@ -1,0 +1,436 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- **The turns that a chooser gets.** `pick j` is the thread that is proposed at the `j`th choice. A proposal is taken where the
+-- thread has been started, its word says what it does, and a start that it asks for has a number that no thread has had. The turns
+-- got so meet `Turns` (`ByTurns.antt`), for every chooser.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌%◌, ◌^◌
+from Arm64.State use Registers, base
+from Arm64.Decode use Instr, Size, bits8, bits16, bits32, bits64, casal, decode, ldaddal, richer, swpal
+from Arm64.Execute use Access, access_of, byte_count, reads, writes
+use Arm64.Execute
+from Arm64.Richer use load_acquire, store_release
+from Rattle.arm64_order.specs.Lemmas.ByTurns use Conf, Turns, conf, turn_step, address_of
+from Rattle.arm64_order.specs.Lemmas.Calls use
+    MapStep, Op, PageStep, Sizes, accesses_of, answer, asked, is_getentropy, call_access, with_empty, is_for_call, is_for_pages, is_answered, is_silent, macos, op_of,
+    page_access, to_close, to_create, to_map, to_map_start, to_map_zeros, to_read, to_report, to_stop, to_tell, to_write,
+    call_of_others, table_at, table_size, tiny,
+    answers, asks_pages, chip, clears, closes, creates, fills, gives, mapping, only_returns, pages, sends, silently, spoils,
+    takes, tells, tells_start, zeroes_pages
+from Rattle.arm64_order.specs.Lemmas.ByShape use NamedCall
+from Rattle.arm64_order.specs.Lemmas.OnArm64 use does, in_kind, is_kernels, is_known, spawns_at
+from Rattle.arm64_order.specs.Lemmas.Stepped use Does, does_order, in_all, loads, quiet, remakes, size_of, stores, updates as updates_it
+from native.Bool use eqb
+from Prim use Dec
+from native.Decide use ℕ_discrete
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## The words that say nothing
+
+peel : {A : Type 0} (c : Bool) (x : A) (rest : Option A) → cond c (some x) rest ≡ none → (c ≡ false) × (rest ≡ none)
+peel true x rest it = grind only it
+peel false x rest it = (refl, it)
+
+decoded : (o : Option Instr) → elim o [ | none ↦ none | some i ↦ some (Op.chip i) ] ≡ none → o ≡ none
+decoded none _ = refl
+decoded (some _) it = grind only it
+
+-- A word without an operation is `to_stop`, or it's none of the model's calls and no instruction.
+pub says_nothing : (w : ℕ) → op_of w ≡ none → (w ≡ to_stop) ⊎ ((is_for_call w ≡ false) × (decode w ≡ none))
+says_nothing w it =
+    let p1 = peel (eqb w call_of_others) _ _ it in
+    let p2 = peel (is_for_pages w) _ _ p1.1 in
+    let p3 = peel (eqb w to_create) _ _ p2.1 in
+    let p4 = peel (eqb w to_tell) _ _ p3.1 in
+    let p5 = peel (eqb w to_close) _ _ p4.1 in
+    let p6 = peel (eqb w to_map) _ _ p5.1 in
+    let p7 = peel (eqb w to_map_zeros) _ _ p6.1 in
+    let p8 = peel (eqb w to_map_start) _ _ p7.1 in
+    let p9 = peel (eqb w to_write) _ _ p8.1 in
+    let p10 = peel (eqb w to_read) _ _ p9.1 in
+    let p11 = peel (eqb w to_report) _ _ p10.1 in
+    let p12 = peel (is_answered w) _ _ p11.1 in
+    let p13 = peel (is_silent w) _ _ p12.1 in
+    elim (ℕ_discrete w to_stop) [
+      | yes stop ↦ inl stop
+      | no other ↦
+          let not_stop : eqb w to_stop ≡ false = grind_qf only (other) in
+          inr (rw (p1.0, p2.0, p3.0, p4.0, p5.0, p6.0, p7.0, p8.0, p9.0, p10.0, p11.0, p12.0, p13.0, not_stop) refl,
+            decoded (decode w) p13.1)
+    ]
+
+-- ## What orders has a byte
+--
+-- An access that orders is below `2 ^ 66`, the table's too, and it has a byte.
+
+abbrev pub HasByteLow : Does → Type 0
+HasByteLow d = (address_of d < 2 ^ 66) × (0 < size_of d)
+
+counted : (size : Size) → 0 < byte_count size
+counted bits8 = omega
+counted bits16 = omega
+counted bits32 = omega
+counted bits64 = omega
+
+below_word : (s : Registers) (n : ℕ) → base s n < 2 ^ 66
+below_word s n = by_stack (eqb n 31)
+  where
+    by_stack : (stack : Bool) → cond stack (s.sp % 2 ^ 64) (s.x n % 2 ^ 64) < 2 ^ 66
+    by_stack true = omega
+    by_stack false = omega
+
+chip_orders : (i : Instr) (s : Registers) → does_order (does (some (Op.chip i)) s) ≡ true → HasByteLow (does (some (Op.chip i)) s)
+chip_orders (richer (load_acquire log _ n)) s _ = (below_word s n, omega)
+chip_orders (richer (store_release log _ n)) s _ = (below_word s n, omega)
+chip_orders (swpal size _ _ n) s _ = (below_word s n, counted size)
+chip_orders (ldaddal size _ _ n) s _ = (below_word s n, counted size)
+chip_orders (casal size _ _ n) s _ = (below_word s n, counted size)
+chip_orders _ _ never = grind only never
+
+-- The kernel's table is above the program's words and below `2 ^ 66`.
+table_low : (i : Op) (its : Sizes)
+    → HasByteLow (in_kind i (some (Arm64.Execute.updates (table_at its) (table_size its))))
+table_low i macos = by_kind (is_kernels i)
+  where
+    by_kind : (kernels : Bool)
+        → HasByteLow (cond kernels (remakes (table_at macos) (table_size macos)) (updates_it (table_at macos) (table_size macos)))
+    by_kind true = (omega, omega)
+    by_kind false = (omega, omega)
+table_low i tiny = by_kind (is_kernels i)
+  where
+    by_kind : (kernels : Bool)
+        → HasByteLow (cond kernels (remakes (table_at tiny) (table_size tiny)) (updates_it (table_at tiny) (table_size tiny)))
+    by_kind true = (omega, omega)
+    by_kind false = (omega, omega)
+
+taking : (i : Op) (its : Sizes) (refused : Bool)
+    → does_order (in_kind i (cond refused none (some (Arm64.Execute.updates (table_at its) (table_size its))))) ≡ true
+    → HasByteLow (in_kind i (cond refused none (some (Arm64.Execute.updates (table_at its) (table_size its)))))
+taking _ _ true never = grind only never
+taking i its false _ = table_low i its
+
+giving : (i : Op) (its : Sizes) (given : Bool)
+    → does_order (in_kind i (cond given (some (Arm64.Execute.updates (table_at its) (table_size its))) none)) ≡ true
+    → HasByteLow (in_kind i (cond given (some (Arm64.Execute.updates (table_at its) (table_size its))) none))
+giving _ _ false never = grind only never
+giving i its true _ = table_low i its
+
+by_name_orders_nothing : (c : NamedCall) (filled sent : Option (ℕ × ℕ))
+    → does_order (in_kind (Op.answers c) (with_empty c (call_access filled sent))) ≡ true → ⊥
+by_name_orders_nothing _ (some _) _ never = grind only never
+by_name_orders_nothing _ none (some _) never = grind only never
+by_name_orders_nothing c none none it = empty (is_getentropy c) it
+  where
+    empty : (random : Bool) → does_order (in_kind (Op.answers c) (cond random (some (writes 0 0)) none)) ≡ true → ⊥
+    empty true never = grind only never
+    empty false never = grind only never
+
+op_orders : (i : Op) (s : Registers) → does_order (does (some i) s) ≡ true → HasByteLow (does (some i) s)
+op_orders (chip i) s it = chip_orders i s it
+op_orders (pages its takes) s it = taking (Op.pages its takes) its (eqb (answer s 0) 0) it
+op_orders (pages its clears) s never = grind only never
+op_orders (pages its spoils) s never = grind only never
+op_orders (pages its gives) s it = giving (Op.pages its gives) its (eqb (answer s 0) 0) it
+op_orders (mapping asks_pages) s it = taking (Op.mapping asks_pages) macos (eqb (answer (asked s) 0) 0) it
+op_orders (mapping zeroes_pages) s never = grind only never
+op_orders (mapping tells_start) s never = grind only never
+op_orders closes s never = grind only never
+op_orders only_returns s never = grind only never
+op_orders creates s never = grind only never
+op_orders tells s never = grind only never
+op_orders sends s never = grind only never
+op_orders fills s never = grind only never
+op_orders (silently _) s never = grind only never
+op_orders (answers c) s it = absurd (by_name_orders_nothing c _ _ it)
+
+word_orders : (o : Option Op) (s : Registers) → does_order (does o s) ≡ true → HasByteLow (does o s)
+word_orders none _ never = grind only never
+word_orders (some i) s it = op_orders i s it
+
+-- ## The turns
+
+abbrev pub free : (started count : ℕ → ℕ) → Option ℕ → Bool
+free _ _ none = true
+free started count (some k) = eqb (started k) 0 && eqb (count k) 0
+
+abbrev pub has_begun : (started : ℕ → ℕ) (t : ℕ) → Bool
+has_begun started t = cond (eqb t 0) true (cond (eqb (started t) 0) false true)
+
+mod _ (word_at : (address : ℕ) → ℕ) (main : Registers) (ready : (thread : ℕ) → Registers) (ram : (address : ℕ) → ℕ) (limit : ℕ) where
+  -- A turn says nothing of the turns after it, so the states after `i` turns depend on the first `i` alone. The states of two
+  -- lists of turns have two types, so one is carried over to the other, field by field.
+  abbrev pub carried : (who : (turn : ℕ) → ℕ) (total : ℕ) (other : (turn : ℕ) → ℕ) (length : ℕ)
+      → Conf word_at who total main ready ram limit → Conf word_at other length main ready ram limit
+  carried who total other length c = record {
+    regs = c.regs;
+    born = c.born;
+    parent = c.parent;
+    started = c.started;
+    count = c.count;
+    turn_at = c.turn_at;
+    mem = c.mem;
+    last = c.last;
+  }
+
+  -- One turn of thread `t`, of the states of any list.
+  abbrev one_turn_of : (t : ℕ) (other : (turn : ℕ) → ℕ) (length i : ℕ)
+      → Conf word_at other length main ready ram limit → Conf word_at other length main ready ram limit
+  one_turn_of t other length i c =
+      carried (λ _. t) length other length
+        (turn_step word_at (λ _. t) length main ready ram limit i (carried other length (λ _. t) length c))
+
+  pub agree : (who : (turn : ℕ) → ℕ) (total : ℕ) (other : (turn : ℕ) → ℕ) (length i : ℕ)
+      → ((j : ℕ) → j < i → who j ≡ other j)
+      → carried who total other length (conf word_at who total main ready ram limit i)
+        ≡ conf word_at other length main ready ram limit i
+  agree who total other length zero _ = refl
+  agree who total other length (suc i) same =
+      let c = conf word_at who total main ready ram limit i in
+      let before : carried who total other length c ≡ conf word_at other length main ready ram limit i =
+        agree who total other length i (λ j low. same j (omega only low)) in
+      let first : carried who total other length (turn_step word_at who total main ready ram limit i c)
+          ≡ one_turn_of (who i) other length i (carried who total other length c) = refl in
+      let second : one_turn_of (other i) other length i (conf word_at other length main ready ram limit i)
+          ≡ conf word_at other length main ready ram limit (suc i) = refl in
+      first
+      ∙ ap (one_turn_of (who i) other length i) before
+      ∙ ap (λ t. one_turn_of t other length i (conf word_at other length main ready ram limit i)) (same i omega)
+      ∙ second
+
+  -- The turns that have been taken.
+  pub record Sched : Type 0 where
+    pub who : (turn : ℕ) → ℕ
+    pub total : ℕ
+
+  abbrev pub now : (s : Sched) → Conf word_at s.who s.total main ready ram limit
+  now s = conf word_at s.who s.total main ready ram limit s.total
+
+  -- Whether thread `t` takes a turn where the states are these.
+  abbrev pub goes : (regs : (thread : ℕ) → Registers) (started count : (thread : ℕ) → ℕ) (t : ℕ) → Bool
+  goes regs started count t =
+      has_begun started t && (is_known (op_of (word_at (regs t).pc)) && free started count (spawns_at word_at (regs t)))
+
+  abbrev pub takes_turn : Sched → (t : ℕ) → Bool
+  takes_turn s t = goes (now s).regs (now s).started (now s).count t
+
+  abbrev pub added : Sched → (t : ℕ) → Sched
+  added s t = record { who = λ i. cond (eqb i s.total) t (s.who i); total = suc s.total }
+
+  abbrev pub offer : Sched → (t : ℕ) → Sched
+  offer s t = cond (takes_turn s t) (added s t) s
+
+  abbrev pub sched : (pick : (choice : ℕ) → ℕ) → ℕ → Sched
+  sched pick zero = record { who = λ _. 0; total = 0 }
+  sched pick (suc n) = offer (sched pick n) (pick n)
+
+  abbrev pub Meets : Sched → Type 0
+  Meets s = Turns word_at s.who s.total main ready ram limit
+
+  mod _ (wide : 2 ^ 66 ≤ limit) where
+    pub ordered : (s : Registers) → does_order (does (op_of (word_at s.pc)) s) ≡ true
+        → in_all limit (does (op_of (word_at s.pc)) s) (address_of (does (op_of (word_at s.pc)) s)) ≡ true
+    ordered s it =
+        let d : Does = does (op_of (word_at s.pc)) s in
+        let has : HasByteLow d = word_orders (op_of (word_at s.pc)) s it in
+        first_byte d has.1 (omega only (has.0, wide))
+      where
+        first_byte : (d : Does) → 0 < size_of d → address_of d < limit → in_all limit d (address_of d) ≡ true
+        first_byte quiet none_ _ = absurd (omega only none_)
+        first_byte (loads _ address size) some_ low = grind_qf only (some_, low)
+        first_byte (stores _ address size) some_ low = grind_qf only (some_, low)
+        first_byte (updates_it address size) some_ low = grind_qf only (some_, low)
+        first_byte (remakes address size) some_ low = grind_qf only (some_, low)
+
+    mod _ (s : Sched) (turns : Meets s) (t : ℕ) (taken : takes_turn s t ≡ true) where
+      other : (j : ℕ) → j < s.total → (added s t).who j ≡ s.who j
+      other j under =
+          let is : eqb j s.total ≡ false = grind_qf only (under) in
+          ap (λ b. cond b t (s.who j)) is
+
+      before_kept : (i : ℕ) → i < s.total
+          → (carried (added s t).who (added s t).total s.who s.total
+                (conf word_at (added s t).who (added s t).total main ready ram limit i)
+              ≡ conf word_at s.who s.total main ready ram limit i)
+            × ((added s t).who i ≡ s.who i)
+      before_kept i low =
+          (agree (added s t).who (added s t).total s.who s.total i (λ j under. other j (omega only (under, low))), other i low)
+
+      at_new : (carried (added s t).who (added s t).total s.who s.total
+              (conf word_at (added s t).who (added s t).total main ready ram limit s.total) ≡ now s)
+          × ((added s t).who s.total ≡ t)
+      at_new =
+          let is : eqb s.total s.total ≡ true = grind_qf only in
+          (agree (added s t).who (added s t).total s.who s.total s.total other, ap (λ b. cond b t (s.who s.total)) is)
+
+      -- What `Turns` says of one turn, of the states before it and of its thread.
+      abbrev One : (regs : (thread : ℕ) → Registers) (started count : (thread : ℕ) → ℕ) (u : ℕ) → Type 0
+      One regs started count u =
+          (is_known (op_of (word_at (regs u).pc)) ≡ true)
+          × (does_order (does (op_of (word_at (regs u).pc)) (regs u)) ≡ true
+              → in_all limit (does (op_of (word_at (regs u).pc)) (regs u))
+                  (address_of (does (op_of (word_at (regs u).pc)) (regs u))) ≡ true)
+          × (¬ (u ≡ 0) → ¬ (started u ≡ 0))
+          × ((k : ℕ) → spawns_at word_at (regs u) ≡ some k → (started k ≡ 0) × (count k ≡ 0))
+
+      new_one : One (now s).regs (now s).started (now s).count t
+      new_one =
+          let regs = (now s).regs in
+          let started = (now s).started in
+          let count = (now s).count in
+          let parts_ : (has_begun started t ≡ true)
+              × (is_known (op_of (word_at (regs t).pc)) && free started count (spawns_at word_at (regs t)) ≡ true) =
+            both (has_begun started t) _ taken in
+          let rest : (is_known (op_of (word_at (regs t).pc)) ≡ true)
+              × (free started count (spawns_at word_at (regs t)) ≡ true) =
+            both (is_known (op_of (word_at (regs t).pc))) _ parts_.1 in
+          (rest.0, λ it. ordered (regs t) it, λ other_. started_of (eqb t 0) refl (eqb (started t) 0) refl parts_.0 other_,
+            λ k is. unused k (subst (λ o. free started count o ≡ true) is rest.1))
+        where
+          both : (one two : Bool) → one && two ≡ true → (one ≡ true) × (two ≡ true)
+          both true two it = (refl, it)
+          both false _ never = grind only never
+
+          started_of : (first : Bool) → eqb t 0 ≡ first → (none_ : Bool) → eqb ((now s).started t) 0 ≡ none_
+              → cond first true (cond none_ false true) ≡ true → ¬ (t ≡ 0) → ¬ ((now s).started t ≡ 0)
+          started_of true is _ _ _ other = absurd (other (grind_qf only (is)))
+          started_of false _ true _ never _ = grind only never
+          started_of false _ false is _ _ = λ zero_. grind_qf only (is, zero_)
+
+          unused : (k : ℕ) → eqb ((now s).started k) 0 && eqb ((now s).count k) 0 ≡ true
+              → ((now s).started k ≡ 0) × ((now s).count k ≡ 0)
+          unused k it =
+              let two = both (eqb ((now s).started k) 0) (eqb ((now s).count k) 0) it in
+              (grind_qf only (two.0), grind_qf only (two.1))
+
+      abbrev Kept : (i : ℕ) → Type 0
+      Kept i =
+          One (conf word_at (added s t).who (added s t).total main ready ram limit i).regs
+            (conf word_at (added s t).who (added s t).total main ready ram limit i).started
+            (conf word_at (added s t).who (added s t).total main ready ram limit i).count ((added s t).who i)
+
+      each : (i : ℕ) → i < suc s.total → Kept i
+      each i low = which (ℕ_discrete i s.total)
+        where
+          which : Dec (i ≡ s.total) → Kept i
+          which (yes last) =
+              let c_is = at_new.0 in
+              let regs_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).regs ≡ (now s).regs =
+                ap (λ n. (conf word_at (added s t).who (added s t).total main ready ram limit n).regs) last
+                ∙ ap (λ c. c.regs) c_is in
+              let started_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).started ≡ (now s).started =
+                ap (λ n. (conf word_at (added s t).who (added s t).total main ready ram limit n).started) last
+                ∙ ap (λ c. c.started) c_is in
+              let count_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).count ≡ (now s).count =
+                ap (λ n. (conf word_at (added s t).who (added s t).total main ready ram limit n).count) last
+                ∙ ap (λ c. c.count) c_is in
+              let u_is : (added s t).who i ≡ t = ap (added s t).who last ∙ at_new.1 in
+              subst⁻¹ (λ r. One r (conf word_at (added s t).who (added s t).total main ready ram limit i).started
+                    (conf word_at (added s t).who (added s t).total main ready ram limit i).count ((added s t).who i)) regs_is
+                (subst⁻¹ (λ a. One (now s).regs a (conf word_at (added s t).who (added s t).total main ready ram limit i).count
+                      ((added s t).who i)) started_is
+                  (subst⁻¹ (λ n. One (now s).regs (now s).started n ((added s t).who i)) count_is
+                    (subst⁻¹ (λ u. One (now s).regs (now s).started (now s).count u) u_is new_one)))
+          which (no other_) =
+              let under : i < s.total = omega only (low, other_) in
+              let kept = before_kept i under in
+              let regs_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).regs
+                  ≡ (conf word_at s.who s.total main ready ram limit i).regs = ap (λ c. c.regs) kept.0 in
+              let started_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).started
+                  ≡ (conf word_at s.who s.total main ready ram limit i).started = ap (λ c. c.started) kept.0 in
+              let count_is : (conf word_at (added s t).who (added s t).total main ready ram limit i).count
+                  ≡ (conf word_at s.who s.total main ready ram limit i).count = ap (λ c. c.count) kept.0 in
+              let old : One (conf word_at s.who s.total main ready ram limit i).regs
+                    (conf word_at s.who s.total main ready ram limit i).started
+                    (conf word_at s.who s.total main ready ram limit i).count (s.who i) =
+                (turns.known i under, turns.ordered_has i under, turns.begun i under, λ k. turns.fresh i k under) in
+              subst⁻¹ (λ r. One r (conf word_at (added s t).who (added s t).total main ready ram limit i).started
+                    (conf word_at (added s t).who (added s t).total main ready ram limit i).count ((added s t).who i)) regs_is
+                (subst⁻¹ (λ a. One (conf word_at s.who s.total main ready ram limit i).regs a
+                      (conf word_at (added s t).who (added s t).total main ready ram limit i).count ((added s t).who i)) started_is
+                  (subst⁻¹ (λ n. One (conf word_at s.who s.total main ready ram limit i).regs
+                        (conf word_at s.who s.total main ready ram limit i).started n ((added s t).who i)) count_is
+                    (subst⁻¹ (λ u. One (conf word_at s.who s.total main ready ram limit i).regs
+                          (conf word_at s.who s.total main ready ram limit i).started
+                          (conf word_at s.who s.total main ready ram limit i).count u) kept.1 old)))
+
+      pub add_meets : Meets (added s t)
+      add_meets = record {
+        known = λ i low. (each i low).0;
+        ordered_has = λ i low. (each i low).1;
+        begun = λ i low. (each i low).2;
+        fresh = λ i k low. (each i low).3 k;
+      }
+
+    offer_meets : (s : Sched) → Meets s → (t : ℕ) → Meets (offer s t)
+    offer_meets s turns t = by_goes (takes_turn s t) refl
+      where
+        by_goes : (b : Bool) → takes_turn s t ≡ b → Meets (offer s t)
+        by_goes true is =
+            let same : offer s t ≡ added s t = ap (λ b. cond b (added s t) s) is in
+            subst⁻¹ Meets same (add_meets s turns t is)
+        by_goes false is =
+            let same : offer s t ≡ s = ap (λ b. cond b (added s t) s) is in
+            subst⁻¹ Meets same turns
+
+    pub sched_meets : (pick : (choice : ℕ) → ℕ) (n : ℕ) → Meets (sched pick n)
+    sched_meets pick zero = record {
+      known = λ i low. absurd (omega only low);
+      ordered_has = λ i low. absurd (omega only low);
+      begun = λ i low. absurd (omega only low);
+      fresh = λ i k low. absurd (omega only low);
+    }
+    sched_meets pick (suc n) = offer_meets (sched pick n) (sched_meets pick n) (pick n)
+
+  -- ## A choice later keeps the turns that were taken
+
+  offer_keeps : (s : Sched) (t : ℕ)
+      → (s.total ≤ (offer s t).total) × ((offer s t).total ≤ suc s.total)
+        × ((i : ℕ) → i < s.total → (offer s t).who i ≡ s.who i)
+  offer_keeps s t = by_goes (takes_turn s t) refl
+    where
+      by_goes : (b : Bool) → takes_turn s t ≡ b
+          → (s.total ≤ (offer s t).total) × ((offer s t).total ≤ suc s.total)
+            × ((i : ℕ) → i < s.total → (offer s t).who i ≡ s.who i)
+      by_goes true is =
+          let same : offer s t ≡ added s t = ap (λ b. cond b (added s t) s) is in
+          subst⁻¹ (λ o. (s.total ≤ o.total) × (o.total ≤ suc s.total) × ((i : ℕ) → i < s.total → o.who i ≡ s.who i)) same
+            (omega, omega, λ i low.
+              let is : eqb i s.total ≡ false = grind_qf only (low) in
+              ap (λ c. cond c t (s.who i)) is)
+      by_goes false is =
+          let same : offer s t ≡ s = ap (λ b. cond b (added s t) s) is in
+          subst⁻¹ (λ o. (s.total ≤ o.total) × (o.total ≤ suc s.total) × ((i : ℕ) → i < s.total → o.who i ≡ s.who i)) same
+            (omega, omega, λ _ _. refl)
+
+  pub keeps : (pick : (choice : ℕ) → ℕ) (j n : ℕ) → j ≤ n
+      → ((sched pick j).total ≤ (sched pick n).total)
+        × ((i : ℕ) → i < (sched pick j).total → (sched pick n).who i ≡ (sched pick j).who i)
+  keeps pick j zero low =
+      let same : j ≡ 0 = omega only low in
+      subst⁻¹ (λ m. ((sched pick m).total ≤ (sched pick zero).total)
+          × ((i : ℕ) → i < (sched pick m).total → (sched pick zero).who i ≡ (sched pick m).who i)) same (omega, λ _ _. refl)
+  keeps pick j (suc n) low = by_last (ℕ_discrete j (suc n)) (λ under. keeps pick j n under)
+    where
+      by_last : Dec (j ≡ suc n)
+          → (j ≤ n → ((sched pick j).total ≤ (sched pick n).total)
+            × ((i : ℕ) → i < (sched pick j).total → (sched pick n).who i ≡ (sched pick j).who i))
+          → ((sched pick j).total ≤ (sched pick (suc n)).total)
+            × ((i : ℕ) → i < (sched pick j).total → (sched pick (suc n)).who i ≡ (sched pick j).who i)
+      by_last (yes same) _ =
+          subst⁻¹ (λ m. ((sched pick m).total ≤ (sched pick (suc n)).total)
+              × ((i : ℕ) → i < (sched pick m).total → (sched pick (suc n)).who i ≡ (sched pick m).who i)) same (omega, λ _ _. refl)
+      by_last (no other_) earlier =
+          let before = earlier (omega only (low, other_)) in
+          let step_ = offer_keeps (sched pick n) (pick n) in
+          (omega only (before.0, step_.0),
+            λ i under. step_.2 i (omega only (under, before.0)) ∙ before.1 i under)
+
+  pub at_most : (pick : (choice : ℕ) → ℕ) (n : ℕ) → (sched pick n).total ≤ n
+  at_most pick zero = omega
+  at_most pick (suc n) =
+      let step_ = offer_keeps (sched pick n) (pick n) in
+      let before = at_most pick n in
+      omega only (step_.1, before)
