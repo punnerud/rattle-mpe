@@ -42,7 +42,10 @@ from Rattle.arm64_order.specs.Lemmas.Calls use answer, is_for_call, macos, table
 from Rattle.arm64_order.specs.Lemmas.Dropped use IsStarted, Starts
 from Rattle.arm64_order.specs.Lemmas.OnArm64 use arm64
 from Rattle.arm64_order.specs.Lemmas.Paired use Races
-from Rattle.arm64_order.specs.Lemmas.Stepped use Parts, code, state
+from Rattle.arm64_order.specs.Lemmas.Stepped use Parts, code, first_rises, state
+from Rattle.arm64_order.specs.Lemmas.Threads use History
+from Rattle.arm64_darwin.specs.Lemmas.RunSaid use registers as run_registers
+from Rattle.arm64_order.specs.Lemmas.ByTurns use not_main
 from Rattle.arm64_order.specs.Lemmas.Threads use Allowed, begins, run
 from Rattle.arm64_processor.specs.Chip use HasWord
 from Rattle.arm64_theorems.specs.Lemmas.InProcess use
@@ -109,12 +112,13 @@ use Rattle.arm64_order.specs.Lemmas.Cleared
 use Rattle.arm64_order.specs.Lemmas.Ungated
 use Rattle.arm64_order.specs.Lemmas.Started
 use Rattle.arm64_order.specs.Lemmas.Widened
+use Rattle.arm64_order.specs.Lemmas.GatedRun
 from Rattle.arm64_order.specs.Lemmas.Threads use Code, Done
 from Rattle.arm64_order.specs.Lemmas.Cleared use
     SameTurns, allowed_same, cleared_free, cleared_low, loads_low, moved, moved_low, moved_once, race_same, started_same, starts_same,
     turns_same
 from Rattle.arm64_order.specs.Lemmas.Dropped use WithoutGates, keeps_barriers_gated, no_races_gated, without_gates
-from Rattle.arm64_order.specs.Lemmas.Granting use capped, gate_of, gates, its_gate, started
+from Rattle.arm64_order.specs.Lemmas.Granting use capped, gate_of, gates, granting, grants, its_gate, opens, started
 from Rattle.arm64_order.specs.Lemmas.Paired use KeepsBarriers, NoRaces
 from Rattle.arm64_order.specs.Lemmas.Spawned use InTurnsToo, threads_in_turns
 from Rattle.arm64_order.specs.Lemmas.Starting use lag, runs
@@ -353,6 +357,11 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
         -- has had a turn.
         pub heard_past : (t i : ℕ) (named : follows.name t ≡ some i) → (m s : ℕ) → r.ran t m → parts.first t m ≤ s
             → s < parts.first t (suc m) → (0 < (run its_words ram turns).slot t) × (m < (thread_heard t i named).0)
+        -- **A thread that has had an access after its call of `pthread_create` has the new thread followed**: the process has a
+        -- thread for it (`follows.name` gives its number).
+        pub born : (t m k : ℕ) → r.ran t m → spawns_at word_at (r.before t m) ≡ some k
+            → (later s : ℕ) → m < later → r.ran t later → parts.first t later ≤ s → s < parts.first t (suc later)
+            → follows.name k ≡ none → ⊥
         -- **Each thread that the process has goes on to the step that the reader names**, which ran: `count t`, not before those that
       -- `thread_heard` counts. The process takes the calls on the way, the ones that touch no memory after the thread's last access
       -- among them, and has each on its trace; the source shows the process as it then is. **Also a thread that has had no turn**, one
@@ -549,6 +558,8 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
                 the_graph the_run is_run ram without.kept real_may real_done only_ran real_gets its_bound real_in_order real_no_race
                 t (followed.idle t none_has);
           heard_past = λ t i named m s ran from to. past t i named m s ran from to;
+          born = λ t m k ran spawns_ later s after ran_later from to none_.
+              born_followed t m k ran spawns_ later s after ran_later from to none_;
           goes_to = λ count ran reaches no_start. (walked count ran reaches no_start).0;
           ends_there = λ count ran reaches no_start. (walked count ran reaches no_start).1;
           others_silent = λ i never.
@@ -888,6 +899,87 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
                    (begun_before word_at start parts the_parts (λ t s. wide_slot t s) wide_old wide_sorted the_limit high
                       the_graph the_run is_run ram without.kept real_may real_done only_ran real_gets its_bound real_in_order
                       real_no_race t m begun))
+
+            -- The later access is done in the turns, past the empty piece of the call, so that piece has had its turn: it opened
+            -- the new thread's gate, and a thread whose gate is open has a number.
+            born_followed : (t m k : ℕ) → r.ran t m → spawns_at word_at (r.before t m) ≡ some k
+                → (later s : ℕ) → m < later → r.ran t later → parts.first t later ≤ s → s < parts.first t (suc later)
+                → followed.name k ≡ none → ⊥
+            born_followed t m k ran spawns_ later s after ran_later from to none_ =
+                let extra : (thread step : ℕ) → Bool = Started.gets word_at start parts cl_graph cl_run cl_is_run cl_ram cl_has cl_formed
+                    size is_size cl_asked in
+                let reach_ : ℕ = Started.reaches word_at start parts cl_graph cl_run cl_is_run cl_ram cl_has cl_formed size is_size
+                    cl_asked in
+                let reach : (u n : ℕ) → extra u n ≡ true → n < reach_ = Started.its_reach word_at start parts cl_graph cl_run
+                    cl_is_run cl_ram cl_has cl_formed size is_size cl_asked in
+                let has_it : extra t m ≡ true =
+                  GatedRun.every_run_call_has_its_slot word_at start parts cl_graph cl_run cl_is_run cl_ram cl_has cl_formed size
+                      is_size cl_asked t m ran
+                  ∙ ap some_at spawns_ in
+                let number : parts.number t s ≡ later = parts.is_in t later s from to in
+                let done : wide_slot t s < (run its_words ram without.kept).slot t =
+                  real_done t s (subst⁻¹ (λ n. s < parts.first t (suc n)) number to) (subst⁻¹ (r.ran t) number ran_later) in
+                let at : wide_slot t s ≡ s + Widened.more parts extra reach_ reach t (suc later) =
+                  ap (λ n. s + Widened.more parts extra reach_ reach t (suc n)) number in
+                let e : ℕ = the_parts.first t m in
+                let here : e ≡ parts.first t m + Widened.more parts extra reach_ reach t m =
+                  first_wide parts extra reach_ reach t m in
+                let next_ : the_parts.first t (suc m) ≡ parts.first t (suc m) + Widened.more parts extra reach_ reach t (suc m) =
+                  first_wide parts extra reach_ reach t (suc m) in
+                let late : the_parts.first t later ≡ parts.first t later + Widened.more parts extra reach_ reach t later =
+                  first_wide parts extra reach_ reach t later in
+                let one : Widened.more parts extra reach_ reach t (suc m)
+                    ≡ Widened.more parts extra reach_ reach t m + cond (extra t m) 1 0 =
+                  Widened.more_next parts extra reach_ reach t m in
+                let is_one : cond (extra t m) 1 0 ≡ 1 = one_of (extra t m) has_it in
+                let last_ : Widened.more parts extra reach_ reach t (suc later)
+                    ≡ Widened.more parts extra reach_ reach t later + cond (extra t later) 1 0 =
+                  Widened.more_next parts extra reach_ reach t later in
+                let rises_ : parts.first t m ≤ parts.first t (suc m) = parts.rises t m in
+                let between : the_parts.first t (suc m) ≤ the_parts.first t later =
+                  first_rises the_parts t (suc m) later (omega only (after)) in
+                let taken : e < (run its_words ram without.kept).slot t =
+                  omega only (here, next_, late, one, is_one, last_, rises_, between, from, at, done) in
+                let history : History = (run its_words ram without.kept).gave t in
+                let at_first_ : parts.first t m ≤ parts.first t m = omega in
+                let number_e : the_parts.number t e ≡ m =
+                  Widened.number_at_empty parts extra reach_ reach t m has_it in
+                let first_ : eqb e (the_parts.first t (the_parts.number t e)) ≡ true =
+                  let same : e ≡ the_parts.first t (the_parts.number t e) = ap (the_parts.first t) (sym number_e) in
+                  grind_qf only same in
+                let there_ : state (arm64 word_at) start the_parts t (the_parts.number t e) history ≡ r.before t m =
+                  ap (λ n. state (arm64 word_at) start the_parts t n history) number_e
+                  ∙ run_registers word_at start parts the_parts (λ t s. wide_slot t s) wide_old wide_sorted the_limit high
+                      the_graph the_run is_run ram without.kept real_may real_done only_ran real_gets its_bound real_in_order
+                      real_no_race t m (λ n under. is_run.from_the_start t m n ran (omega only under)) in
+                let started_ : (k < its_bound) × (¬ (k ≡ 0)) =
+                  let its = Started.its_call word_at start parts cl_graph cl_run cl_is_run cl_ram cl_has cl_formed size is_size
+                      cl_asked t m has_it ran in
+                  let same : its.0 ≡ k = some_is its.0 k (sym its.1 ∙ spawns_) in
+                  (subst (λ n. n < its_bound) same
+                      (Started.child_low word_at start parts cl_graph cl_run cl_is_run cl_ram cl_has cl_formed size is_size cl_asked
+                        t m has_it ran),
+                    not_main word_at (r.before t m) k spawns_) in
+                let opens_ : granting word_at start the_parts its_bound (r.before t m) ≡ some (gate_of word_at start the_parts its_bound k) =
+                  grants word_at start the_parts its_bound (r.before t m) k spawns_ started_.0 (cl_asked.asked_for t m k ran spawns_) in
+                let opened : opens word_at start the_parts its_bound t e history ≡ some (gate_of word_at start the_parts its_bound k) =
+                  ap (λ b. cond b (granting word_at start the_parts its_bound
+                      (state (arm64 word_at) start the_parts t (the_parts.number t e) history)) none) first_
+                  ∙ ap (granting word_at start the_parts its_bound) there_
+                  ∙ opens_ in
+                let gate : gates word_at start the_parts its_bound k ≡ some (gate_of word_at start the_parts its_bound k) =
+                  let other : eqb k 0 ≡ false = let n : ¬ (k ≡ 0) = started_.1 in grind_qf only (n) in
+                  let low : ltb k its_bound ≡ true = let n : k < its_bound = started_.0 in grind_qf only (n) in
+                  rw (other, low) refl in
+                followed.started_named k
+                  (t, e, gate_of word_at start the_parts its_bound k, taken, opened, gate) none_
+              where
+                some_is : (a b : ℕ) → some a ≡ some b → a ≡ b
+                some_is a b it = grind only it
+
+                one_of : (b : Bool) → b ≡ true → cond b (suc 0) 0 ≡ suc 0
+                one_of true _ = refl
+                one_of false never = grind only never
 
             -- **The thread that stands ready at a call that ends it makes it.**
             ends_from : (i : ℕ) (now : Process (processor_of (wider (silent_steps quiet)) abi)) (s : Registers)

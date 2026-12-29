@@ -590,7 +590,7 @@ mod _ (word_at : (address : ℕ) → ℕ) (start : (thread : ℕ) → Registers)
       (wslot t s, is_done t s under (subst⁻¹ (r.ran t) step ran), number, from, to, touched)
 
   -- **The run's registers at each step are those of the turns.**
-  registers : (t n : ℕ) → ((m : ℕ) → m < n → r.ran t m) → state (arm64 word_at) start wide t n (ran_history t) ≡ r.before t n
+  pub registers : (t n : ℕ) → ((m : ℕ) → m < n → r.ran t m) → state (arm64 word_at) start wide t n (ran_history t) ≡ r.before t n
   registers t zero _ = state_first (arm64 word_at) start wide t (ran_history t) ∙ sym (is_run.begins t)
   registers t (suc n) all =
       state_next (arm64 word_at) start wide t n (ran_history t)
