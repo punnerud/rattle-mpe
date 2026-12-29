@@ -263,8 +263,10 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
             × ((i : ℕ) → ((t : ℕ) → name t ≡ some i → ⊥)
                 → of_thread i next.trace ≡ of_thread i now.trace)
             -- And such a thread stands at the run's registers there, where the word isn't one of the model's calls.
-            × ((t i : ℕ) → name t ≡ some i
-                → is_for_call (word_at (r.before t (count t)).pc) ≡ false → next.tasks i ≡ ready (r.before t (count t)))
+            × (((t i : ℕ) → name t ≡ some i
+                  → is_for_call (word_at (r.before t (count t)).pc) ≡ false → next.tasks i ≡ ready (r.before t (count t)))
+              -- The process hasn't ended there.
+              × (next.ended ≡ none))
 
       -- How the process can end where thread `i` of it asks, with the registers `s`, for a service that ends.
       abbrev pub CanEnd : (i : ℕ) (next : Process (processor_of (wider (silent_steps quiet)) abi)) (s : Registers) → Type 0
@@ -360,6 +362,8 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
       -- asked beside what the reader names: no step counted after the thread's last turn (from the start, of a thread that has had
       -- none) starts a thread, so **a thread that is started after its parent's last access and never touches memory isn't
       -- followed**. Only each thread's own order is said.
+      -- **The process hasn't ended when it has gone on**: a thread that stands at a call that ends it has not taken the call yet
+      -- (that step is `ends_there`'s).
         pub goes_to : (count : (thread : ℕ) → ℕ)
             → (ran : (t n : ℕ) → n < count t → r.ran t n)
             → (reaches : (t i : ℕ) (named : follows.name t ≡ some i) → (thread_heard t i named).0 ≤ count t)
@@ -1315,7 +1319,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
                       ap (of_thread i) heard ∙ of_joined i followed.now.trace said
                       ∙ ap (λ events. of_thread i followed.now.trace ++ events) all_say
                       ∙ joined_nothing (of_thread i followed.now.trace)),
-                   stands) in
+                   (stands, walk.landed.goes_on)) in
                 (went, λ t i named ordinary.
                     let s : Registers = r.before t (count t) in
                     let ready_is : walk.next.tasks i ≡ ready s = stands t i named ordinary in
