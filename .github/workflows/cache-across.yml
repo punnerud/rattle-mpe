@@ -1,6 +1,7 @@
 # Can a Mac restore a cache that Linux saved? Started by hand. It isn't a part of any other check.
 # actions/cache looks a cache up by its key and by a hash of `path` as written and of the compression. So `path` is
-# relative to the workspace here, and the key doesn't name the host.
+# relative to the workspace here, and the key doesn't name the host. Nor does it name the attempt: when only `restore` is started
+# again, `save`'s cache is that of the first attempt.
 name: cache-across
 
 on:
@@ -26,11 +27,11 @@ jobs:
       - uses: actions/cache/save@v4
         with:
           path: across/plain
-          key: across-aarch64-macos-plain-${{ github.run_id }}-${{ github.run_attempt }}
+          key: across-aarch64-macos-plain-${{ github.run_id }}
       - uses: actions/cache/save@v4
         with:
           path: across/flag
-          key: across-aarch64-macos-flag-${{ github.run_id }}-${{ github.run_attempt }}
+          key: across-aarch64-macos-flag-${{ github.run_id }}
           enableCrossOsArchive: true
 
   restore:
@@ -45,13 +46,13 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: across/plain
-          key: across-aarch64-macos-plain-${{ github.run_id }}-${{ github.run_attempt }}
+          key: across-aarch64-macos-plain-${{ github.run_id }}
       - name: Restore with it
         id: flag
         uses: actions/cache/restore@v4
         with:
           path: across/flag
-          key: across-aarch64-macos-flag-${{ github.run_id }}-${{ github.run_attempt }}
+          key: across-aarch64-macos-flag-${{ github.run_id }}
           enableCrossOsArchive: true
       - name: Compare the sums, and link and run the object
         env:
