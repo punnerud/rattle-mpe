@@ -24,7 +24,7 @@ are changed or gone**. This table is what a reader must trust beyond the origina
 | `driver/lib.rs` | `src/lib.rs` | `within` is over `catch::within`; `Kernel::open` no longer tries whether overflow panics (it does, always, in Rattle) |
 | `wide/lib.rs` | the same | `BigUint` is `wide/big.rs` |
 | `wide/big.rs`, `store/catch.rs`, `unwind/shim.c` | written for the trial | plain big numbers; `catch_unwind` over `setjmp`/`longjmp` |
-| `store/*/tests.rs` | the same | tests that caught a panic are `#[should_panic]`; the one for Linux's `ulimit` is gone |
+| `store/*/tests.rs` | the same | they catch `Full` with `catch::within`; the one that caught a panic is `#[should_panic]`; the one for Linux's `ulimit` is gone |
 
 ## Refusals
 
@@ -86,7 +86,7 @@ On a quiet MacBook Air M1; both builds check overflow and bounds.
 
 | | Rust, AnTT's release profile, mimalloc | Rattle -O3 --whole-program | Rattle / Rust |
 |---|---|---|---|
-| replay of 288 fixtures' frames (median of 5): time, s | 3.88 | 5.61 | 1.45 |
+| replay of 287 fixtures' frames (median of 5): time, s | 3.88 | 5.61 | 1.45 |
 | the same: cycles, 1e9 | 12.2 | 17.7 | 1.45 |
 | workload (`bench/workload.rs`, median of 9): time, ms | 875 | 1279 | 1.46 |
 | the same: cycles, 1e9 | 2.82 | 4.10 | 1.45 |

@@ -50,4 +50,6 @@ for name in ("raw", "life"):
     "extern crate antt_proved_store as store;\n\nfn main() -> u8 {\n"
     "    match std::env::args().nth(1).unwrap().as_str() {\n" + "\n".join(arms) +
     "\n        _ => return 1,\n    }\n    50\n}\n")
-(out / "app.crates").write_text("antt_proved_store store/lib.rs std\napp main.rs std antt_proved_store\n")
+shutil.copy(here / "unwind" / "shim.c", out / "shim.c")
+(out / "app.crates").write_text(
+    "antt_unwind c:shim.c\nantt_proved_store store/lib.rs std antt_unwind\napp main.rs std antt_proved_store\n")

@@ -46,10 +46,11 @@ for step in interface codegen-interface object; do
     --output "$work/$crate.$step" "${deps[@]}" "$root"
 done
 under=("${deps[@]}")
+nice -n 20 cc -c -O2 "$here/unwind/shim.c" -o "$work/unwind.o"
 deps+=(--interface "$work/$crate.interface" --codegen-interface "$work/$crate.codegen-interface")
 nice -n 20 "$rattle" object "${flags[@]}" --crate-name harness --baseline --output "$work/harness.object" "${deps[@]}" "$harness"
 nice -n 20 "$rattle" link "${flags[@]}" --crate-name harness --unproved --output "$work/tests" --executable \
-  --native-object "$bundle"/mac-*/shim.o --native-object "$bundle"/mac-*/threads.o \
+  --native-object "$bundle"/mac-*/shim.o --native-object "$bundle"/mac-*/threads.o --native-object "$work/unwind.o" \
   "${objs[@]}" "$work/$crate.object" "$work/harness.object"
 nice -n 20 "$rattle" test-list "${flags[@]}" --crate-name $crate --output "$work/tests.list" "${under[@]}" "$root"
 run "$work/tests" "$work/tests.list"

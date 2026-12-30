@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The proof leaves out raw.rs, and that equal trees are one word. Both are tested here against plain data.
-//! Changed for Rattle: a panic aborts, so a test that caught one is `should_panic`, and the test under Linux's
-//! `ulimit` is for Linux alone (it needs `std::process::Command`).
+//! Changed for Rattle: what unwinds with `Full` is caught by `catch::within`, and the test under Linux's `ulimit` is
+//! left out (it needs `std::process::Command`).
 
 use crate::*;
 use std::collections::{BTreeSet, HashMap};
@@ -176,12 +176,12 @@ fn a_lasting_heap_is_not_reset() {
 }
 
 #[test]
-#[should_panic]
 fn the_limit_unwinds() {
     // SAFETY: no tree is kept.
     let (mut h, mut memo) = unsafe { new(false, !0, 1 << 37) };
     reset(&mut h, &mut memo, 1 << 12);
-    (0..1 << 12).fold(none(), |t, _| mk(&mut h, 20, 0, &[t]));
+    let end = crate::catch::within(|| (0..1 << 12).fold(none(), |t, _| mk(&mut h, 20, 0, &[t])));
+    assert!(matches!(end, Err(crate::catch::FULL)) && used(&h) <= 1 << 12);
 }
 
 /// Its pages past the first 16 MiB went back to the system.

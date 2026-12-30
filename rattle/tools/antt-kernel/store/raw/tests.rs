@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Small enough for Miri (miri.sh), which judges each access; those named `threads` run under many schedules.
-//! Changed for Rattle: a panic aborts, so the two tests that caught one are `should_panic`, and the first no longer
-//! checks how full the arena was at the end.
+//! Changed for Rattle: what unwinds with `Full` is caught by `catch::within`; a panic aborts, so the test that caught one
+//! is `should_panic`.
 
 use super::*;
 use std::sync::Mutex;
@@ -88,13 +88,25 @@ fn nodes_of_each_shape_read_back_beside_those_of_each_other() {
 }
 
 #[test]
-#[should_panic]
 fn an_arena_is_filled_to_its_last_word_and_no_further() {
-    // SAFETY: no node is read after the drop.
-    let (mut a, _) = unsafe { reserve(true, 1 << 12) };
-    let kids = vec![number(100); 100];
-    loop {
-        closed_node(&mut a, 9, 0, 0, 0, 1, &kids, false);
+    for (lasting, aux) in [(true, 0), (true, 1), (false, 0)] {
+        // SAFETY: no node is read after the drop.
+        let (mut a, _) = unsafe { reserve(lasting, 1 << 12) };
+        let mut made = Vec::new();
+        for kids in [100, 7, 1, 0] {
+            let kids = vec![number(kids as u64); kids];
+            let fill = || {
+                loop {
+                    made.push(closed_node(&mut a, 9, 0, aux, 0, 1, &kids, false));
+                }
+            };
+            let end: Result<(), i32> = crate::catch::within(fill);
+            assert!(end == Err(crate::catch::FULL));
+        }
+        assert!(used(&a) <= 1 << 12 && used(&a) + 24 > 1 << 12);
+        for t in made {
+            assert!((0..len(t)).all(|k| self::aux(kid(t, k)) == len(t) as u64));
+        }
     }
 }
 
