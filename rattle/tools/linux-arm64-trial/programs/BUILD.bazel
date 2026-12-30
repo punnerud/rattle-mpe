@@ -12,3 +12,11 @@ program_test(
     root = "atomic_counts.rs",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "pool_constants",
+    srcs = ["pool_constants.rs"],
+    output = "pool_constants.out",
+    root = "pool_constants.rs",
+    deps = ["//library/std"],
+)

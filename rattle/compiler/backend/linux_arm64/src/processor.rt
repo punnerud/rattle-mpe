@@ -124,6 +124,29 @@ fn branch(from: usize, to: usize) -> u32 {
     B | ((to as i64 - from as i64) / 4) as u32 & 0x03FF_FFFF
 }
 
+/// Where the routine's instructions end. O3 puts constants after them, floats and vectors among them, and any of
+/// those bytes may look like an instruction here. Its code gets the pool's address by `ADR` alone, which takes it to
+/// be 16 bytes before the first constant, a multiple of 16 from the routine's start. No other code writes `ADR` to a
+/// register below x16 (the others use x16, for distances). A pool that nothing reads this way is read by nothing.
+fn end_of_code(bytes: &[u8], length: usize) -> usize {
+    let mut end = length;
+    let mut at = 0;
+    while at < end {
+        let word = word_at(bytes, at);
+        if word & 0x9F00_0010 == 0x1000_0000 {
+            // The 21 bits of the distance, with their sign.
+            let distance = ((word >> 5 & 0x7FFFF) << 2 | word >> 29 & 3) as i64;
+            let distance = if distance < 0x10_0000 { distance } else { distance - 0x20_0000 };
+            let pool = at as i64 + distance + 16;
+            if pool % 16 == 0 && pool > at as i64 && (pool as usize) < end {
+                end = pool as usize;
+            }
+        }
+        at += 4;
+    }
+    end
+}
+
 /// Puts a branch at `at` to `words`, which go to the end with a branch back to `back`.
 fn instead(bytes: &mut Vec<u8>, at: usize, words: &[u32], back: usize) {
     let to = bytes.len();
@@ -243,8 +266,9 @@ fn changed(code: &Code, starts: bool, checks: bool, flag: Symbol, is_weak: bool)
     let length = bytes.len() / 4 * 4;
     let mut relocations = code.relocations().to_vec();
     let mut found = false;
+    let code_end = end_of_code(&bytes, length);
     let mut at = 0;
-    while at < length {
+    while at < code_end {
         let word = word_at(&bytes, at);
         if word == CFINV || word == AXFLAG || is_lse(word) {
             while bytes.len() % 4 != 0 {
