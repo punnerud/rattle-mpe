@@ -1,6 +1,6 @@
 # The x86-64 Linux compiler built at -O3: rattle/tools/linux/fast.sh, a job for each stage of bootstrap.sh from our
-# released compiler on, and then the comparison with it (fast-compare.sh). Started by hand. It publishes nothing: the
-# compiler is the artifact linux-fast-compiler. Its crates aren't verified, and no theorem covers it.
+# released compiler on, and then the comparison with it (fast-compare.sh). Started by hand, or called by linux-deb.yml,
+# which packs the compiler. It publishes nothing: the compiler is the artifact linux-fast-compiler. Its crates aren't verified, and no theorem covers it.
 #
 # Each stage is cached under the sum of its sources and the compiler before it. A stage that doesn't end in time stops
 # by itself (status 75), keeps what it has in the cache, and goes on from there when the workflow is started again (or
@@ -8,6 +8,18 @@
 name: linux-fast
 
 on:
+  workflow_call:
+    inputs:
+      rounds:
+        type: string
+        default: '3'
+      from_nothing:
+        type: boolean
+        default: false
+      no_compare:
+        description: 'build only, without the jobs bytes and prove'
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       rounds:
@@ -40,7 +52,9 @@ jobs:
         id: sum
         run: |
           echo "$SEED_SHA256" > "$RUNNER_TEMP/seed.sum"
-          echo "key=linux-fast-base-$(rattle/tools/linux/fast.sh sum base "$RUNNER_TEMP/seed.sum")" >> "$GITHUB_OUTPUT"
+          # For a release built from nothing, only what this run itself has cached is taken.
+          own=${{ inputs.from_nothing && format('-{0}', github.run_id) || '' }}
+          echo "key=linux-fast-base-$(rattle/tools/linux/fast.sh sum base "$RUNNER_TEMP/seed.sum")$own" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: kept
         with:
@@ -82,20 +96,21 @@ jobs:
   stage3:
     needs: base
     uses: ./.github/workflows/linux-fast-stage.yml
-    with: { stage: 3 }
+    with: { stage: 3, from_nothing: "${{ inputs.from_nothing == true && 'true' || 'false' }}" }
 
   stage4:
     needs: stage3
     uses: ./.github/workflows/linux-fast-stage.yml
-    with: { stage: 4 }
+    with: { stage: 4, from_nothing: "${{ inputs.from_nothing == true && 'true' || 'false' }}" }
 
   stage5:
     needs: stage4
     uses: ./.github/workflows/linux-fast-stage.yml
-    with: { stage: 5 }
+    with: { stage: 5, from_nothing: "${{ inputs.from_nothing == true && 'true' || 'false' }}" }
 
   bytes:
     needs: stage5
+    if: ${{ !inputs.no_compare }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -134,6 +149,7 @@ jobs:
 
   prove:
     needs: stage5
+    if: ${{ !inputs.no_compare }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:

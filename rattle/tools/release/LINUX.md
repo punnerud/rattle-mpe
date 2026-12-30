@@ -42,6 +42,22 @@ It fetches one archive per package from the project's GitHub release over https,
 in the script, and never uses sudo or edits your shell's start files. `sh -s -- --help` lists `--version`, `--prefix`,
 `--without-proofs` and `--uninstall`. `--prove` also needs `bash`, `perl` and `awk`, which the script looks for.
 
+## The compiler built at `-O3`, optional
+
+`rattle-mpe-fast` is the same source as the package's compiler, compiled by itself at `-O3`. It writes the same output and
+is faster. It is not covered by the original's proof of the compiler's own binary (nor is the package's compiler), and its
+crates aren't verified. `rattle-mpe-fast-proofs` has the standard library's proof results as it made them; without them
+the first `--prove` with it proves the library on your machine. With apt, give the two files to `apt install` as above;
+with the script, add `--fast`. Then `RATTLE_FAST=1` makes `rattle`, `rattle-linux` and `rattle-prove` use it:
+
+```sh
+curl -fsSL https://punnerud.github.io/rattle-mpe/install.sh | sh -s -- --fast
+RATTLE_FAST=1 rattle-linux app.crates --prove -o next
+```
+
+Proof results are kept under the compiler that made them, so switching back and forth proves nothing again once each has
+its own.
+
 ## A first program
 
 ```sh

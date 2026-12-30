@@ -97,6 +97,8 @@ echo 'fn main() -> u8 { println!("Hello from Rattle"); 0 }' > hello.rt
 It brings the finished proofs of the standard library, about 3 GB on disk. `sh -s -- --without-proofs` leaves them out (0.3 GB).
 For Ubuntu and Debian there are also [`.deb` packages](https://github.com/punnerud/rattle-mpe/releases/tag/linux-2026-12-30)
 ([how to use them](rattle/tools/release/LINUX.md)). An `apt` repository comes later.
+From the next Linux release, `install.sh --fast` also installs the compiler compiled by itself at `-O3`: the same source,
+faster, and not covered by the original's proof of the compiler's own binary ([how](rattle/tools/release/LINUX.md#the-compiler-built-at--o3-optional)).
 
 **What’s verified?** Rattle checks proofs against its intermediate representation (MIR). The experimental
 [ARM64 validator](rattle/tools/arm64-port/M7-validate/) also checks the instructions in the signed executable, for the functions that it supports.

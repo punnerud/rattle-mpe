@@ -36,9 +36,10 @@ DIR is ~/.local, or $RATTLE_MPE_PREFIX. Piped: curl -fsSL URL | sh -s -- --prefi
   --without-proofs
                 leave out the proof results of the standard library (rattle-mpe-proofs, about 3 GB unpacked).
                 The first --prove then proves the library itself: about 45 minutes on 4 processors
-  --fast        also install the compiler built at -O3, as compiler/rattle-fast: the same output, faster, and its
-                crates aren't verified. RATTLE_FAST=1 makes the commands use it. The shipped proof results are the
-                ordinary compiler's, so the first --prove with it proves the standard library on your machine
+  --fast        also install the compiler built at -O3 (rattle-mpe-fast): the same source, compiled by itself at
+                -O3. The same output, faster; not covered by the original's proof of the compiler's own binary.
+                RATTLE_FAST=1 makes the commands use it. With it come the standard library's proof results as it made
+                them (rattle-mpe-fast-proofs), unless --without-proofs
   --force       replace a program of one of these names that this script didn't install
   --uninstall   remove it. Your proof cache (~/.cache/rattle-prove) stays
 END
@@ -129,7 +130,7 @@ install_version() {
   [ -n "$version" ] || version=$LATEST
   [ -n "$version" ] || die "no release for Linux is written into this script yet"
   case $version in *[!0-9.]*) die "not a version: $version" ;; esac
-  tag= sha256= proofs_sha256= fast_sha256=
+  tag= sha256= proofs_sha256= fast_sha256= fast_proofs_sha256=
   release_of "$version" || die "this script doesn't know version $version, so it can't check it"
   [ -z "$fast" ] || [ -n "$fast_sha256" ] || die "version $version has no compiler built at -O3; leave out --fast"
   for tool in tar gzip mktemp readlink; do have "$tool" || die "$tool is needed"; done
@@ -153,18 +154,23 @@ install_version() {
   proofs_archive=rattle-mpe-proofs-$version-x86_64-linux.tar.gz
   get "$archive" "$sha256"
   [ -z "$proofs" ] || get "$proofs_archive" "$proofs_sha256"
-  fast_file=rattle-mpe-fast-$version-x86_64-linux
-  [ -z "$fast" ] || get "$fast_file" "$fast_sha256"
+  fast_archive=rattle-mpe-fast-$version-x86_64-linux.tar.gz
+  fast_proofs_archive=rattle-mpe-fast-proofs-$version-x86_64-linux.tar.gz
+  fast_proofs=
+  [ -z "$fast" ] || get "$fast_archive" "$fast_sha256"
+  [ -z "$fast" ] || [ -z "$proofs" ] || [ -z "$fast_proofs_sha256" ] || fast_proofs=yes
+  [ -z "$fast_proofs" ] || get "$fast_proofs_archive" "$fast_proofs_sha256"
   say "sha256 as expected; unpacking"
   mkdir "$work/in"
   tar -xzf "$work/$archive" -C "$work/in" || die "unpacking failed. Nothing was changed"
   [ -z "$proofs" ] || tar -xzf "$work/$proofs_archive" -C "$work/in" || die "unpacking failed. Nothing was changed"
+  [ -z "$fast" ] || tar -xzf "$work/$fast_archive" -C "$work/in" || die "unpacking failed. Nothing was changed"
+  [ -z "$fast_proofs" ] || tar -xzf "$work/$fast_proofs_archive" -C "$work/in" || die "unpacking failed. Nothing was changed"
   new=$work/in/rattle-mpe-$version
   [ -x "$new/compiler/rattle" ] && [ -x "$new/bin/rattle" ] || die "the archive isn't laid out as expected"
   [ -z "$proofs" ] || [ -f "$new/store/key-source" ] || die "the archive of the proof results isn't laid out as expected"
 
-  [ -z "$fast" ] || { cp "$work/$fast_file" "$new/compiler/rattle-fast" && chmod 755 "$new/compiler/rattle-fast"; } ||
-    die "couldn't place the compiler built at -O3. Nothing was changed"
+  [ -z "$fast" ] || [ -x "$new/compiler/rattle-fast" ] || die "the archive of the -O3 compiler isn't laid out as expected"
 
   [ ! -e "$home/$version" ] || mv "$home/$version" "$work/old"
   if ! mv "$new" "$home/$version"; then
@@ -181,6 +187,8 @@ install_version() {
   say "Rattle MPE $version is installed in $home/$version"
   [ -n "$proofs" ] || say "without the proof results: the first --prove proves the standard library itself (about 45 minutes)"
   [ -z "$fast" ] || say "the compiler built at -O3 is there too: RATTLE_FAST=1 uses it"
+  [ -z "$fast" ] || [ -z "$proofs" ] || [ -n "$fast_proofs" ] ||
+    say "this release has no proof results of it: the first --prove with it proves the standard library (about 20 minutes)"
   # What `--prove` uses besides the package.
   missing=
   for tool in bash awk find xargs sha256sum; do have "$tool" || missing="$missing $tool"; done

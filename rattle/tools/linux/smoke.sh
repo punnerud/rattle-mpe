@@ -41,6 +41,7 @@ if [ "$small" ]; then
   has no-proofs "the logic isn't checked"
   [ ! -e next ] || { echo "FAILED: a program was written without a proof"; fails=$((fails + 1)); }
 else
+  [ "${RATTLE_FAST:-0}" != 1 ] || echo "(with the compiler built at -O3 and its own proof results)"
   t proved-build 0 rattle-linux app.crates --prove -o next
   t proved-run 42 ./next
   has proved-build "core: proved already, by the package's build"

@@ -13,6 +13,10 @@ PARTS:
     --rattle FILE    the compiler (required)
     --library DIR    the built library of tools/linux/build-library.sh
     --store DIR      the shipped proof results of `pack.py collect`
+    --fast FILE      the compiler built at -O3 (tools/linux/fast.sh): packed by itself as rattle-mpe-fast, which puts it
+                     beside the other as compiler/rattle-fast
+    --fast-store DIR that compiler's own proof results, of `pack.py collect` after a run of it: rattle-mpe-fast-proofs.
+                     Needs --fast and --store, made at the same place
     --notices DIR    bootstrap/notices.sh's folder
     --buildinfo FILE what was built from what
 
@@ -31,6 +35,8 @@ import gzip, hashlib, io, lzma, os, re, shutil, subprocess, sys, tarfile, tempfi
 ROOT = os.path.realpath(os.path.dirname(os.path.realpath(__file__)) + "/../../..")
 PACKAGE = "rattle-mpe"
 PROOFS = "rattle-mpe-proofs"
+FAST = "rattle-mpe-fast"
+FAST_PROOFS = "rattle-mpe-fast-proofs"
 PREFIX = "usr/lib/rattle-mpe"
 COMMANDS = ("rattle", "rattle-linux", "rattle-prove")
 # What the installed tools read, as the repository has it. A later tool (rattle/tools/trace-back) goes at its own path.
@@ -49,6 +55,15 @@ PROOFS_DESCRIPTION = """proof results of the standard library for rattle-mpe (re
  The results of proving Rattle MPE's standard library, made by the build of the
  rattle-mpe package of the same version. rattle-prove trusts them and doesn't
  check them again. Without this package it proves the library itself first."""
+FAST_DESCRIPTION = """the Rattle MPE compiler built at -O3, optional (research preview)
+ The same source as the compiler of rattle-mpe, compiled by itself at -O3, as
+ compiler/rattle-fast. RATTLE_FAST=1 makes the commands use it. It writes the
+ same output and is faster. It is not covered by the original's proof of the
+ compiler's own binary, and its crates aren't verified."""
+FAST_PROOFS_DESCRIPTION = """proof results of the standard library made by rattle-mpe-fast
+ Results are taken only under the compiler that made them. These are what the
+ compiler of rattle-mpe-fast made, so that the first --prove with it needn't
+ prove the standard library again."""
 
 
 def version(release):
@@ -103,9 +118,26 @@ def proofs_tree(parts):
 
 
 def proofs_docs(parts):
+    """The licenses and build record of a package other than rattle-mpe."""
     for name in ("LICENSE", "NOTICE"): yield file(name, f"{ROOT}/{name}", 0o644)
     yield file("copyright", f"{ROOT}/LICENSE", 0o644)
     if "buildinfo" in parts: yield file("BUILDINFO", parts["buildinfo"], 0o644)
+
+
+def fast_tree(parts):
+    """What rattle-mpe-fast adds: the compiler built at -O3."""
+    yield file("compiler/rattle-fast", parts["fast"], 0o755)
+
+
+def fast_proofs_tree(parts):
+    """What rattle-mpe-fast-proofs adds to the proofs: the results that the -O3 compiler made, under its own keys, in the
+    same store. rattle-mpe-proofs has the file that says where they were made, so they have to be made there too."""
+    with open(f"{parts['store']}/key-source") as a, open(f"{parts['fast-store']}/key-source") as b:
+        if a.read() != b.read(): raise SystemExit("the two stores weren't made at the same place")
+    own = [e for e in below(parts["fast-store"], "store") if e[0] != "store/key-source"]
+    both = {e[0] for e in own} & {e[0] for e in below(parts["store"], "store")}
+    if both or not own: raise SystemExit(f"the second store isn't another compiler's: {sorted(both)[:3]}")
+    yield from own
 
 
 def docs(parts):
@@ -230,9 +262,16 @@ def packages(parts, release):
     data += [link(f"usr/bin/{name}", f"../lib/rattle-mpe/bin/{name}") for name in COMMANDS]
     yield (PACKAGE, data, f"Depends: mawk | gawk\nRecommends: {PROOFS} (= {same})\n", DESCRIPTION,
            main_tree + [("doc/" + p, k, v, m) for p, k, v, m in docs(parts)])
-    proofs = list(proofs_tree(parts))
-    yield (PROOFS, installed(proofs, f"usr/share/doc/{PROOFS}/", proofs_docs(parts)), f"Depends: {PACKAGE} (= {same})\n",
-           PROOFS_DESCRIPTION, proofs + [("doc/proofs/" + p, k, v, m) for p, k, v, m in proofs_docs(parts)])
+    def added(name, entries, doc, needs, description):
+        return (name, installed(entries, f"usr/share/doc/{name}/", proofs_docs(parts)),
+                f"Depends: {', '.join(f'{n} (= {same})' for n in needs)}\n", description,
+                entries + [(f"doc/{doc}/" + p, k, v, m) for p, k, v, m in proofs_docs(parts)])
+
+    yield added(PROOFS, list(proofs_tree(parts)), "proofs", [PACKAGE], PROOFS_DESCRIPTION)
+    if "fast" in parts:
+        yield added(FAST, list(fast_tree(parts)), "fast", [PACKAGE], FAST_DESCRIPTION)
+    if "fast-store" in parts:
+        yield added(FAST_PROOFS, list(fast_proofs_tree(parts)), "fast-proofs", [FAST, PROOFS], FAST_PROOFS_DESCRIPTION)
 
 
 def beside(path):
@@ -256,6 +295,8 @@ def pack(out, release, epoch, parts):
 def stage(folder, parts):
     if os.path.lexists(folder): raise SystemExit(f"{folder} is there already")
     entries = list(tree(parts)) + (list(proofs_tree(parts)) if "store" in parts else [])
+    entries += list(fast_tree(parts)) if "fast" in parts else []
+    entries += list(fast_proofs_tree(parts)) if "fast-store" in parts else []
     check_links(entries)
     for path, kind, value, mode in entries:
         at = os.path.join(folder, path)
@@ -287,7 +328,7 @@ def main(words):
     words = list(words)
     while words:
         word = words.pop(0)
-        if word in ("--rattle", "--library", "--store", "--notices", "--buildinfo"): parts[word[2:]] = os.path.abspath(words.pop(0))
+        if word in ("--rattle", "--library", "--store", "--fast", "--fast-store", "--notices", "--buildinfo"): parts[word[2:]] = os.path.abspath(words.pop(0))
         else: rest.append(word)
     match rest:
         case ["version", release]: print(version(release))

@@ -4,8 +4,8 @@
 # place: a folder, or with URL (http://127.0.0.1:PORT) a server on this machine that serves WORK/releases. Installs below
 # WORK only. An older release for the upgrade is made from ARCHIVE, with a stand-in for its proof results.
 # With CHECK=command, `sh -c "$CHECK"` runs after each good install, with the prefix's bin first on the PATH;
-# CHECK_SMALL the same after an install without the proof results. With FAST=FILE, FILE is the release's compiler
-# built at -O3, and --fast is tried too.
+# CHECK_SMALL the same after an install without the proof results. With FAST=ARCHIVE and FAST_PROOFS=ARCHIVE, those of
+# rattle-mpe-fast and rattle-mpe-fast-proofs, --fast is tried too, and CHECK runs with RATTLE_FAST=1 and then without.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 archive=$1 proofs=$2 version=$3 old=2000.01.01
@@ -77,13 +77,22 @@ run --uninstall && ok uninstall || bad uninstall
 script test "$good" "$good_proofs"
 if run --fast; then bad "--fast on a release without it is refused"; else ok "--fast on a release without it is refused"; fi
 if [ -n "${FAST:-}" ]; then
-  cp "$FAST" "$work/releases/test/rattle-mpe-fast-$version-x86_64-linux"
-  FAST_SHA256=$(sum "$FAST") bash "$here/stamp-install.sh" "$version" test "$good" "$good_proofs" "$here/install.sh" |
+  cp "$FAST" "$work/releases/test/rattle-mpe-fast-$version-x86_64-linux.tar.gz"
+  cp "$FAST_PROOFS" "$work/releases/test/rattle-mpe-fast-proofs-$version-x86_64-linux.tar.gz"
+  FAST_SHA256=$(sum "$FAST") FAST_PROOFS_SHA256=$(sum "$FAST_PROOFS") \
+    bash "$here/stamp-install.sh" "$version" test "$good" "$good_proofs" "$here/install.sh" |
     sed "s|^RELEASES=.*|RELEASES=$url|" > "$work/install.sh"
+  folder=$prefix/share/rattle-mpe/$version
   run --fast && ok "an install with --fast" || bad "an install with --fast"
-  cmp -s "$FAST" "$prefix/share/rattle-mpe/$version/compiler/rattle-fast" && ok "the file is there" || bad "the file is there"
+  [ -x "$folder/compiler/rattle-fast" ] && ok "the -O3 compiler is there" || bad "the -O3 compiler is there"
   RATTLE_FAST=1 "$prefix/bin/rattle" --help > /dev/null && ok "RATTLE_FAST=1 runs it" || bad "RATTLE_FAST=1 runs it"
-  run && [ ! -e "$prefix/share/rattle-mpe/$version/compiler/rattle-fast" ] && ok "an install without --fast removes it" ||
+  RATTLE_FAST=1; export RATTLE_FAST
+  checked "with RATTLE_FAST=1"
+  unset RATTLE_FAST
+  checked "and switched back"
+  run --fast --without-proofs && [ -x "$folder/compiler/rattle-fast" ] && [ ! -e "$folder/store" ] &&
+    ok "--fast --without-proofs takes no proof results" || bad "--fast --without-proofs takes no proof results"
+  run && [ ! -e "$folder/compiler/rattle-fast" ] && ok "an install without --fast removes it" ||
     bad "an install without --fast removes it"
   if RATTLE_FAST=1 "$prefix/bin/rattle" --help > /dev/null 2>&1; then bad "RATTLE_FAST=1 without it is refused"; else ok "RATTLE_FAST=1 without it is refused"; fi
   run --uninstall > /dev/null || bad "uninstall after --fast"

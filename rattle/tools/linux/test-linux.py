@@ -135,12 +135,40 @@ def main(work):
     check("a list of crates builds without --prove, with the library that comes built",
           f"std={os.path.realpath(small)}/lib/std.rti,core,alloc" in said and "/mylib/src/lib.rt,core,std" in said and "/app/src/main.rt,core,std,mylib" in said)
 
+    # The -O3 compiler's own results, and a user who switches: each compiler's results are under its own keys, in one
+    # store and in one cache.
+    faster = f"{work}/fake-fast"
+    shutil.copy(fake, faster)
+    with open(faster, "a") as f: f.write("# built at -O3\n")
+    with open(f"{built}/compiler/rattle", "wb") as to, open(faster, "rb") as f: to.write(f.read())
+    prove(built, f"{work}/cache-builder-fast", "sixth", f"{work}/none")
+    must([*pack, "collect", f"{work}/sixth.used", f"{built}/rattle", f"{work}/fast-store"])
+    both = f"{work}/switch/rattle-mpe"
+    must([*pack, "stage", both, "--rattle", fake, "--store", f"{work}/store", "--fast", faster, "--fast-store", f"{work}/fast-store"])
+    library_steps = lambda ran: [line for line in ran if line.endswith((" core", " std", " alloc"))]
+
+    def switched(name, compiler):
+        return prove(both, f"{work}/cache-switch", name, f"{both}/store", "--rattle", f"{both}/compiler/{compiler}")[0]
+    check("each compiler takes its own shipped results", not library_steps(switched("seventh", "rattle"))
+          and not library_steps(switched("eighth", "rattle-fast")) and not library_steps(switched("ninth", "rattle")))
+    alone = f"{work}/switch-own/rattle-mpe"
+    must([*pack, "stage", alone, "--rattle", fake, "--store", f"{work}/store", "--fast", faster])
+
+    def own(name, compiler):
+        return prove(alone, f"{work}/cache-own", name, f"{alone}/store", "--rattle", f"{alone}/compiler/{compiler}")[0]
+    own("tenth", "rattle")
+    proved = library_steps(own("eleventh", "rattle-fast"))
+    check("without its results the -O3 compiler proves the library once, and switching keeps both",
+          proved and not library_steps(own("twelfth", "rattle")) and not library_steps(own("thirteenth", "rattle-fast")))
+
     # Packing.
-    parts = ["--rattle", fake, "--store", f"{work}/store"]
+    fast_deb, fast_proofs_deb = "rattle-mpe-fast_2026.12.29_amd64.deb", "rattle-mpe-fast-proofs_2026.12.29_amd64.deb"
+    fast_tgz, fast_proofs_tgz = "rattle-mpe-fast-2026.12.29-x86_64-linux.tar.gz", "rattle-mpe-fast-proofs-2026.12.29-x86_64-linux.tar.gz"
+    parts = ["--rattle", fake, "--store", f"{work}/store", "--fast", faster, "--fast-store", f"{work}/fast-store"]
     for out in ("one", "two"): must([*pack, "pack", f"{work}/{out}", "linux-2026-12-29", "1798500000", *parts])
     deb, proofs_deb = "rattle-mpe_2026.12.29_amd64.deb", "rattle-mpe-proofs_2026.12.29_amd64.deb"
     tgz, proofs_tgz = "rattle-mpe-2026.12.29-x86_64-linux.tar.gz", "rattle-mpe-proofs-2026.12.29-x86_64-linux.tar.gz"
-    for name in (deb, proofs_deb, tgz, proofs_tgz):
+    for name in (deb, proofs_deb, tgz, proofs_tgz, fast_deb, fast_proofs_deb, fast_tgz, fast_proofs_tgz):
         with open(f"{work}/one/{name}", "rb") as a, open(f"{work}/two/{name}", "rb") as b:
             check(f"{name}: the same bytes twice", a.read() == b.read())
 
@@ -182,6 +210,15 @@ def main(work):
           "./usr/lib/rattle-mpe/store/key-source" in proofs_names and "./usr/share/doc/rattle-mpe-proofs/copyright" in proofs_names
           and all(n.startswith(("./usr/lib/rattle-mpe/store/", "./usr/share/doc/rattle-mpe-proofs/")) for n in proofs_files))
     check("the two .deb have no file in common", not files & proofs_files)
+    control, fast_names, fast_files = members_of(fast_deb)
+    check("control of rattle-mpe-fast", "Package: rattle-mpe-fast\n" in control and "Depends: rattle-mpe (= 2026.12.29)\n" in control)
+    check("it has the -O3 compiler and its documents only", "./usr/lib/rattle-mpe/compiler/rattle-fast" in fast_names
+          and all(n == "./usr/lib/rattle-mpe/compiler/rattle-fast" or n.startswith("./usr/share/doc/rattle-mpe-fast/") for n in fast_files))
+    control, _, fast_proofs_files = members_of(fast_proofs_deb)
+    check("control of rattle-mpe-fast-proofs",
+          "Depends: rattle-mpe-fast (= 2026.12.29), rattle-mpe-proofs (= 2026.12.29)\n" in control)
+    check("no file in two of the four .deb",
+          not fast_files & (files | proofs_files) and not fast_proofs_files & (files | proofs_files | fast_files))
     dangling = [p for p in glob.glob(f"{work}/unpacked/**", recursive=True) if os.path.islink(p) and not os.path.exists(p)]
     check(f"no dangling link in the two unpacked {dangling[:3]}", not dangling)
     listed = []
@@ -223,7 +260,8 @@ def main(work):
         must(["chmod", "-R", "u+w", work])
         it = run([shell, f"{HERE}/test-install.sh", f"{work}/one/{tgz}", f"{work}/one/{proofs_tgz}", "2026.12.29",
                   f"{work}/install-{shell}"],
-                 env={"PATH": linux, "RATTLE_CPUINFO": f"{work}/cpu", "CHECK": f". {work}/CHECK", "CHECK_SMALL": f". {work}/CHECK", "FAST": fake})
+                 env={"PATH": linux, "RATTLE_CPUINFO": f"{work}/cpu", "CHECK": f". {work}/CHECK", "CHECK_SMALL": f". {work}/CHECK",
+                      "FAST": f"{work}/one/{fast_tgz}", "FAST_PROOFS": f"{work}/one/{fast_proofs_tgz}"})
         print(it.stdout + it.stderr)
         check(f"test-install.sh with {shell}", it.returncode == 0)
     script = f"{HERE}/install.sh"
