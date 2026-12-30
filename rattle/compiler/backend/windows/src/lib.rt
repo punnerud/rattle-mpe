@@ -10,6 +10,7 @@
 
 pub mod image;
 pub mod imports;
+mod known_imports;
 pub mod program;
 pub mod routines;
 

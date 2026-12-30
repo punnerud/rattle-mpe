@@ -1,5 +1,255 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// The import table: each DLL and its functions, in the order of their slots.
+//! The program's calls of Windows functions, and the import table that answers them.
+//! **Experimental: nothing about Windows is verified. No theorem covers this module.**
+//!
+//! On this target `unsafe extern "C"` is Microsoft's x64 convention
+//! (<https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention>), as it is in Rust. For each such function
+//! that the program reaches, this writes the adapter that its callers name: it moves Rattle's words into Microsoft's
+//! places and calls through the function's slot of the import table.
+//!
+//! An argument or result has to be at most 8 bytes and no float, which is all that `std`'s declarations have.
+//! Anything else fails the link, as do pointers to `extern "C"` functions and calls from Windows into the program.
+
+use crate::known_imports::KNOWN_IMPORTS;
+use crate::routines::{self, call_import};
+use assembler::AluOp::{Add, And, Cmp, Sub};
+use assembler::Instruction::{Alu, Lea, Mov, Ret, Store, ZeroExtend};
+use assembler::Register::{R8, R9, R10, R15, Rax, Rbp, Rcx, Rdi, Rdx, Rsi, Rsp};
+use assembler::RelativeOp::JumpIf;
+use assembler::Source::{Imm, Mem, Reg};
+use assembler::Width::{Bits8, Bits16, Bits64};
+use assembler::{Assembler, Condition};
+use base::{ItemId, Name};
+use foreign::{Crossing, Role};
+use layout::{ItemMap, Types};
+use limits::CompilationConfig;
+use mir::{PackedDeclaration, Ty};
+use object::{Code, Contents, Declaration, Definition, Object, Runtime, Symbol, foreign_id};
+use runtime::at;
+use std::collections::HashSet;
+
+/// The functions of each DLL, in the order of the table.
 pub type Lists = Vec<(String, Vec<String>)>;
+
+/// An object with the adapter of each import that the code of `reached` refers to, and the lists of the import table.
+/// `declared` has the crossings, which are constants that no code refers to, so `reached` may lack them. An `Err`
+/// names a function that this can't call.
+#[partial]
+pub(crate) fn adapters(
+    reached: &[Object],
+    declared: &[Object],
+    limits: CompilationConfig,
+) -> Result<(Object, Lists), Name> {
+    let mut referred = HashSet::new();
+    for object in reached {
+        for batch in object.batches() {
+            for definition in batch.definitions() {
+                for relocation in definition.contents().relocations() {
+                    if let Symbol::Function(id) = relocation.target() {
+                        referred.insert(id);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut items = ItemMap::new(limits);
+    let mut crossings = Vec::new();
+    for object in declared {
+        for batch in object.batches() {
+            for definition in batch.definitions() {
+                let interface = definition.declaration().interface();
+                if let Symbol::Recipe(id) = definition.symbol()
+                    && let Ok(packed) = encoding::from_bytes::<PackedDeclaration>(interface)
+                {
+                    items.insert(id, &packed.get());
+                }
+                if let Symbol::Static(id) = definition.symbol()
+                    && let Contents::Constant(data) = definition.contents()
+                    && let Some(first) = data.bytes().runs().first()
+                    && Crossing::is_in(id, first.parts().0)
+                    && let Some(crossing) = Crossing::from_bytes(&data.bytes().to_vec())
+                {
+                    crossings.push(crossing);
+                }
+            }
+        }
+    }
+
+    // Every function first goes into its DLL's list, since a list that grows moves the slots of those after it.
+    let mut lists = routines::lists();
+    let mut wanted = Vec::new();
+    let mut done = HashSet::new();
+    for index in 0..crossings.len() {
+        let crossing = &crossings[index];
+        let name = foreign::adapter_name(crossing.name().as_str());
+        let id = foreign_id(name.as_str());
+        if !referred.contains(&id) || !done.insert(id) {
+            continue;
+        }
+        let symbol = match (crossing.role(), crossing.symbol()) {
+            (Role::Import, Some(symbol)) => symbol,
+            _ => return Err(crossing.name().clone()),
+        };
+        let Some(dll) = dll_of(symbol.as_str()) else {
+            return Err(symbol.clone());
+        };
+        add(&mut lists, dll, symbol.as_str());
+        wanted.push(index);
+    }
+
+    let mut types = Types::new(&items);
+    let mut definitions = Vec::new();
+    for index in wanted {
+        let crossing = &crossings[index];
+        let Some(symbol) = crossing.symbol() else {
+            return Err(crossing.name().clone());
+        };
+        let Some((parameters, returned)) = sizes(&mut types, crossing) else {
+            return Err(symbol.clone());
+        };
+        let code = call(slot_of(&lists, symbol.as_str()), &parameters, returned);
+        let name = foreign::adapter_name(crossing.name().as_str());
+        definitions.push(Definition::new(Declaration::foreign(name.as_str()), Contents::Code(code)));
+    }
+    Ok((Object::new(definitions, Vec::new()), lists))
+}
+
+fn dll_of(function: &str) -> Option<&'static str> {
+    if routines::IMPORTS.contains(&function) {
+        return Some(routines::DLL);
+    }
+    if routines::SYNCH_IMPORTS.contains(&function) {
+        return Some(routines::SYNCH_DLL);
+    }
+    for (dll, name) in KNOWN_IMPORTS.iter() {
+        if *name == function {
+            return Some(dll);
+        }
+    }
+    None
+}
+
+#[partial]
+fn add(lists: &mut Lists, dll: &str, function: &str) {
+    for index in 0..lists.len() {
+        if lists[index].0.as_str() == dll {
+            for position in 0..lists[index].1.len() {
+                if lists[index].1[position].as_str() == function {
+                    return;
+                }
+            }
+            lists[index].1.push(String::from(function));
+            return;
+        }
+    }
+    lists.push((String::from(dll), vec![String::from(function)]));
+}
+
+/// The number of the function's slot in the whole table, where a zero slot ends each DLL's list. The runtime's two
+/// lists come first and only grow at their ends, so no slot that the runtime knows by number moves (the synch DLL's
+/// list never grows: the runtime imports all of its functions that there are here).
+#[partial]
+fn slot_of(lists: &Lists, function: &str) -> usize {
+    let mut slot = 0;
+    for index in 0..lists.len() {
+        for position in 0..lists[index].1.len() {
+            if lists[index].1[position].as_str() == function {
+                return slot;
+            }
+            slot += 1;
+        }
+        slot += 1;
+    }
+    slot
+}
+
+/// The number of each parameter's bytes, and the result's, if Microsoft's convention passes all in registers or words.
+#[partial]
+fn sizes(types: &mut Types<'_>, crossing: &Crossing) -> Option<(Vec<u64>, u64)> {
+    let header = crossing.header().get();
+    if header.generics.parameter_count != 0 {
+        return None;
+    }
+    let environment = types.instantiate(&header.generics, &[]).ok()?;
+    let mut all = Vec::new();
+    for ty in header.parameters.clone() {
+        if crossing.is_slice(all.len()) || matches!(ty, Ty::F32 | Ty::F64) {
+            return None;
+        }
+        let size = types.layout(environment.resolve(ty).ok()?).ok()?.size();
+        if size == 0 || size > 8 {
+            return None;
+        }
+        all.push(size);
+    }
+    if matches!(header.result, Ty::F32 | Ty::F64) {
+        return None;
+    }
+    let returned = match environment.resolve(header.result) {
+        Ok(ty) => types.layout(ty).ok()?.size(),
+        Err(_) => return None,
+    };
+    if returned > 8 {
+        return None;
+    }
+    Some((all, returned))
+}
+
+/// Rattle has word `i` in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, and from the seventh on the stack. Microsoft has
+/// argument `i` in `rcx`, `rdx`, `r8`, `r9`, and from the fifth on the stack at `rsp + 8 * i`, above 32 bytes of
+/// shadow space. A callee there keeps all that Rattle wants kept (`rbp`, `r15`).
+#[partial]
+fn call(slot: usize, parameters: &[u64], returned: u64) -> Code {
+    let count = parameters.len();
+    let on_stack = if count > 4 { count - 4 } else { 0 };
+    let frame = (32 + 8 * on_stack as i32 + 15) / 16 * 16;
+    let mut asm = Assembler::new();
+    // `rsp` moves before anything is stored: Windows may write below it at any time.
+    asm.emit(Lea(Rsp, at(Rsp, -8)));
+    asm.emit(Store(Bits64, at(Rsp, 0), Rbp));
+    asm.emit(Mov(Rbp, Reg(Rsp)));
+    asm.emit(Alu(And, Rsp, Imm(-16)));
+    asm.emit(Lea(Rax, at(Rsp, -frame)));
+    asm.emit(Alu(Cmp, Rax, Reg(R15)));
+    asm.refer(JumpIf(Condition::Less), Symbol::Runtime(Runtime::Overflow));
+    asm.emit(Alu(Sub, Rsp, Imm(frame)));
+    for index in 4..count {
+        let to = at(Rsp, 8 * index as i32);
+        if index == 4 {
+            asm.emit(Store(Bits64, to, R8));
+        } else if index == 5 {
+            asm.emit(Store(Bits64, to, R9));
+        } else {
+            // Above the saved `rbp` and the return address.
+            asm.emit(Mov(Rax, Mem(at(Rbp, 16 + 8 * (index - 6) as i32))));
+            asm.emit(Store(Bits64, to, Rax));
+        }
+    }
+    // In this order, so that no register is read after it is written.
+    if count > 2 {
+        asm.emit(Mov(R8, Reg(Rdx)));
+    }
+    if count > 3 {
+        asm.emit(Mov(R9, Reg(Rcx)));
+    }
+    if count > 1 {
+        asm.emit(Mov(Rdx, Reg(Rsi)));
+    }
+    if count > 0 {
+        asm.emit(Mov(Rcx, Reg(Rdi)));
+    }
+    call_import(&mut asm, slot);
+    if returned == 1 {
+        asm.emit(ZeroExtend(Rax, Bits8));
+    } else if returned == 2 {
+        asm.emit(ZeroExtend(Rax, Bits16));
+    }
+    asm.emit(Mov(Rsp, Reg(Rbp)));
+    asm.emit(Mov(Rbp, Mem(at(Rsp, 0))));
+    asm.emit(Lea(Rsp, at(Rsp, 8)));
+    asm.emit(Ret);
+    asm.finish_short()
+}

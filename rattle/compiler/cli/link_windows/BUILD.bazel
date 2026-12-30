@@ -11,6 +11,7 @@ rattle_binary(
     proved = False,
     deps = [
         "//compiler/backend/link/versions:link_versions",
+        "//compiler/backend/object",
         "//compiler/backend/windows",
         "//compiler/base",
         "//compiler/cli",

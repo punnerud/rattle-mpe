@@ -6,13 +6,14 @@
 //! Linux's, and the Windows runtime answers the ones that it has).
 //! **Experimental: nothing about Windows is verified.**
 //!
-//! Taken from rattle-foundation/rattle at b43d6d6f (see NOTICE), without foreign functions and `--image`.
+//! Taken from rattle-foundation/rattle at b43d6d6f (see NOTICE), without `--image`.
 
 #![targets("x86_64-linux", "aarch64-macos")]
 
 use base::ItemId;
 use cli::arguments::{Arguments, Step};
 use cli::{disk, steps, stored};
+use object::{Declaration, Object, Symbol};
 use pool::Pool;
 use resolve::BuildTarget;
 use std::process::ExitCode;
@@ -42,14 +43,36 @@ fn link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     steps::check_versions(&versions)?;
     // Only what `main` reaches, as the link for Linux takes it: the library has calls that Windows lacks here.
     let main = ItemId::root(arguments.crate_name).child("main");
-    let objects = stored::load_reached(&inputs, main, pool)?;
-    parallel::leave(pool, inputs);
+    // `std` makes the arguments and the environment out of Windows' strings before `main`.
+    let mut first = ItemId::root("std");
+    for part in ["os", "windows", "env", "inputs", "ensure"] {
+        first = first.child(part);
+    }
+    let objects = stored::load_reached_from(&inputs, vec![main, first], pool)?;
+    let before_main = declaration_of(&objects, first);
+    // All of them again, for the crossings: constants that no code refers to.
+    let declared = stored::load_whole(inputs, pool)?;
 
     let (limits, config) = (arguments.limits, arguments.runtime());
-    let program = windows::link_windows(objects, arguments.crate_name, limits, config, pool)
+    let program = windows::link_windows(objects, &declared, before_main, arguments.crate_name, limits, config, pool)
         .map_err(|error| steps::link_error(arguments, &error))?;
 
     let outcome = disk::write_executable(arguments.output, &program);
     parallel::leave(pool, program.into_runs());
     outcome
+}
+
+fn declaration_of(objects: &[Object], id: ItemId) -> Option<Declaration> {
+    for object in objects {
+        for batch in object.batches() {
+            for definition in batch.definitions() {
+                if let Symbol::Function(it) = definition.symbol()
+                    && it == id
+                {
+                    return Some(definition.declaration().clone());
+                }
+            }
+        }
+    }
+    None
 }
