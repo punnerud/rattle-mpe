@@ -408,7 +408,10 @@ fn lay_out(session: &mut Session, foreign: &[ItemId], pool: &Pool) -> Result<(),
 {
     // The session's, which the command line chose.
     let target = session.target;
-    if !session.passes.scope.definitions.targets().contains(&target) {
+    // The experimental Windows target is taken for every crate: no library names it yet, and naming it would change
+    // the interfaces of the other targets too.
+    let is_listed = session.passes.scope.definitions.targets().contains(&target);
+    if !is_listed && target != resolve::BuildTarget::X64Windows {
         let root = ItemId::root(session.name.as_str());
         return Err(vec![Diagnostic::new(
             root,

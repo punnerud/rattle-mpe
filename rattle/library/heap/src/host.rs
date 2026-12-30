@@ -10,5 +10,5 @@
 /// only partly fills, so there every mapping of a large block is whole units.
 #[cfg(target_os = "linux")]
 pub const DECLINING: usize = 4096;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub const DECLINING: usize = 0;

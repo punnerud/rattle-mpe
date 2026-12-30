@@ -354,6 +354,7 @@ impl Session {
             is_certain: true,
         }];
         let (old, configuration) = (contents_by_id(&self.modules), self.configuration.clone());
+        let is_windows = configuration.target_os == "windows";
         let (mut loaded, mut edited, mut ids) = (Vec::new(), Vec::new(), HashSet::new());
         let (mut declared, mut wanted, asked) = (Declared::new(), 1usize, &self.asked_modules);
 
@@ -396,7 +397,7 @@ impl Session {
             next.clear();
             for child in pool.map(
                 &children,
-                |child| excused(child.is_certain, locate(files, child)),
+                |child| excused(child.is_certain, locate(files, child, is_windows)),
             ) {
                 next.extend(child?);
             }
@@ -481,10 +482,14 @@ fn excused<T>(
     }
 }
 
-fn locate<F: Files>(files: &F, child: &Child) -> Result<Place, (String, LoadError)> {
+fn locate<F: Files>(
+    files: &F,
+    child: &Child,
+    is_windows: bool,
+) -> Result<Place, (String, LoadError)> {
     let path = match &child.file {
         Some(path) => path.clone(),
-        None => file_in(files, child.folder.as_str())?,
+        None => file_for(files, child.folder.as_str(), is_windows)?,
     };
     // A macro could lose a module's contracts, just as it could those in its arguments.
     if (child.route != Route::ByName || !child.is_certain) && path.as_str().ends_with(".rt") {
@@ -519,6 +524,29 @@ fn file_in<F: Files>(files: &F, folder: &str) -> Result<String, (String, LoadErr
         _ if exists(files, &rt)? => Err((rt, LoadError::TwoFiles)),
         (true, false) => Ok(rs),
         (false, true) => Ok(inner),
+    }
+}
+
+/// The file of a submodule. For Windows it is `NAME.windows.rt` if that is there, in place of `NAME.rt`, and else
+/// [`file_in`]'s. Its own submodules are in `NAME/` either way. A `#[path]` and the crate's root never come here.
+/// (The rule is that of rattle-foundation/rattle, commit 6f48a50a7.)
+fn file_for<F: Files>(
+    files: &F,
+    folder: &str,
+    is_windows: bool,
+) -> Result<String, (String, LoadError)> {
+    let chosen = file_in(files, folder)?;
+    if !is_windows {
+        return Ok(chosen);
+    }
+    let twin = format!("{folder}.windows.rt");
+    if !exists(files, &twin)? {
+        return Ok(chosen);
+    }
+    if chosen == names_in(folder).0 {
+        Ok(twin)
+    } else {
+        Err((twin, LoadError::TwoFiles))
     }
 }
 

@@ -12,5 +12,9 @@ pub mod linux;
 pub mod raw;
 pub mod unix;
 
+// Experimental. On this target `linux` is `linux.windows.rt`: Linux's calls made out of Windows' functions.
+#[cfg(target_os = "windows")]
+pub mod windows;
+
 #[cfg(all(target_os = "macos", not(feature = "linux-calls")))]
 pub mod darwin;

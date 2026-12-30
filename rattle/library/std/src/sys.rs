@@ -22,9 +22,9 @@
 mod linux_errors;
 pub(crate) use linux_errors::*;
 
-#[cfg(any(target_os = "linux", feature = "linux-calls"))]
+#[cfg(any(target_os = "linux", target_os = "windows", feature = "linux-calls"))]
 mod linux;
-#[cfg(any(target_os = "linux", feature = "linux-calls"))]
+#[cfg(any(target_os = "linux", target_os = "windows", feature = "linux-calls"))]
 pub(crate) use linux::*;
 
 #[cfg(all(target_os = "macos", not(feature = "linux-calls")))]
