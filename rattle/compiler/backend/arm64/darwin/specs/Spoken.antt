@@ -67,7 +67,7 @@ guarded_texts = [
   -- Calls that read a size and fill two buffers.
   "getsockname", "getpeername", "accept", "getsockopt", "poll",
   -- Calls that read a path.
-  "__openat", "mkdirat", "unlinkat", "fchmodat", "fchownat",
+  "__openat", "mkdirat", "unlinkat", "fchmodat", "fchownat", "fstatat",
   -- GUARDED NAMES END
 ]
 

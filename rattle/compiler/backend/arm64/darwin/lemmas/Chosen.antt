@@ -26,7 +26,7 @@ from Rattle.arm64_order.specs.Lemmas.Calls use
     to_create, to_tell, to_stop, number_of, number_small, same_call, to_call, call_is_for, is_answered,
     first_word_of, to_part, part_call, part_index, is_part, part_is, part_true, part_numbers, numbered, call_numbered
 from Rattle.arm64_order.specs.Lemmas.ByShape use
-    NamedCall, c_openat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, parts_of
+    NamedCall, c_openat, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, parts_of
 from Rattle.arm64_order.specs.Lemmas.Calls use scans_path
 from Rattle.arm64_theorems.specs.Lemmas.InProcess use replies_word, AnswersFit, CallsReach, HasPageCalls, IsSecond, MoveKind, by_write, by_read, by_report, by_call,
     by_part, is_late, move_word, after_part, after_part_of
@@ -214,6 +214,7 @@ later_word word d many later = elim later [
 
 call_unpaged : (c : NamedCall) → is_for_pages (first_word_of c) ≡ false
 call_unpaged c_openat = refl
+call_unpaged c_fstatat = refl
 call_unpaged c_mkdirat = refl
 call_unpaged c_unlinkat = refl
 call_unpaged c_fchmodat = refl
@@ -262,6 +263,7 @@ call_unpaged c_poll = refl
 -- No place that is said to show nothing has a call's word.
 call_unsilent : (c : NamedCall) → is_silent (first_word_of c) ≡ false
 call_unsilent c_openat = refl
+call_unsilent c_fstatat = refl
 call_unsilent c_mkdirat = refl
 call_unsilent c_unlinkat = refl
 call_unsilent c_fchmodat = refl

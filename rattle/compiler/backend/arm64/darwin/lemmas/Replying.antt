@@ -28,7 +28,7 @@ from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use plain_row, has_row_for, fc
 from Rattle.arm64_order.specs.Lemmas.ByShape use
     GetOption, go_error, go_broadcast, go_rcvtimeo, go_sndtimeo, go_nodelay, go_ip_ttl, go_ip_multicast_ttl, go_ip_multicast_loop, go_ipv6_multicast_loop, go_name, getsockopt_of, command_of, fcntl_name, SocketOption, so_reuseaddr, so_broadcast, so_nosigpipe, so_rcvtimeo, so_sndtimeo, so_nodelay, so_ip_ttl, so_ip_multicast_ttl, so_ip_multicast_loop, so_ip_add_membership, so_ip_drop_membership, so_ipv6_v6only, so_ipv6_multicast_loop, so_ipv6_add_membership, so_ipv6_drop_membership, so_name, setsockopt_of, ioctl_name,
     NamedCall, name_of, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen,
-    c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, kevent_name, int_at, c_kevent, c_getsockname, c_getsockopt, c_poll, c_openat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getpeername, c_accept, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect
+    c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, kevent_name, int_at, c_kevent, c_getsockname, c_getsockopt, c_poll, c_openat, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getpeername, c_accept, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect
 from RattleLinux.Proofs use call_of
 from RattleLinux.SystemCalls use report
 from RattleMacos.Calls use rows
@@ -142,6 +142,7 @@ mac_named c_sendto _ _ = refl
 mac_named c_nanosleep _ _ = refl
 mac_named c_poll _ _ = refl
 mac_named c_openat _ _ = refl
+mac_named c_fstatat _ _ = refl
 mac_named c_mkdirat _ _ = refl
 mac_named c_unlinkat _ _ = refl
 mac_named c_fchmodat _ _ = refl

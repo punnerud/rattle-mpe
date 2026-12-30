@@ -22,7 +22,7 @@ from Rattle.arm64_order.specs.Lemmas.Calls use scans_path
 from Rattle.arm64_darwin.specs.Behaves use Behaves, find_of_row, may_ask_row, symbol_of_row
 from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use asked_at, asked_by, asked_same, function_of, has_room, known_of_room, plain_is, plain_row, same_asked, found_as, only_if_some
 from Rattle.arm64_darwin.specs.Lemmas.NamedCovered use covered_called
-from Rattle.arm64_order.specs.Lemmas.ByShape use NamedCall, c_fcntl, c_openat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, name_of
+from Rattle.arm64_order.specs.Lemmas.ByShape use NamedCall, c_fcntl, c_openat, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, name_of
 from Rattle.arm64_order.specs.Lemmas.Calls use first_word_of
 from RattleThreads.Kernel use Transfer, IsFound, sent_from, transfers
 from RattleThreads.Proofs.Protocol use same_sent
@@ -398,7 +398,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
         rw (size) (grind_qf only (there)) in
       let sends : (asked_by c w).sent ≡ [ range (w.x 1 % 2 ^ 64) (w.x 116 % 2 ^ 64) ] =
         scan_cases (λ (c : NamedCall). (asked_by c w).sent ≡ [ range (w.x 1 % 2 ^ 64) (w.x 116 % 2 ^ 64) ])
-          refl refl refl refl refl c scans in
+          refl refl refl refl refl refl c scans in
       rw (sends) (grind_qf only (inside))
 
   -- The same of what a call asks at a memory, whose path the first words count.
@@ -412,6 +412,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
         (path_is_sent c_unlinkat refl (with_path c_unlinkat bytes w) (path_length (path_from bytes w)) i there small refl)
         (path_is_sent c_fchmodat refl (with_path c_fchmodat bytes w) (path_length (path_from bytes w)) i there small refl)
         (path_is_sent c_fchownat refl (with_path c_fchownat bytes w) (path_length (path_from bytes w)) i there small refl)
+        (path_is_sent c_fstatat refl (with_path c_fstatat bytes w) (path_length (path_from bytes w)) i there small refl)
         c scans
 
   pub reaches_call : Behaves covered_called abi host.kernel address_of may_call → (c : NamedCall)

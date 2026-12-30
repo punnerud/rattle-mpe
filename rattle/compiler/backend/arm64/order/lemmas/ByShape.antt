@@ -55,7 +55,7 @@ long_at s number = s.x number % 2 ^ 64
 
 pub data NamedCall : Type 0 where
   c_close c_lseek c_fsync c_ftruncate c_flock c_dup2 c_fchmod c_fchown c_fchdir c_fcntl c_socket c_listen c_shutdown
-    c_kqueue c_getpid c_getuid c_getentropy c_clock_gettime c_pread c_pwrite c_sendto c_nanosleep c_setsockopt c_futimens c_sigprocmask c_ioctl c_bind c_connect c_fstat c_pipe c_socketpair c_proc_pidpath c_fcopyfile c_getattrlistbulk c_kevent c_getsockname c_getpeername c_accept c_getsockopt c_poll c_openat c_mkdirat c_unlinkat c_fchmodat c_fchownat : NamedCall
+    c_kqueue c_getpid c_getuid c_getentropy c_clock_gettime c_pread c_pwrite c_sendto c_nanosleep c_setsockopt c_futimens c_sigprocmask c_ioctl c_bind c_connect c_fstat c_pipe c_socketpair c_proc_pidpath c_fcopyfile c_getattrlistbulk c_kevent c_getsockname c_getpeername c_accept c_getsockopt c_poll c_openat c_mkdirat c_unlinkat c_fchmodat c_fchownat c_fstatat : NamedCall
 
 -- `fcntl`'s command, as the row's test sees it.
 abbrev pub command_of : Registers → ℕ
@@ -84,6 +84,7 @@ shape_of c_sendto s = counted_shape (long_at s 2)
 shape_of c_nanosleep _ = zero_shape
 shape_of c_poll _ = small_shape
 shape_of c_openat _ = small_shape
+shape_of c_fstatat _ = zero_shape
 shape_of c_mkdirat _ = zero_shape
 shape_of c_unlinkat _ = zero_shape
 shape_of c_fchmodat _ = zero_shape
@@ -342,6 +343,7 @@ name_of c_sendto _ = "sendto"
 name_of c_nanosleep _ = "nanosleep"
 name_of c_poll _ = "poll"
 name_of c_openat _ = "openat"
+name_of c_fstatat _ = "fstatat"
 name_of c_mkdirat _ = "mkdirat"
 name_of c_unlinkat _ = "unlinkat"
 name_of c_fchmodat _ = "fchmodat"
@@ -417,6 +419,7 @@ arguments_of_call c_nanosleep s = [ cond (eqb (long_at s 0) 0) (long_at s 0) 1 ]
 arguments_of_call c_poll s = [ int_at s 1, int_at s 2 ]
 -- (A path is no argument, as in the row's transfer: its bytes are sent.)
 arguments_of_call c_openat s = [ int_at s 0, int_at s 2, int_at s 3 ]
+arguments_of_call c_fstatat s = [ int_at s 0, int_at s 3 ]
 arguments_of_call c_mkdirat s = [ int_at s 0, int_at s 2 ]
 arguments_of_call c_unlinkat s = [ int_at s 0, int_at s 2 ]
 arguments_of_call c_fchmodat s = [ int_at s 0, int_at s 2, int_at s 3 ]
@@ -456,6 +459,7 @@ fills_of c_poll s = some (s.x 0, int_at s 1 * 8)
 fills_of c_fcntl s = fcntl_fills s (command_of s)
 fills_of c_ioctl s = cond (eqb (long_at s 1) 0x4048_7413) (some (s.x 2, 72)) none
 fills_of c_fstat s = some (s.x 1, 144)
+fills_of c_fstatat s = some (s.x 2, 144)
 fills_of c_pipe s = some (s.x 0, 8)
 fills_of c_socketpair s = some (s.x 3, 8)
 fills_of c_proc_pidpath s = some (s.x 1, int_at s 2)
@@ -498,6 +502,7 @@ parts_of c_sendto = 1
 parts_of c_nanosleep = 1
 parts_of c_poll = 1
 parts_of c_openat = 4097
+parts_of c_fstatat = 4097
 parts_of c_mkdirat = 4097
 parts_of c_unlinkat = 4097
 parts_of c_fchmodat = 4097
@@ -567,6 +572,7 @@ part_of c_getsockopt part s = option_size part s
 part_of c_getpeername part s = address_size part s
 part_of c_accept part s = address_size part s
 part_of c_openat (suc k) s = path_byte k s
+part_of c_fstatat (suc k) s = path_byte k s
 part_of c_mkdirat (suc k) s = path_byte k s
 part_of c_unlinkat (suc k) s = path_byte k s
 part_of c_fchmodat (suc k) s = path_byte k s
