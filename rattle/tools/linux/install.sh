@@ -188,7 +188,7 @@ install_version() {
   [ -n "$proofs" ] || say "without the proof results: the first --prove proves the standard library itself (about 45 minutes)"
   [ -z "$fast" ] || say "the compiler built at -O3 is there too: RATTLE_FAST=1 uses it"
   [ -z "$fast" ] || [ -z "$proofs" ] || [ -n "$fast_proofs" ] ||
-    say "this release has no proof results of it: the first --prove with it proves the standard library (about 20 minutes)"
+    say "this release has no proof results of it: the first --prove with it proves the standard library (about 10 minutes on 4 processors)"
   # What `--prove` uses besides the package.
   missing=
   for tool in bash awk find xargs sha256sum; do have "$tool" || missing="$missing $tool"; done
