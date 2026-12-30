@@ -19,5 +19,47 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: rattle/tests/linux_arm64
-      - name: Run the committed programs
+      - name: Check the files for pages of 4, 16 and 64 KiB
+        run: python3 -I rattle/tests/linux_arm64/check_pages.py rattle/tests/linux_arm64/built/*
+      - name: Run the committed programs (this machine's page size is printed first)
         run: bash rattle/tests/linux_arm64/run.sh
+
+  # The same programs under kernels with other page sizes, in QEMU on the runner: 16 KiB is Raspberry Pi 5's own
+  # kernel (but not its hardware), 64 KiB is Ubuntu's kernel for it.
+  pages:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        page: [16k, 64k]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: rattle/tests/linux_arm64
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-arm cpio
+      - name: Get a kernel with ${{ matrix.page }} pages
+        run: |
+          mkdir kernel && cd kernel
+          if [ ${{ matrix.page }} = 64k ]; then
+            package=$(apt-cache depends linux-image-generic-64k | awk '/Depends: linux-image/{print $2; exit}')
+            apt-get download -q "$package"
+          else
+            base=https://archive.raspberrypi.com/debian
+            curl -sSf "$base/dists/bookworm/main/binary-arm64/Packages.gz" | gunzip > Packages
+            awk '/^Package: /{p=$2} /^Filename: /{f=$2} /^SHA256: /{h=$2}
+                 /^$/{if (p ~ /^linux-image-[0-9].*-rpi-2712$/) print f, h; p=""}' Packages | sort -V | tail -1 > chosen
+            read -r file hash < chosen
+            curl -sSf -o kernel.deb "$base/$file"
+            echo "$hash  kernel.deb" | sha256sum -c
+          fi
+          dpkg-deb -x ./*.deb root
+          sudo cp root/boot/vmlinuz-* image
+          sudo chmod a+r image
+          ls -l image
+      - name: Boot it with each program
+        run: bash rattle/tests/linux_arm64/boot.sh kernel/image
