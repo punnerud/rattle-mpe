@@ -107,5 +107,9 @@ for source in *.rs *.rt; do
   "$linker" link --unproved --target x86_64-windows --library-crates "$libraries" --crate-name app \
     --output "$out/$program.exe" "$lib"/{access,alloc,core,global,heap,os,std}.object "$lib/$program.object"
 done
+cd ../..
+say "the original's tests of the library"
+python3 -B tools/windows-trial/tests.py --rattle "$rattle" --linker "$linker" --lib "$lib" --out "$out/tests"
+cp tools/windows-trial/run-tests.py "$out/tests/"
 say "done"
 (cd "$out" && sha256sum ./*.exe)

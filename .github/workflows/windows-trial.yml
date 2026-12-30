@@ -76,8 +76,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-trial
-          path: ${{ runner.temp }}/exe
+          path: |
+            ${{ runner.temp }}/exe
+            !${{ runner.temp }}/exe/tests
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-trial-tests
+          path: ${{ runner.temp }}/exe/tests
   run:
     name: trial programs on windows-latest (experimental)
     needs: build
@@ -248,3 +254,19 @@ jobs:
           Check "processes" "processes.exe" @() 0 $want $null $null
           if ($script:failed.Count) { throw ("failed: " + ($script:failed -join ", ")) }
           exit 0
+
+  # The original's program tests of the standard library, built above, with a count of passed, failed and skipped.
+  tests:
+    name: tests of the library on windows-latest (experimental)
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-trial-tests
+      - name: Run the tests
+        shell: pwsh
+        run: |
+          python -I run-tests.py .
+          exit $LASTEXITCODE
