@@ -13,5 +13,6 @@ pub mod imports;
 mod known_imports;
 pub mod program;
 pub mod routines;
+pub mod system_calls;
 
 pub use program::link_windows;

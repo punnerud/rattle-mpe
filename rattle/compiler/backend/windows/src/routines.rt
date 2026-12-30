@@ -66,7 +66,7 @@ use assembler::Register::{R8, R9, R10, R12, R13, R14, R15, Rax, Rbp, Rbx, Rcx, R
 use assembler::RelativeOp::{Call, Jump, JumpIf, LoadAddress};
 use assembler::Source::{Imm, Mem, Reg};
 use assembler::{Assembler, Condition, Width};
-use base::ItemId;
+use base::{ItemId, Name};
 use object::{Code, Declaration, Marker, Object, Runtime, Symbol};
 
 /// The DLL of most imports, and the functions of it that the runtime calls, in the order of their slots.
@@ -183,6 +183,7 @@ const EIO: i32 = 5;
 pub fn object(
     main: Declaration,
     before_main: Option<Declaration>,
+    answers: &[(Name, Declaration)],
     calls: &Calls,
     fills: &Fills,
     defaults: RuntimeConfig,
@@ -208,7 +209,14 @@ pub fn object(
         settings(tables),
         inputs::bounds(),
     ];
-    if calls.has(ItemId::root("write")) {
+    let mut answered = Vec::new();
+    for (call, function) in answers {
+        let symbol = Runtime::SystemCall(ItemId::root(call.as_str()));
+        definitions.push(routine(symbol, "_system_call", jump(function.symbol())));
+        answered.push(call.as_str());
+    }
+    // `std`'s `write` speaks to a console in UTF-16. Without `std`, the runtime's writes the bytes.
+    if calls.has(ItemId::root("write")) && !answered.contains(&"write") {
         let symbol = Runtime::SystemCall(ItemId::root("write"));
         definitions.push(routine(symbol, "_write", write(None)));
     }
@@ -222,6 +230,9 @@ pub fn object(
     }
     let mut imports = vec![main];
     imports.extend(before_main);
+    for (_, function) in answers {
+        imports.push(function.clone());
+    }
     imports.extend(fills.imports.clone());
     Object::new(definitions, imports)
 }
@@ -276,6 +287,13 @@ fn start(main: Symbol, before_main: Option<Symbol>, stack: u64, tables: u64, res
     asm.emit(Alu(Sub, Rsp, Imm(32)));
     call_import(&mut asm, TERMINATE_PROCESS);
     asm.emit(Ud2);
+    asm.finish_short()
+}
+
+/// A jump, which keeps the registers and the stack as the caller made them.
+fn jump(to: Symbol) -> Code {
+    let mut asm = Assembler::new();
+    asm.refer(Jump, to);
     asm.finish_short()
 }
 

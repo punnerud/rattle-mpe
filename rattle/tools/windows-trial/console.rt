@@ -1,0 +1,58 @@
+// EXPERIMENTAL: console, arguments, environment, exit codes, panics, stack overflow and heap on Windows.
+// Nothing about Windows is verified. .github/workflows/windows-trial.yml runs console.exe, built on a Mac from this.
+#![dialect(Rust)]
+
+use std::collections::HashMap;
+use std::io::BufRead;
+
+fn deeper(n: u64) -> u64 {
+    let kept = [n; 64];
+    if std::hint::black_box(n) == 0 {
+        return 0;
+    }
+    deeper(n - 1) + std::hint::black_box(&kept)[(n % 64) as usize]
+}
+
+/// Many small and large blocks, a map, and blocks given back and taken again.
+fn heap() -> u64 {
+    let mut sum = 0;
+    for round in 0..50u64 {
+        let large = vec![round; 1 << 17];
+        let mut map = HashMap::new();
+        for i in 0..1000u64 {
+            map.insert(i.to_string(), i);
+        }
+        sum += large.iter().sum::<u64>() + map["999"];
+    }
+    sum
+}
+
+fn main() -> u8 {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match arguments.first().map(String::as_str) {
+        Some("args") => {
+            for argument in &arguments[1..] {
+                println!("[{argument}]");
+            }
+        }
+        Some("env") => match std::env::var("RATTLE_TRIAL") {
+            Ok(value) => println!("RATTLE_TRIAL={value}"),
+            Err(_) => println!("RATTLE_TRIAL is not set"),
+        },
+        Some("echo") => {
+            for line in std::io::stdin().lock().lines() {
+                println!("got {}", line.unwrap());
+            }
+        }
+        Some("utf8") => {
+            println!("blåbær på ski ✓ 𝄞");
+            eprintln!("til feilstrømmen: æøå");
+        }
+        Some("heap") => println!("heap {}", heap()),
+        Some("exit") => std::process::exit(5),
+        Some("panic") => panic!("trial panic with {}", arguments.len()),
+        Some("overflow") => println!("{}", deeper(1 << 40)),
+        _ => return 2,
+    }
+    0
+}

@@ -12,6 +12,7 @@ use crate::routines::{self, MAX_RESERVE};
 use codegen::{BuildError, byte_routines, check_short_fills, declare_main, system_calls_of, unproved_fills, pointer_holders};
 use limits::CompilationConfig;
 use link::Rope;
+use base::Name;
 use object::{Declaration, Object};
 use pool::Pool;
 use runtime::RuntimeConfig;
@@ -26,6 +27,7 @@ pub fn link_windows(
     mut objects: Vec<Object>,
     declared: &[Object],
     before_main: Option<Declaration>,
+    answers: &[(Name, Declaration)],
     main_crate: &str,
     limits: CompilationConfig,
     config: RuntimeConfig,
@@ -36,12 +38,13 @@ pub fn link_windows(
         Err(name) => return Err(BuildError::Link(link::Error::Undefined(name))),
     };
     objects.push(adapters);
-    link_with(imports::without_unused(objects), before_main, main_crate, limits, config, &lists, pool)
+    link_with(imports::without_unused(objects), before_main, answers, main_crate, limits, config, &lists, pool)
 }
 
 fn link_with(
     mut objects: Vec<Object>,
     before_main: Option<Declaration>,
+    answers: &[(Name, Declaration)],
     main_crate: &str,
     limits: CompilationConfig,
     config: RuntimeConfig,
@@ -56,7 +59,7 @@ fn link_with(
     }
     check_short_fills(&fills)?;
     let calls = system_calls_of(&objects, pool);
-    objects.push(routines::object(main, before_main, &calls, &fills, config, reserve));
+    objects.push(routines::object(main, before_main, answers, &calls, &fills, config, reserve));
     objects.push(tables::object(limits));
     objects.push(byte_routines());
 

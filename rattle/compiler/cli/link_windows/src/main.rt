@@ -10,12 +10,13 @@
 
 #![targets("x86_64-linux", "aarch64-macos")]
 
-use base::ItemId;
+use base::{ItemId, Name};
 use cli::arguments::{Arguments, Step};
 use cli::{disk, steps, stored};
-use object::{Declaration, Object, Symbol};
+use object::{Declaration, Object, Runtime, Symbol};
 use pool::Pool;
 use resolve::BuildTarget;
+use windows::system_calls::SYSTEM_CALLS;
 use std::process::ExitCode;
 
 #[unconfined]
@@ -48,18 +49,58 @@ fn link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     for part in ["os", "windows", "env", "inputs", "ensure"] {
         first = first.child(part);
     }
-    let objects = stored::load_reached_from(&inputs, vec![main, first], pool)?;
+    // A system call is answered by a function of `std`, which nothing refers to by name: load again with those of the
+    // calls that are reached, until no more are.
+    let mut roots = vec![main, first];
+    let mut wanted: Vec<(&str, ItemId)> = Vec::new();
+    let objects = loop {
+        let objects = stored::load_reached_from(&inputs, roots.clone(), pool)?;
+        let mut is_more = false;
+        for (call, module, function) in SYSTEM_CALLS.iter() {
+            let symbol = Symbol::Runtime(Runtime::SystemCall(ItemId::root(call)));
+            let id = ItemId::root("std").child("os").child("windows").child(module).child(function);
+            if !roots.contains(&id) && refers_to(&objects, symbol) {
+                roots.push(id);
+                wanted.push((call, id));
+                is_more = true;
+            }
+        }
+        if !is_more {
+            break objects;
+        }
+    };
+    let mut answers = Vec::new();
+    for (call, id) in wanted {
+        if let Some(function) = declaration_of(&objects, id) {
+            answers.push((Name::new(call), function));
+        }
+    }
     let before_main = declaration_of(&objects, first);
     // All of them again, for the crossings: constants that no code refers to.
     let declared = stored::load_whole(inputs, pool)?;
 
     let (limits, config) = (arguments.limits, arguments.runtime());
-    let program = windows::link_windows(objects, &declared, before_main, arguments.crate_name, limits, config, pool)
+    let program = windows::link_windows(objects, &declared, before_main, &answers, arguments.crate_name, limits, config, pool)
         .map_err(|error| steps::link_error(arguments, &error))?;
 
     let outcome = disk::write_executable(arguments.output, &program);
     parallel::leave(pool, program.into_runs());
     outcome
+}
+
+fn refers_to(objects: &[Object], symbol: Symbol) -> bool {
+    for object in objects {
+        for batch in object.batches() {
+            for definition in batch.definitions() {
+                for relocation in definition.contents().relocations() {
+                    if relocation.target() == symbol {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 fn declaration_of(objects: &[Object], id: ItemId) -> Option<Declaration> {
