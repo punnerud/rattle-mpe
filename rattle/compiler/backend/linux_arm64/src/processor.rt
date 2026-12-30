@@ -17,6 +17,7 @@
 //!
 //! x18 is the scratch register: the assembler never uses it, and Linux leaves it to programs.
 
+use crate::calls;
 use base::{ItemId, Name};
 use object::{Code, Contents, Declaration, Definition, Field, Object, Relocation, Symbol};
 
@@ -237,7 +238,7 @@ fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize, is_weak: bool) -> Resul
 
 /// The routine for any of the processors, and with the start's check of the processor if the program starts here.
 /// `flag` is the byte that says whether it has LSE. `None` if the routine needs no change.
-fn changed(code: &Code, starts: bool, flag: Symbol, is_weak: bool) -> Result<Option<Code>, ()> {
+fn changed(code: &Code, starts: bool, checks: bool, flag: Symbol, is_weak: bool) -> Result<Option<Code>, ()> {
     let mut bytes = code.bytes().to_vec();
     let length = bytes.len() / 4 * 4;
     let mut relocations = code.relocations().to_vec();
@@ -280,8 +281,11 @@ fn changed(code: &Code, starts: bool, flag: Symbol, is_weak: bool) -> Result<Opt
         let first = word_at(&bytes, 0);
         let to = bytes.len();
         set_word(&mut bytes, 0, branch(0, to));
-        relocations.push(Relocation::new((to + 4 * START_ADRP) as u32, Field::AdrpAdd, flag));
-        add_words(&mut bytes, &START);
+        if checks {
+            relocations.push(Relocation::new((to + 4 * START_ADRP) as u32, Field::AdrpAdd, flag));
+            add_words(&mut bytes, &START);
+        }
+        add_words(&mut bytes, &calls::ENTRY);
         add_words(&mut bytes, &[first]);
         let end = bytes.len();
         add_words(&mut bytes, &[branch(end, 4)]);
@@ -312,7 +316,7 @@ pub fn in_object(object: Object, start: Symbol, flag: &Declaration, atomics: &At
         for definition in batch.definitions() {
             let new = match definition.contents() {
                 Contents::Code(code) => {
-                    changed(code, checks && definition.symbol() == start, flag.symbol(), is_weak)?
+                    changed(code, definition.symbol() == start, checks, flag.symbol(), is_weak)?
                 }
                 _ => None,
             };
