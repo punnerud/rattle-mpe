@@ -1,0 +1,195 @@
+// EXPERIMENTAL: threads, locks and thread locals on Windows. Nothing about Windows is verified.
+// .github/workflows/windows-trial.yml runs threads.exe.
+#![dialect(Rust)]
+
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Condvar, Mutex, Once, OnceLock, RwLock, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn check(name: &str, holds: bool) {
+    println!("{} {name}", if holds { "ok" } else { "FAILED" });
+}
+
+static DROPPED: AtomicUsize = AtomicUsize::new(0);
+
+struct Counted;
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        DROPPED.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+thread_local! {
+    static NUMBER: Cell<u32> = const { Cell::new(7) };
+    static WORDS: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    static COUNTED: Counted = Counted;
+}
+
+fn spawning() {
+    let handles: Vec<_> = (0..64).map(|i| thread::spawn(move || format!("tråd {i}"))).collect();
+    let answers: Vec<String> = handles.into_iter().filter_map(|h| h.join().ok()).collect();
+    check("spawn and join", answers.len() == 64 && answers[63] == "tråd 63");
+
+    let finished = AtomicU32::new(0);
+    for _ in 0..50 {
+        thread::scope(|scope| {
+            for _ in 0..16 {
+                scope.spawn(|| finished.fetch_add(1, Ordering::Relaxed));
+            }
+        });
+    }
+    check("800 threads in scopes", finished.load(Ordering::Relaxed) == 800);
+}
+
+fn locals() {
+    NUMBER.with(|n| n.set(1));
+    let before = DROPPED.load(Ordering::SeqCst);
+    let inside = thread::spawn(|| {
+        let first = NUMBER.with(|n| n.get());
+        NUMBER.with(|n| n.set(100));
+        WORDS.with(|w| w.borrow_mut().push("ord".to_string()));
+        COUNTED.with(|_| {});
+        first == 7 && WORDS.with(|w| w.borrow().len()) == 1
+    })
+    .join();
+    check("thread locals start fresh", inside.ok() == Some(true));
+    check("thread locals are each thread's own", NUMBER.with(|n| n.get()) == 1 && WORDS.with(|w| w.borrow().is_empty()));
+    check("thread locals are dropped", DROPPED.load(Ordering::SeqCst) == before + 1);
+}
+
+fn locks() {
+    let total = Arc::new(Mutex::new(0u64));
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let total = total.clone();
+            thread::spawn(move || {
+                for _ in 0..20_000 {
+                    *total.lock().unwrap() += 1;
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        let _ = handle.join();
+    }
+    check("mutex", *total.lock().unwrap() == 160_000);
+
+    let shared = RwLock::new(vec![1, 2, 3]);
+    let barrier = Barrier::new(4);
+    let read = thread::scope(|scope| {
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let held = shared.read().unwrap();
+                    // All four hold the lock at once, or this never ends.
+                    barrier.wait();
+                    held.len()
+                })
+            })
+            .collect();
+        readers.into_iter().filter_map(|r| r.join().ok()).sum::<usize>()
+    });
+    shared.write().unwrap().push(4);
+    check("read-write lock and barrier", read == 12 && shared.read().unwrap().len() == 4);
+
+    let pair = Arc::new((Mutex::new(false), Condvar::new()));
+    let other = pair.clone();
+    let waker = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(30));
+        *other.0.lock().unwrap() = true;
+        other.1.notify_all();
+    });
+    let mut ready = pair.0.lock().unwrap();
+    while !*ready {
+        ready = pair.1.wait(ready).unwrap();
+    }
+    drop(ready);
+    let _ = waker.join();
+    let held = pair.0.lock().unwrap();
+    let (_, timed) = pair.1.wait_timeout(held, Duration::from_millis(20)).unwrap();
+    check("condition variable", timed.timed_out());
+
+    static ONCE: Once = Once::new();
+    static VALUE: OnceLock<u32> = OnceLock::new();
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                ONCE.call_once(|| {
+                    RUNS.fetch_add(1, Ordering::SeqCst);
+                });
+                VALUE.get_or_init(|| 5);
+            });
+        }
+    });
+    check("once", RUNS.load(Ordering::SeqCst) == 1 && VALUE.get() == Some(&5));
+}
+
+fn talking() {
+    let (sender, receiver) = mpsc::sync_channel(4);
+    let producers: Vec<_> = (0..4)
+        .map(|p| {
+            let sender = sender.clone();
+            thread::spawn(move || {
+                for i in 0..500u64 {
+                    sender.send(p * 1000 + i).unwrap();
+                }
+            })
+        })
+        .collect();
+    drop(sender);
+    let sum: u64 = receiver.iter().sum();
+    for producer in producers {
+        let _ = producer.join();
+    }
+    check("channel", sum == 3_499_000);
+
+    let main = thread::current();
+    let parked = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(10));
+        main.unpark();
+    });
+    thread::park();
+    let _ = parked.join();
+    let start = Instant::now();
+    thread::park_timeout(Duration::from_millis(20));
+    thread::yield_now();
+    check("park and unpark", start.elapsed() >= Duration::from_millis(1));
+
+    let start = Instant::now();
+    thread::sleep(Duration::from_millis(100));
+    check("sleep", start.elapsed() >= Duration::from_millis(100));
+
+    let named = thread::Builder::new()
+        .name("navnet".to_string())
+        .stack_size(32 << 20)
+        .spawn(|| (thread::current().name() == Some("navnet"), deep(100_000)));
+    let answer = named.ok().and_then(|t| t.join().ok());
+    check("name and stack size", answer == Some((true, 100_000)));
+    check("ids differ", thread::spawn(|| thread::current().id()).join().ok() != Some(thread::current().id()));
+    check("processors", thread::available_parallelism().map(|n| n.get() >= 1).unwrap_or(false));
+}
+
+/// Takes well over 100 bytes of stack a level.
+fn deep(levels: u32) -> u32 {
+    let mut room = [0u8; 100];
+    room[levels as usize % 100] = 1;
+    if levels == 0 { 0 } else { deep(levels - 1) + room[levels as usize % 100] as u32 }
+}
+
+fn main() {
+    // `threads.exe overflow`: a thread runs out of its stack, which ends the program.
+    if std::env::args().nth(1).as_deref() == Some("overflow") {
+        println!("overflowing");
+        let _ = thread::Builder::new().stack_size(1 << 20).spawn(|| deep(1_000_000)).map(|t| t.join());
+        println!("FAILED: still running");
+        return;
+    }
+    spawning();
+    locals();
+    locks();
+    talking();
+}

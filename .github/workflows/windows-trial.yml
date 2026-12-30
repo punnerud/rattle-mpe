@@ -142,5 +142,25 @@ jobs:
           $good = @($lines | Where-Object { $_ -like "ok *" }).Count
           if ($code -ne 0 -or $lines.Count -ne 4 -or $good -ne 3 -or $seconds -lt $before -or $seconds -gt $after) { $script:failed += "time" }
           Set-Location ..
+          # 4. Threads, locks and thread locals.
+          $want = @(
+            "ok spawn and join",
+            "ok 800 threads in scopes",
+            "ok thread locals start fresh",
+            "ok thread locals are each thread's own",
+            "ok thread locals are dropped",
+            "ok mutex",
+            "ok read-write lock and barrier",
+            "ok condition variable",
+            "ok once",
+            "ok channel",
+            "ok park and unpark",
+            "ok sleep",
+            "ok name and stack size",
+            "ok ids differ",
+            "ok processors"
+          ) -join "`n"
+          Check "threads" "threads.exe" @() 0 $want $null $null
+          Check "stack overflow in a thread" "threads.exe" @("overflow") -1073741571 "overflowing" $null $null
           if ($script:failed.Count) { throw ("failed: " + ($script:failed -join ", ")) }
           exit 0
