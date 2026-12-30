@@ -34,10 +34,11 @@ give it `shell: bash`. The release's own commands are in the PATH too, but only 
 | `ubuntu-24.04` | x86-64 Linux | yes | with `--prove`: the proof of each of your crates. Without: nothing |
 | `macos-15` (ARM64) | Apple silicon | yes, slow | each crate's build; with `--prove`, the proofs |
 | `ubuntu-24.04-arm` | ARM64 Linux, experimental | no | nothing |
-| `windows-2025` | Windows, experimental | no | nothing |
+| `windows-2025` | Windows, experimental | no, not with this action | nothing |
 
-The ARM64 Linux and Windows releases check no contract and no proof. All four releases of 2026.12.30 are previews with
-known faults; read [their notes](https://github.com/punnerud/rattle-mpe/releases) first.
+The ARM64 Linux release checks no contract and no proof. The Windows release can check them with `rattle --prove`
+through WSL (it needs WSL 2 with the Linux package in it), but this action doesn't set that up and refuses `prove` on
+Windows. All four releases of 2026.12.30 are previews with known faults; read [their notes](https://github.com/punnerud/rattle-mpe/releases) first.
 
 ## What isn't reused yet
 

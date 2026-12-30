@@ -27,6 +27,7 @@ if [ "$1" = plan ]; then
   case $system in
     macos-arm64) reuses=yes ;;
     linux-x64) [ "$PROVE" != true ] || reuses=yes ;;
+    windows-x64) [ "$PROVE" != true ] || die "this action doesn't prove on Windows (the release does it only through WSL)" ;;
     *) [ "$PROVE" != true ] || die "the release for $system can't prove: it checks no contract and no proof" ;;
   esac
   # The downloads' sums name their cache, so that a changed file of a version doesn't restore the old one.

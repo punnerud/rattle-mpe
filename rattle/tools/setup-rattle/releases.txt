@@ -4,7 +4,7 @@
 2026.12.30 linux-x64   linux-2026-12-30                       rattle-mpe-2026.12.30-x86_64-linux.tar.gz        56e9707b3c9362254e207e16f07416f72ea30cd24a030f3bd719f44fb314254e
 2026.12.30 linux-x64   linux-2026-12-30                       rattle-mpe-proofs-2026.12.30-x86_64-linux.tar.gz 2ed6c1c797e034b3f90400bb8f684bbe119576b46f5127fe4e248a950d77a6ac
 2026.12.30 linux-arm64 linux-arm64-2026-12-30-2               rattle-linux-arm64-experimental.tar.gz           63a430d2523c3140925dfa4a1fa14e60c08e1dd198f85d31760aa66e51877f46
-2026.12.30 windows-x64 windows-x64-2026-12-30                 rattle-windows-x64-experimental.zip              835d70074147f66c009aabce73906b3d792e46ce2f45f7356b0d76c772e34422
+2026.12.30 windows-x64 windows-x64-2026-12-30-2               rattle-windows-x64-experimental.zip              a8739de42b395b7f4e4b243943baada59a53e672ad10ec9e4e99a6fc01d65db9
 2026.12.30 macos-arm64 rattle-native-aarch64-macos-2026-12-30 rattle-aarch64-macos                             274b46b2d893382dedff5abef9397cde5f6ad26276fe2449c755410e29572f64
 2026.12.30 macos-arm64 rattle-native-aarch64-macos-2026-12-30 rattle-lib-aarch64-macos.tar.gz                  2b95d8b43c2218c54126e958b330ec9859c08ab8ebee93cc7c6c06d4b7651fec
 2026.12.30 macos-arm64 source                                 c676bd1a9c7bed3dc210485ce60e24fa589e6dcb         -

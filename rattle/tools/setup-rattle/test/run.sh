@@ -38,7 +38,7 @@ case $phase in
       note "$RATTLE_CI_SYSTEM warm, broken contract: refused after $((SECONDS - start)) s"
     elif [ "$RATTLE_CI_SYSTEM" != linux-x64 ] && [ "$RATTLE_CI_SYSTEM" != macos-arm64 ]; then
       ! rattle-ci --prove app.crates out/program || { echo "::error::--prove was taken"; exit 1; }
-      note "$RATTLE_CI_SYSTEM warm: --prove is refused, this release can't prove"
+      note "$RATTLE_CI_SYSTEM warm: --prove is refused on this system"
     fi ;;
   changed)
     build app.crates 41 "source changed before the cache was restored" ;;
