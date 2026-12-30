@@ -89,6 +89,50 @@ jobs:
           cd all/antt
           cargo test --no-fail-fast -p antt-win -p antt-appendvec -p antt-values
 
+  # The whole workspace's tests, unoptimized. Linux runs them from the same tar, so that a test which needs a file that
+  # the tar lacks is told apart from one that fails on Windows.
+  tests:
+    name: the workspace's tests on ${{ matrix.os }} (experimental)
+    needs: sources
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-antt-sources
+      - name: cargo test
+        run: |
+          set -euo pipefail
+          mkdir all
+          tar -xzf antt.tar.gz -C all
+          cd all/antt
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          cargo test --workspace --no-fail-fast 2>&1 | tee ../../tests.txt
+      - name: What failed
+        if: ${{ !cancelled() }}
+        run: |
+          touch tests.txt
+          grep -E '^test result:' tests.txt | awk '{ p += $4; f += $6; i += $8 } END { print "passed " p ", failed " f ", ignored " i }'
+          grep -E '^test .* \.\.\. FAILED|^error: (test failed|could not compile)|^error(\[E[0-9]+\])?:|process didn.t exit successfully' tests.txt \
+            | sed 's/\r$//' | sort | uniq -c > failed.txt || true
+          cat failed.txt
+          echo "== what each said (first lines)"
+          awk '/^---- .* stdout ----/ { left = 14 } left > 0 { print; left-- }' tests.txt | head -1500
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: tests-${{ matrix.os }}
+          path: |
+            tests.txt
+            failed.txt
+
   compare:
     name: the same verdicts on both (experimental)
     needs: run
