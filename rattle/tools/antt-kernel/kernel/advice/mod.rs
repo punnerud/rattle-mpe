@@ -3,10 +3,19 @@
 
 //! Strategy, limits and bookkeeping. The proof assumes nothing of what these functions answer, so they are any safe Rust.
 //! They make, keep and hand back no tree, and what one answers depends on its arguments alone, unless it takes `&mut Advice`.
-//!
-//! Changed for Rattle: only what the translated modules call is here. A panic aborts in Rattle, so `stop` does not
-//! unwind: it ends the process, with the kind of the refusal in the exit status.
 use crate::prelude::*;
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+pub mod check;
+pub mod code;
+pub mod cof;
+pub mod conv;
+pub mod data;
+pub mod door;
+pub mod eval;
+pub mod kan;
+pub mod native;
 
 #[derive(Default)]
 pub struct Advice {
@@ -16,6 +25,55 @@ pub struct Advice {
     pub until: u64,
     /// the lowest address of the stack that may be used
     pub floor: usize,
+    pub door: door::State,
+    pub cof: cof::State,
+    pub eval: eval::State,
+    pub code: code::State,
+    pub kan: kan::State,
+    pub native: native::State,
+    pub conv: conv::State,
+    pub check: check::State,
+}
+
+/// A table by words or their hashes. It forgets by count alone, so that steps do not turn on addresses.
+#[derive(Default)]
+pub struct Jotter<X>(HashMap<u64, X, BuildHasherDefault<Spread>>);
+
+#[derive(Default)]
+struct Spread(u64);
+
+impl Hasher for Spread {
+    fn write(&mut self, _: &[u8]) {
+        unreachable!()
+    }
+    fn write_u64(&mut self, key: u64) {
+        self.0 = key
+    }
+    fn finish(&self) -> u64 {
+        let p = u128::from(self.0) * 0x9E37_79B9_7F4A_7C15;
+        p as u64 ^ (p >> 64) as u64
+    }
+}
+
+impl<X: Copy> Jotter<X> {
+    #[inline(always)]
+    pub fn get(&self, key: u64) -> Option<X> {
+        self.0.get(&key).copied()
+    }
+
+    pub fn replace(&mut self, key: u64, x: X) -> Option<X> {
+        if self.0.len() >= 1 << 20 {
+            self.0.clear();
+        }
+        self.0.insert(key, x)
+    }
+
+    pub fn clear(&mut self) {
+        if !self.0.is_empty() {
+            self.0.clear();
+            self.0.shrink_to(400);
+        }
+    }
 }
 
 /// What unwinds.
@@ -65,24 +123,26 @@ pub const KINDS: &[&str] = &[
 /// The mark of a value in which a variable of 𝕀 or 𝔽 occurs.
 pub const ATOMS: u8 = 1;
 
-/// Exit status 100 + the kind for a no, 200 + the number for a limit.
 #[cold]
 pub fn stop(why: Stop) -> ! {
-    match why {
-        Stop::No(kind) => {
-            eprintln!("no: {}", KINDS[kind as usize]);
-            std::process::exit(100 + kind as i32)
-        }
-        Stop::Limit(kind) => {
-            eprintln!("limit: {}", kind);
-            std::process::exit(200 + kind as i32)
-        }
-    }
+    std::panic::resume_unwind(Box::new(why))
 }
 
 #[cold]
 pub fn refuse(kind: u8) {
     stop(Stop::No(kind))
+}
+
+pub fn begin_task(a: &mut Advice) {
+    (a.spent, a.until) = (0, u64::MAX);
+    a.door.begin_task();
+    a.cof.begin_task();
+    a.eval.begin_task();
+    a.code.begin_task();
+    a.kan.begin_task();
+    a.native.begin_task();
+    a.conv.begin_task();
+    a.check.begin_task();
 }
 
 #[inline]
@@ -97,6 +157,12 @@ pub fn stack(a: &Advice) {
     if stack_address() < a.floor {
         stop(Stop::Limit(1))
     }
+}
+
+/// For `antt_proved::Kernel::open`, which tries it at 255 to see that this crate has overflow checks.
+#[inline(never)]
+pub fn successor(n: u8) -> u8 {
+    n + 1
 }
 
 /// Counts work. True if a trial is cut short: evaluation then stops where it stands, and nothing is remembered as final.
@@ -127,6 +193,20 @@ pub fn cut(a: &Advice) -> bool {
     a.spent > a.until
 }
 
+/// Begins a trial. The answer is for `end_trial`.
+pub fn begin_trial(a: &mut Advice, work: u64) -> u64 {
+    let outer = a.until;
+    a.until = outer.min(a.spent.saturating_add(work));
+    outer
+}
+
+/// Whether the trial ran to its end.
+pub fn end_trial(a: &mut Advice, outer: u64) -> bool {
+    let whole = !cut(a);
+    a.until = outer;
+    whole
+}
+
 #[inline(always)]
 pub fn put_off(t: T) -> bool {
     weight(t) > 96 && !(UNIV..=ELIM).contains(&tag(t))
@@ -150,15 +230,10 @@ pub fn variable_marks(ty: T) -> u8 {
 }
 
 /// The tags whose nodes have cells of their own: all but those that never compute.
-/// Changed for Rattle: the list is `MOVES` of advice/eval.rs, which isn't translated.
 pub const CELLED: u128 = {
-    let moves: [u8; 27] = [
-        CLO, WCLO, APP, THE, PROJ, OUTS, EAPP, SPLIT, COE, HCOM, VTY, VIN, VPROJ, FCOM, BOX, CAP, CON1,
-    UNCON, FHCOM, LCOE, DEF, DATA1, PCON1, ELIM1, FCOE, TCOE, LET,
-    ];
     let (mut all, mut t) = (0, 0);
-    while t < moves.len() {
-        all |= 1u128 << moves[t];
+    while t < 128 {
+        all |= (eval::MOVES[t] as u128) << t;
         t += 1;
     }
     all
