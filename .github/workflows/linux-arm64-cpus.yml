@@ -74,8 +74,8 @@ jobs:
               program=${status%.status}
               # Only programs that need nothing but themselves: no words, input, signal or limits, and that should end with 0.
               [ "$(cat "$status")" = 0 ] || continue
-              [ -s "$program.args" ] || [ -s "$program.signal" ] || [ -s "$program.limits" ] || [ -s "$program.in" ] && continue
-              count=$((count + 1)); [ $((count % 5)) = 0 ] || continue
+              if cat "$program.args" "$program.signal" "$program.limits" "$program.in" "$program.env" 2> /dev/null | grep -q '[^[:space:]]'; then continue; fi
+              count=$((count + 1)); [ $((count % 4)) = 0 ] || continue
               chmod +x "$program"; code=0
               timeout 60 "${as[@]}" "$program" > output 2> errors < /dev/null || code=$?
               if [ $code = 0 ] && cmp -s output "$program.out"; then good=$((good + 1))
