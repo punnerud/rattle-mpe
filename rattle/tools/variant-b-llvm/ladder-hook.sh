@@ -6,6 +6,8 @@
 # mir2ll.py and LLVM (build.sh) and links the executable with rt/.
 #   tools/arm64-ladder/run.sh -c CATALOG -r m1.1,m1.2,m1.3,m1.4 -- tools/variant-b-llvm/ladder-hook.sh
 # Variables: COMPILER (native Rattle compiler), WORK (variant B's work folder: iface/ and lib/),
+# MIR_TARGET (what the mir step is told, default aarch64-macos) and BUILD_TARGET (targets.py's, default
+# macos-arm64),
 # OPT (O0..O3, default O1), MIR2LL_FLAGS, MIRDEC_CACHE (default WORK/cache).
 # It holds no build slot: run-ladder.sh holds .buildlock-j around the whole rung.
 set -uo pipefail
@@ -31,7 +33,7 @@ while read -r name root deps; do
   for d in ${deps//,/ }; do
     args+=(--interface "$ifaces/$d.interface" --codegen-interface "$ifaces/$d.codegen-interface")
   done
-  common=(--library-crates core,os,access,heap,global,alloc,std --crate-name "$name" --target aarch64-macos)
+  common=(--library-crates core,os,access,heap,global,alloc,std --crate-name "$name" --target "${MIR_TARGET:-aarch64-macos}")
   if ! grep -q "^$name " <(tail -n 1 "$manifest"); then
     nice -n 10 "$COMPILER" interface "${common[@]}" --output "$ifaces/$name.interface" \
       --codegen-output "$ifaces/$name.rtc" ${args[@]+"${args[@]}"} "$root" >&2 ||
@@ -42,7 +44,7 @@ while read -r name root deps; do
     { echo "error: mir of $name failed" >&2; exit 1; }
   mirs+=("$folder/vb/$name.mir")
 done < <(sed 's/[[:space:]]\{1,\}/ /g' "$manifest")
-"$here/build.sh" "$folder/vb/prog" macos-arm64 "${OPT:-O1}" "${mirs[@]}" >&2 || { echo "error: build.sh failed" >&2; exit 1; }
+"$here/build.sh" "$folder/vb/prog" "${BUILD_TARGET:-macos-arm64}" "${OPT:-O1}" "${mirs[@]}" >&2 || { echo "error: build.sh failed" >&2; exit 1; }
 python3 - "$folder/vb/prog.report.json" >&2 <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))
@@ -50,4 +52,5 @@ print("variant-b: %d functions lowered, %d unsupported" % (r["functions"], len(r
 for k, v in sorted(r["unsupported"].items())[:20]:
     print("variant-b: unsupported %s: %s" % (k, v))
 PY
-cp "$folder/vb/prog" "$output"
+# build.sh links nothing where the target has no linker here: then there is no executable to give.
+[ ! -f "$folder/vb/prog" ] || cp "$folder/vb/prog" "$output"

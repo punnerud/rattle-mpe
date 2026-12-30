@@ -1,0 +1,61 @@
+// variant B test: the system calls that riscv64 lacks or has with other structures (mkdir, open, stat, fstat,
+// lstat, symlink, readlink, rename, access, unlink, rmdir, poll, epoll), by x86-64's names and layouts. It
+// needs no particular processor. Run it in an empty folder. Exits 42, or with the number of the first check
+// that fails.
+#![dialect(Rust)]
+
+use std::os::linux;
+
+fn files() -> u8 {
+    let mut st = [0u8; 144];
+    if linux::mkdir(b"d\0", 0o755) != 0 { return 1; }
+    if std::fs::write("d/a", "hello").is_err() { return 2; }
+    match std::fs::read_to_string("d/a") {
+        Ok(text) => if text.len() != 5 { return 3; },
+        Err(_) => return 4,
+    }
+    // x86-64's struct stat: st_mode at 24, st_size at 48.
+    if linux::stat(b"d/a\0", &mut st) != 0 { return 5; }
+    if st[48] != 5 || st[25] & 0xf0 != 0x80 { return 6; }
+    if linux::symlink(b"a\0", b"d/l\0") != 0 { return 7; }
+    let mut to = [0u8; 16];
+    if linux::readlink(b"d/l\0", &mut to, 16) != 1 || to[0] != b'a' { return 8; }
+    if linux::lstat(b"d/l\0", &mut st) != 0 || st[25] & 0xf0 != 0xa0 { return 9; }
+    let fd = linux::open(b"d/a\0", 0, 0);
+    if fd < 0 { return 10; }
+    st[48] = 0;
+    if linux::fstat(fd as u32, &mut st) != 0 || st[48] != 5 { return 11; }
+    if linux::rename(b"d/a\0", b"d/b\0") != 0 { return 12; }
+    if linux::access(b"d/b\0", 0) != 0 { return 13; }
+    if linux::unlink(b"d/b\0") != 0 || linux::unlink(b"d/l\0") != 0 { return 14; }
+    if linux::rmdir(b"d\0") != 0 { return 15; }
+    0
+}
+
+fn events() -> u8 {
+    let mut ends = [0u8; 8];
+    if linux::pipe2(&mut ends, 0) != 0 { return 20; }
+    let read = ends[0] as u32;
+    let write = ends[4] as u32;
+    if linux::write(write, b"x") != 1 { return 21; }
+    // struct pollfd: fd, events (1 is POLLIN), revents.
+    let mut wanted = [ends[0], 0, 0, 0, 1, 0, 0, 0];
+    if linux::poll(&mut wanted, 1, 1000) != 1 || wanted[6] & 1 == 0 { return 22; }
+    let epoll = linux::epoll_create1(0);
+    if epoll < 0 { return 23; }
+    // x86-64's struct epoll_event: events, then eight bytes of data, with no padding.
+    let event = [1u8, 0, 0, 0, 0x5a, 0, 0, 0, 0, 0, 0, 0xa5];
+    if linux::epoll_ctl_add(epoll as u32, 1, read, Some(&event)) != 0 { return 24; }
+    let mut got = [0u8; 24];
+    if linux::epoll_wait(epoll as u32, &mut got, 2, 1000) != 1 { return 25; }
+    if got[0] & 1 == 0 || got[4] != 0x5a || got[11] != 0xa5 { return 26; }
+    0
+}
+
+fn main() -> u8 {
+    let failed = files();
+    if failed != 0 { return failed; }
+    let failed = events();
+    if failed != 0 { return failed; }
+    42
+}

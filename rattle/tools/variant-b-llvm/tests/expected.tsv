@@ -1,0 +1,10 @@
+name	status	stdout
+exit42	42	
+arith	42	
+loop	42	
+panic	132	
+vec	42	
+hello	0	hello from Rattle through LLVM, 40 + 2 = 42
+deep	133	
+calls	42	
+cabi	42	

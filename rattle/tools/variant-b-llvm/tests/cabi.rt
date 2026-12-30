@@ -1,0 +1,22 @@
+// variant B test: 32-bit and narrower values through the C ABI, both ways (RISC-V sign-extends every 32-bit
+// value, unsigned ones too). With tests/cabi.c. Exits 42.
+#![dialect(Rust)]
+
+unsafe extern "C" {
+    safe fn c_same(a: u32, b: u32) -> u32;
+    safe fn c_sum(a: i8, b: u16, c: i32, d: u32) -> i64;
+    safe fn c_back() -> u32;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rattle_top(x: u32) -> u32 {
+    x | 0x8000_0000
+}
+
+fn main() -> u8 {
+    let high = std::hint::black_box(0x7fff_ffffu32) + 1;
+    if c_same(high, 0x8000_0000) != 1 { return 1; }
+    if c_sum(-3, 65535, -5, high) != -3 + 65535 - 5 + 0x8000_0000i64 { return 2; }
+    if c_back() != 1 { return 3; }
+    42
+}

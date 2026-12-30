@@ -1,0 +1,79 @@
+# rattle/tools/variant-b-llvm for riscv64 Linux: experimental, not verified. MIR to LLVM IR, clang makes the RISC-V
+# code, a cross gcc links it, and qemu runs it. It checks no proof. It runs on pushes to the trial's branch.
+# The study's programs (tests/expected.tsv) must all answer as the table says. The ladder's m1 rungs run after them
+# and are only reported: what doesn't build there yet is part of the answer.
+name: riscv-trial
+
+on:
+  push:
+    branches: [riscv-trial]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: riscv-trial-${{ github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  RELEASE: stage2-x86_64-linux-2026-12-19
+  ASSET: rattle-stage2-x86_64-linux
+  SHA256: 94eab04dea98b954ae70ff6ef045d3c500146c768eff7264323b5bdd5325187b
+
+jobs:
+  riscv64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the compiler and check its sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --dir "$RUNNER_TEMP/bin"
+          echo "$SHA256  $RUNNER_TEMP/bin/$ASSET" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bin/$ASSET"
+          echo "COMPILER=$RUNNER_TEMP/bin/$ASSET" >> "$GITHUB_ENV"
+      # mir2ll.py's IR needs LLVM 19 or later, and LLVM probes a large RISC-V frame from 20 on.
+      - name: LLVM, the cross gcc and qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
+          echo "LLVM=/usr/lib/llvm-20/bin" >> "$GITHUB_ENV"
+          qemu-riscv64 --version
+          riscv64-linux-gnu-gcc --version
+      - name: A large frame is probed
+        run: |
+          printf 'declare void @g(ptr)\ndefine void @f() "probe-stack"="inline-asm" {\n  %%a = alloca [20000 x i8]\n  call void @g(ptr %%a)\n  ret void\n}\n' > "$RUNNER_TEMP/probe.ll"
+          /usr/lib/llvm-20/bin/clang -target riscv64-unknown-linux-gnu -march=rv64gc -mabi=lp64d -O1 -S "$RUNNER_TEMP/probe.ll" -o "$RUNNER_TEMP/probe.s" -Wno-override-module
+          grep -E 'sd[[:space:]]+zero, 0\(sp\)' "$RUNNER_TEMP/probe.s"
+      - name: The study's programs under qemu
+        run: rattle/tools/variant-b-llvm/riscv-tests.sh "$RUNNER_TEMP/work"
+      - name: The ladder's m1 rungs, as far as they build
+        if: success() || failure()
+        run: |
+          WORK="$RUNNER_TEMP/work" HOOK="$PWD/rattle/tools/variant-b-llvm/riscv-hook.sh" BUILDLOCK= RUN_FLAGS="-t 60 -b 300" \
+            rattle/tools/variant-b-llvm/run-ladder.sh "$RUNNER_TEMP/ladder" 4 | tee "$RUNNER_TEMP/ladder.txt"
+          {
+            echo "riscv64 ladder (experimental, not verified)"
+            echo '```'
+            tail -n 12 "$RUNNER_TEMP/ladder.txt"
+            awk -F'\t' 'NR > 1 && $3 != "PASS" { print $3, $9, $10 }' "$RUNNER_TEMP/ladder/results.tsv"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: riscv-trial-results
+          path: |
+            ${{ runner.temp }}/work/results.tsv
+            ${{ runner.temp }}/work/tests/*/build.log
+            ${{ runner.temp }}/work/tests/*/stderr
+            ${{ runner.temp }}/ladder/results.tsv
+            ${{ runner.temp }}/ladder/shard-*/**/build.log
+          if-no-files-found: warn

@@ -18,6 +18,42 @@ MIR's meaning stays as it is. What a program built this way loses is the backend
 
 Everything was done on an Apple M3 Pro (11 cores), on 19 December 2026, under a load average of 14 to 18 from other agents. Nothing was installed. Git state was not changed: everything here is new and untracked.
 
+## riscv64 Linux (experimental, not verified)
+
+A trial of 30 December 2026. Nothing here says that a RISC-V program does what its source says: not `mir2ll.py`, LLVM,
+`rt/`, or the library's MIR, which is made without checking any contract.
+
+```sh
+export COMPILER=/path/to/rattle
+./riscv-tests.sh WORK                                   # tests/expected.tsv's programs, run under qemu-riscv64
+HOOK=$PWD/riscv-hook.sh BUILDLOCK= WORK=WORK ./run-ladder.sh LADDER 4   # the ladder's m1 rungs, after riscv-tests.sh
+```
+
+It needs clang 20 or later (`LLVM` is its folder), `riscv64-linux-gnu-gcc` with its C library, and `qemu-riscv64`.
+Without the last two, as on a Mac, the programs are only compiled to objects. The workflow
+[`riscv-trial.yml`](../../../.github/workflows/riscv-trial.yml) runs all of it.
+
+`targets.py` is the table of what differs between targets: the triple, clang's flags (`rv64gc`, `lp64d`), the file in
+`rt/`, how a 32-bit value crosses the C ABI (RISC-V sign-extends it, unsigned ones too), and whose system call numbers
+the runtime takes.
+
+### What of x86-64 is left in the MIR
+
+The compiler has no riscv64 target, so the MIR is made with `--target x86_64-linux`.
+
+| In the MIR | On riscv64 |
+|---|---|
+| A system call is a name (`openat`), with no number | `targets.py` has riscv64's numbers, which the generated C checks against the cross compiler's headers |
+| The arguments, and the structures that `std` reads and writes, are x86-64's | `rt/sys_linux_riscv64.c` translates `struct stat` and `struct epoll_event`, and makes `open`, `mkdir`, `poll`, `dup2` and the other calls that riscv64 lacks. Flags, errno, signal and ioctl numbers, socket structures, `statx`, `getdents64` and `termios` are asm-generic's on both |
+| `cfg(target_arch = "x86_64")` holds, in the program and in the library | **Wrong: `std::env::consts::ARCH` says `x86_64`**, and a program's own `cfg(target_arch)` takes the x86-64 branch. In the library, the only other use picks how long a lock spins before it sleeps |
+| 64-bit words, little endian, pages of 4,096 bytes, `u128` aligned to 16 | the same |
+| MIR counts on one instruction for each atomic up to 8 bytes | **Not so**: 1 and 2 byte atomics, and every compare-exchange, are LR/SC loops. The orderings that LLVM picks aren't checked |
+| An `asm fn`'s machine code is x86-64 | not used: `mir2ll.py` lowers the function's Rattle body |
+
+Refused when the program is built, with the reason: `getdents`, `select`, `utime`, `utimes`, `futimesat` and
+`semctl_stat` (`targets.py`). Not there either, as on the other targets of this study: coroutines, `dyn` tables opened
+at run time and most vector operations. Rust and C crates aren't linked.
+
 ## Answers in short
 
 | Question | Answer |

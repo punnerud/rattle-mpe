@@ -4,12 +4,27 @@
 # (native-catalog.py: what only stage0 couldn't build is runnable again). SHARDS run.sh processes (default
 # 4, each one program at a time) share the build slot .buildlock-j, held for the whole run under nice 10.
 # Programs whose id is in SKIP.tsv (an earlier results.tsv) are left out. Rows: WORK/results.tsv.
+# On Linux the catalog keeps Linux's statuses. HOOK is another compiler hook, BUILDLOCK another lock folder
+# (empty: none), and RUN_FLAGS adds options to run.sh.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 work=$1 shards=${2:-4} skip=${3:-/dev/null}
 mkdir -p "$work" && work=$(cd "$work" && pwd) || exit 2
-python3 "$repo/tools/arm64-port/W8.2/native-catalog.py" "$repo/tools/arm64-ladder/catalog.json" "$work/native-catalog.json" || exit 2
+if [ "$(uname)" = Darwin ]; then
+  python3 "$repo/tools/arm64-port/W8.2/native-catalog.py" "$repo/tools/arm64-ladder/catalog.json" "$work/native-catalog.json" || exit 2
+else
+  # As native-catalog.py, but the statuses stay Linux's.
+  python3 - "$repo/tools/arm64-ladder/catalog.json" "$work/native-catalog.json" <<'PY' || exit 2
+import json, sys
+c = json.load(open(sys.argv[1]))
+for p in c["programs"]:
+    if p.get("stage0_cannot") and not p.get("runnable"):
+        p["runnable"] = True
+        p.pop("why_not_runnable", None)
+json.dump(c, open(sys.argv[2], "w"), indent=1)
+PY
+fi
 python3 - "$work" "$shards" "$skip" <<'PY' || exit 2
 import json, sys
 work, n, skip = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -25,15 +40,15 @@ for s in range(n):
     json.dump(d, open("%s/catalog-%d.json" % (work, s), "w"))
 print("run-ladder: %d programs left, %d shards" % (len(m1), n))
 PY
-L=/Volumes/StorSSD/rattle/.buildlock-j
-until mkdir "$L" 2>/dev/null; do sleep 5; done
+L=${BUILDLOCK-}
+if [ -n "$L" ]; then until mkdir "$L" 2>/dev/null; do sleep 5; done; fi
 pids=()
-trap 'kill ${pids[@]+"${pids[@]}"} 2>/dev/null; rmdir "$L" 2>/dev/null' EXIT
+trap 'kill ${pids[@]+"${pids[@]}"} 2>/dev/null; [ -z "$L" ] || rmdir "$L" 2>/dev/null' EXIT
 trap 'exit 130' INT TERM HUP
 start=$(date +%s)
 for s in $(seq 0 $((shards - 1))); do
   nice -n 10 "$repo/tools/arm64-ladder/run.sh" -c "$work/catalog-$s.json" -r m1.1,m1.2,m1.3,m1.4 -b 1800 \
-    -w "$work/shard-$s" -- "$here/ladder-hook.sh" > "$work/shard-$s.log" 2>&1 &
+    -w "$work/shard-$s" ${RUN_FLAGS:-} -- "${HOOK:-$here/ladder-hook.sh}" > "$work/shard-$s.log" 2>&1 &
   pids+=($!)
 done
 wait

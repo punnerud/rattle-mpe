@@ -25,22 +25,28 @@ int64_t rattle_os_syscall(int64_t number, int64_t a0, int64_t a1, int64_t a2, in
 // same three for the list of their addresses (compiler/backend/runtime/src/inputs.rt).
 uint64_t rattle_input_bounds[6];
 
-// A panic dies by SIGILL and the other aborts by SIGTRAP, as with Rattle's own backends.
-__attribute__((noreturn)) void rattle_rt_panic(void) {
+// A panic dies by SIGILL and the other aborts by SIGTRAP, as with Rattle's own backends. One
+// instruction of each for each processor.
 #if defined(__aarch64__) || defined(_M_ARM64)
-    __asm__ volatile("udf #0");
+#define ILLEGAL "udf #0"
+#define BREAKPOINT "brk #1"
+#elif defined(__x86_64__) || defined(_M_X64)
+#define ILLEGAL "ud2"
+#define BREAKPOINT "int3"
+#elif defined(__riscv)
+#define ILLEGAL "unimp"
+#define BREAKPOINT "ebreak"
 #else
-    __asm__ volatile("ud2");
+#error "rt.c: no trap instructions for this processor"
 #endif
+
+__attribute__((noreturn)) void rattle_rt_panic(void) {
+    __asm__ volatile(ILLEGAL);
     __builtin_unreachable();
 }
 
 __attribute__((noreturn)) void rattle_rt_overflow(void) {
-#if defined(__aarch64__) || defined(_M_ARM64)
-    __asm__ volatile("brk #1");
-#else
-    __asm__ volatile("int3");
-#endif
+    __asm__ volatile(BREAKPOINT);
     __builtin_unreachable();
 }
 
