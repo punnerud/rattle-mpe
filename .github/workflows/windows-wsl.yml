@@ -1,0 +1,54 @@
+# The released x86-64 Linux package in WSL on a Windows machine: install, a first program, --prove, remove
+# (rattle/tools/windows-trial/wsl-check.sh). It tries WSL 2 and takes WSL 1 if that doesn't start, and says which ran.
+name: windows-wsl
+
+on:
+  push:
+    branches: [windows-trial]
+    paths: [.github/workflows/windows-wsl.yml, rattle/tools/windows-trial/wsl-check.sh]
+
+permissions:
+  contents: read
+
+jobs:
+  wsl:
+    name: the Linux package in WSL
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      WSL_UTF8: "1"
+      DISTRIBUTION: Ubuntu-24.04
+    steps:
+      - name: Ubuntu in WSL 2, or else in WSL 1
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          function Try-Wsl($version) {
+            Write-Host "== WSL $version"
+            wsl --set-default-version $version | Out-Host
+            wsl --install --distribution $env:DISTRIBUTION --no-launch | Out-Host
+            if ($LASTEXITCODE -ne 0) { Write-Host "install ended with $LASTEXITCODE"; return $false }
+            wsl --distribution $env:DISTRIBUTION --user root -- uname -r | Out-Host
+            if ($LASTEXITCODE -ne 0) { Write-Host "it does not start: $LASTEXITCODE"; return $false }
+            return $true
+          }
+          Get-ComputerInfo -Property OsName, OsVersion | Format-List
+          wsl --version
+          $used = $null
+          foreach ($version in 2, 1) {
+            if ((Try-Wsl $version | Select-Object -Last 1) -eq $true) { $used = $version; break }
+            wsl --unregister $env:DISTRIBUTION
+          }
+          wsl --list --verbose
+          if (-not $used) { Write-Host "neither WSL 2 nor WSL 1 runs here"; exit 1 }
+          Write-Host "This run uses WSL $used."
+          "This run uses WSL $used." >> $env:GITHUB_STEP_SUMMARY
+          wsl --distribution $env:DISTRIBUTION --user root -- useradd --create-home --shell /bin/bash tester
+          exit $LASTEXITCODE
+      - name: Install, compile, prove, remove
+        shell: pwsh
+        run: |
+          # No checkout: Windows can't check this tree out (names that it keeps for itself), and one file is all.
+          $script = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/rattle/tools/windows-trial/wsl-check.sh"
+          wsl --distribution $env:DISTRIBUTION --user tester --exec bash -c "curl -fsSL '$script' -o /tmp/wsl-check.sh && bash /tmp/wsl-check.sh"
+          exit $LASTEXITCODE
