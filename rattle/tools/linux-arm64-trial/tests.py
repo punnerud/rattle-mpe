@@ -17,7 +17,7 @@ LEVEL = os.environ.get("LEVEL", "baseline")
 if LEVEL not in ("baseline", "quick", "o3"):
     sys.exit(f"LEVEL={LEVEL} is none of baseline, quick and o3")
 if LEVEL == "o3":
-    SECONDS = 1800  # O3 of a library takes many minutes
+    SECONDS = 3600  # O3 of a library takes many minutes, and this compiler is not an optimized one
 
 
 def calls_of(folder):
