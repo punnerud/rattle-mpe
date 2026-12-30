@@ -77,5 +77,48 @@ jobs:
           # from a panic and from a breakpoint (0x80000003). No message is printed for it.
           Check "panic" "console.exe" @("panic") -1073741795 "" "trial panic with 1" $null
           Check "stack overflow" "console.exe" @("overflow") -1073741571 "" $null $null
+          # 3. Files, folders and paths, in an empty folder.
+          New-Item -ItemType Directory tom | Out-Null
+          Set-Location tom
+          $want = @(
+            "ok write, append and read",
+            "ok size and kind",
+            "ok seek",
+            "ok copy and rename",
+            "ok rename over a file",
+            "ok not found",
+            "ok create new refuses",
+            "ok remove file",
+            "ok remove folder",
+            "done basics",
+            "ok both slashes",
+            "ok parts of a path",
+            "ok remove a tree",
+            "done slashes",
+            "ok long relative path",
+            "ok long absolute path",
+            "ok remove the long tree",
+            "done long",
+            "ok current folder is absolute",
+            "ok change folder",
+            "ok canonical",
+            "ok temporary folder",
+            "ok the program's own path",
+            "done places"
+          ) -join "`n"
+          Check "files" "../files.exe" @() 0 $want $null $null
+          $left = @(Get-ChildItem -Force | Where-Object Name -ne "err.txt")
+          if ($left.Count) { $script:failed += "files left behind"; Write-Host "left: $left" }
+          # Time: the program's checks, and its date beside the machine's.
+          $before = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          $lines = @(& "../time.exe" 2> err.txt)
+          $code = $LASTEXITCODE
+          $after = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          Write-Host "== time"
+          Write-Host ($lines -join "`n")
+          $seconds = if ($lines[-1] -match "^seconds (\d+)$") { [long]$Matches[1] } else { 0 }
+          $good = @($lines | Where-Object { $_ -like "ok *" }).Count
+          if ($code -ne 0 -or $lines.Count -ne 4 -or $good -ne 3 -or $seconds -lt $before -or $seconds -gt $after) { $script:failed += "time" }
+          Set-Location ..
           if ($script:failed.Count) { throw ("failed: " + ($script:failed -join ", ")) }
           exit 0
