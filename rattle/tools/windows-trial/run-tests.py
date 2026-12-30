@@ -18,20 +18,20 @@ import concurrent.futures, difflib, json, os, pathlib, signal, subprocess, sys, 
 through = None  # the runner of --through
 
 
-def run_through(program, arguments, scratch, stdin, variables):
-    """A run by the runner, with files for all three streams: its background processes would keep a pipe open."""
-    # Little of this shell's environment: a program sees it, and may print it.
-    clean = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
-    with tempfile.TemporaryDirectory() as streams:
+def run_in_files(command, scratch, stdin, environment, seconds):
+    """A run with files for all three streams, as `bazel test` gives them (`program < input > output`): a test may
+    read its input at an offset, which a pipe doesn't have; and a runner's background processes would keep a pipe open."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as streams:
         streams = pathlib.Path(streams)
         (streams / "in").write_bytes(stdin)
         with open(streams / "in", "rb") as given, open(streams / "out", "wb") as out, open(streams / "err", "wb") as err:
-            process = subprocess.Popen([through, str(program), *arguments], cwd=scratch, stdin=given, stdout=out,
-                                       stderr=err, env=clean | variables, start_new_session=True)
+            process = subprocess.Popen(command, cwd=scratch, stdin=given, stdout=out, stderr=err, env=environment,
+                                       start_new_session=True)
             try:
-                status = process.wait(timeout=60)
+                status = process.wait(timeout=seconds)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
+                # On Windows there is no group to kill; the program itself is.
+                os.killpg(process.pid, signal.SIGKILL) if hasattr(os, "killpg") else process.kill()
                 process.wait()
                 return None
         return subprocess.CompletedProcess(process.args, status, (streams / "out").read_bytes(),
@@ -44,12 +44,12 @@ def run(folder, test, program=None):
         if through:
             # The folder as a Windows program names it: the runner's drive Z: is the root.
             named = "Z:" + os.path.realpath(scratch).replace("/", "\\")
-            return run_through(folder / test["exe"], test["arguments"] or [named], scratch, stdin, test["variables"])
-        try:
-            return subprocess.run([str(program or folder / test["exe"]), *(test["arguments"] or [scratch])], cwd=scratch,
-                                  input=stdin, capture_output=True, timeout=120, env=os.environ | test["variables"])
-        except subprocess.TimeoutExpired:
-            return None
+            # Little of this shell's environment: a program sees it, and may print it.
+            clean = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
+            return run_in_files([through, str(folder / test["exe"]), *(test["arguments"] or [named])], scratch, stdin,
+                                clean | test["variables"], 60)
+        return run_in_files([str(program or folder / test["exe"]), *(test["arguments"] or [scratch])], scratch, stdin,
+                            os.environ | test["variables"], 120)
 
 
 def judge(folder, test, done):
