@@ -5,6 +5,7 @@
 #
 # RATTLE is this checkout's whole compiler (tools/ci-proofs/build.sh makes it) and LINKER the `link_windows` of the same
 # build (linker.sh). As in a build for Linux, both levels link the standard library's crates built at O3.
+# With LEVELS ("quick", "o3") only those are built, and with TESTS_LIST, a file as quick.txt, only the tests it names.
 set -euo pipefail
 [ $# = 3 ] || { echo "usage: $0 RATTLE LINKER OUT" >&2; exit 2; }
 rattle=$(realpath "$1"); linker=$(realpath "$2"); mkdir -p "$3"; out=$(realpath "$3")
@@ -15,9 +16,9 @@ mkdir -p "$lib"
 build_libraries "$lib" o3
 # Both levels are built even if the first fails.
 failed=
-for level in quick o3; do
+for level in ${LEVELS:-quick o3}; do
   say "the tests, $level"
-  python3 -B tools/windows-trial/tests.py --rattle "$rattle" --linker "$linker" --lib "$lib" --level "$level" --out "$out/$level" \
+  python3 -B tools/windows-trial/tests.py --rattle "$rattle" --linker "$linker" --lib "$lib" --level "$level" --out "$out/$level" ${TESTS_LIST:+--list "$TESTS_LIST"} \
     || failed="$failed $level"
   cp tools/windows-trial/run-tests.py "$out/$level/"
 done

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""run-tests.py DIR: on Windows, runs the programs that tests.py built into DIR, and counts those that passed, failed
+"""run-tests.py DIR [REPEAT] [--show]: on Windows, runs the programs that tests.py built into DIR, and counts those that passed, failed
 and were skipped. A test passes if the program ends with its status and writes exactly its output to standard output.
 Some tests have an expectation of Windows' own (tests.py says which, and why); those that pass with it are counted
 apart. For each of them it also builds the same source with this machine's `rustc`, and shows what that prints and
 whether ours prints the same: an answer from outside.
+With --show, a test that fails also has all that ours printed shown, and Rust is asked about it too.
 EXPERIMENTAL: nothing about Windows is verified."""
 import difflib, json, os, pathlib, subprocess, sys, tempfile
 
@@ -64,8 +65,10 @@ def ask_rust(folder, test, ours):
     return text
 
 
-folder = pathlib.Path(sys.argv[1]).resolve()
-repeat = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+show = "--show" in sys.argv
+words = [word for word in sys.argv[1:] if word != "--show"]
+folder = pathlib.Path(words[0]).resolve()
+repeat = int(words[1]) if len(words) > 1 else 1
 passed, own, failed, unbuilt, unstable, skipped, outside = [], [], [], [], [], [], []
 tests = json.loads((folder / "tests.json").read_text())
 probes = [test for test in tests if test.get("probe")]
@@ -83,6 +86,12 @@ for test in tests:
         outside.append(ask_rust(folder, test, runs[0]))
     whys = [judge(folder, test, done) for done in runs]
     faults = [why for why in whys if why]
+    if show and faults:
+        if "reference" not in test and "source" in test:
+            outside.append(ask_rust(folder, test | {"reference": test["source"]}, runs[0]))
+        if runs[0] is not None:
+            lines = runs[0].stdout.decode(errors="replace").splitlines()
+            outside.append("\n".join([f"== {name}: all that ours printed, {len(lines)} lines", *lines[:400]]))
     if not faults:
         want = (folder / test["output"]).read_bytes() if "output" in test else b""
         if "windows" in test and ("may_differ" not in test or any(done.stdout != want for done in runs)):

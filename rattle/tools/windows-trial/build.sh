@@ -10,6 +10,8 @@
 # KEPT is a folder for parts of an earlier run, which the workflow caches under keys of cache-key.sh: KEPT/stage1 (the
 # bootstrap compiler and the generated sources) and KEPT/linker (`link_windows`). A part that is there is used as it is,
 # and one that is not is built and put there. Nothing that comes from a cache is verified.
+#
+# With TESTS_LIST, a file as quick.txt, only the tests that it names are built, and no trial program.
 set -euo pipefail
 [ $# = 2 ] || [ $# = 3 ] || { echo "usage: $0 SEED OUT [KEPT]" >&2; exit 2; }
 seed=$(realpath "$1"); mkdir -p "$2"; out=$(realpath "$2")
@@ -66,6 +68,7 @@ source tools/windows-trial/libraries.sh
 say "the library for x86_64-windows"
 lib=$PWD/build/windows
 build_libraries "$lib" baseline
+if [ -z "${TESTS_LIST:-}" ]; then
 # From their own folder, so that no path of this machine gets into a program.
 cd tools/windows-trial
 for source in *.rs *.rt; do
@@ -79,8 +82,9 @@ done
 "$linker" link --unproved --target x86_64-windows --stack-size 67108864 --library-crates "$libraries" --crate-name app \
   --output "$out/threads-big.exe" "$lib"/{access,alloc,core,global,heap,os,std}.object "$lib/threads.object"
 cd ../..
+fi
 say "the original's tests of the library"
-python3 -B tools/windows-trial/tests.py --rattle "$rattle" --linker "$linker" --lib "$lib" --out "$out/tests"
+python3 -B tools/windows-trial/tests.py --rattle "$rattle" --linker "$linker" --lib "$lib" --out "$out/tests" ${TESTS_LIST:+--list "$TESTS_LIST"}
 cp tools/windows-trial/run-tests.py "$out/tests/"
 say "done"
-(cd "$out" && sha256sum ./*.exe)
+[ -n "${TESTS_LIST:-}" ] || (cd "$out" && sha256sum ./*.exe)

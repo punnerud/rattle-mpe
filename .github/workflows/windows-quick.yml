@@ -1,0 +1,142 @@
+# EXPERIMENTAL: a quick round for one fix. A push to branch windows-quick builds only the tests that
+# rattle/tools/windows-trial/quick.txt names, with the compiler and linker of the last windows-trial run, and runs them
+# on Windows. With no test named it builds and tries the compiler as a Windows program instead. Nothing about Windows is
+# verified.
+name: windows-quick
+
+on:
+  push:
+    branches: [windows-quick]
+
+permissions:
+  contents: read
+  # to take the compiler from a run of windows-trial
+  actions: read
+
+env:
+  # As windows-trial.yml's.
+  SEED_RELEASE: stage2-x86_64-linux-2026-12-19
+  SEED: rattle-stage2-x86_64-linux
+  SEED_SHA256: 94eab04dea98b954ae70ff6ef045d3c500146c768eff7264323b5bdd5325187b
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      tests: ${{ steps.what.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: What quick.txt asks for
+        id: what
+        run: |
+          set -euo pipefail
+          list=rattle/tools/windows-trial/quick.txt
+          level=$(sed -n 's/^level \(quick\|o3\) *$/\1/p' "$list" | tail -1)
+          level=${level:-baseline}
+          if grep -Ev '^[[:space:]]*(#|level |$)' "$list"; then tests=true; else tests=false; level=baseline; fi
+          echo "level=$level" >> "$GITHUB_OUTPUT"
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+      - name: The compiler and linker of the last windows-trial run that left them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEVEL: ${{ steps.what.outputs.level }}
+        run: |
+          set -euo pipefail
+          name=windows-trial-kept
+          [ "$LEVEL" = baseline ] || name=windows-trial-full
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=50" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "windows-trial")][0].workflow_run.id')
+          [ -n "$run" ] && [ "$run" != null ] || { echo "error: no run of windows-trial has left $name" >&2; exit 1; }
+          echo "$name from run $run"
+          into=kept
+          [ "$LEVEL" = baseline ] || into=kept/full
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$into"
+      # A part whose sources have changed since is built again (stage 1 takes long).
+      - name: Parts that are out of date
+        id: stale
+        env:
+          LEVEL: ${{ steps.what.outputs.level }}
+        run: |
+          set -euo pipefail
+          stage1=false
+          if [ "$LEVEL" = baseline ]; then
+            [ "$(cat kept/stage1.key)" = "$(rattle/tools/windows-trial/cache-key.sh stage1)" ] || { rm -r kept/stage1; stage1=true; }
+            [ "$(cat kept/linker.key)" = "$(rattle/tools/windows-trial/cache-key.sh linker)" ] || rm -r kept/linker
+          elif [ "$(cat kept/full/key)" != "$(rattle/tools/windows-trial/cache-key.sh linker)" ]; then
+            echo "error: the compiler's sources have changed since windows-trial built the whole compiler" >&2
+            exit 1
+          fi
+          echo "stage1=$stage1" >> "$GITHUB_OUTPUT"
+      - name: Rust and the seed, to build stage 1 again
+        if: steps.stale.outputs.stage1 == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd antt
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustup target add x86_64-unknown-linux-musl
+          gh release download "$SEED_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$SEED" --dir "$RUNNER_TEMP"
+          echo "$SEED_SHA256  $RUNNER_TEMP/$SEED" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/$SEED"
+      - name: Build the tests named
+        if: steps.what.outputs.tests == 'true'
+        env:
+          LEVEL: ${{ steps.what.outputs.level }}
+        run: |
+          set -euo pipefail
+          export TESTS_LIST="$GITHUB_WORKSPACE/rattle/tools/windows-trial/quick.txt"
+          if [ "$LEVEL" = baseline ]; then
+            rattle/tools/windows-trial/build.sh "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/exe" "$GITHUB_WORKSPACE/kept"
+            mv "$RUNNER_TEMP/exe/tests" "$RUNNER_TEMP/quick"
+          else
+            chmod +x kept/full/rattle kept/full/link_windows
+            LEVELS=$LEVEL rattle/tools/windows-trial/levels.sh kept/full/rattle kept/full/link_windows "$RUNNER_TEMP/levels"
+            mv "$RUNNER_TEMP/levels/$LEVEL" "$RUNNER_TEMP/quick"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.what.outputs.tests == 'true'
+        with:
+          name: windows-quick-tests
+          path: ${{ runner.temp }}/quick
+      - name: Build the compiler, the linker and the command rattle for Windows, and the zip
+        if: steps.what.outputs.tests == 'false'
+        run: |
+          # native.sh wants stage 1; a stale one is built by build.sh first.
+          if [ ! -f kept/stage1/bootstrap ]; then
+            rattle/tools/windows-trial/build.sh "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/exe" "$GITHUB_WORKSPACE/kept"
+            rm -rf rattle/build
+          fi
+          rattle/tools/windows-trial/native/native.sh kept "$RUNNER_TEMP/native"
+          rattle/tools/windows-trial/dist/package.sh "$RUNNER_TEMP/native" "$RUNNER_TEMP/native/zip"
+          cp -R rattle/tools/linux/example "$RUNNER_TEMP/native/example"
+      - uses: actions/upload-artifact@v4
+        if: steps.what.outputs.tests == 'false'
+        with:
+          name: windows-trial-native
+          path: ${{ runner.temp }}/native
+          if-no-files-found: error
+
+  tests:
+    name: the tests named, on windows-latest (experimental)
+    needs: build
+    if: needs.build.outputs.tests == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-quick-tests
+      - name: Run them, with Rust beside ours where they differ
+        shell: pwsh
+        run: |
+          python -I run-tests.py . 1 --show
+          exit $LASTEXITCODE
+
+  native-run:
+    needs: build
+    if: needs.build.outputs.tests == 'false'
+    uses: ./.github/workflows/windows-native-run.yml

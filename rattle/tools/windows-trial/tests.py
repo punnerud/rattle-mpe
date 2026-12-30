@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""tests.py --rattle R --linker L --lib DIR --out OUT [--level baseline|quick|o3] [--jobs N]: builds the original's program tests of the standard
+"""tests.py --rattle R --linker L --lib DIR --out OUT [--level baseline|quick|o3] [--jobs N] [--list FILE]: builds the original's program tests of the standard
 library (tests/library) for x86_64-windows, as their BUILD.bazel files name them, with the baseline generator, or
 as levels.sh asks: `quick` is a dev build, `o3` the fastest code; DIR then has the libraries built at O3.
 
@@ -74,6 +74,12 @@ def targets():
         yield from found
 
 
+def listed(path):
+    """The names in a file as quick.txt: one a line, without empty lines, `#` lines and the `level` line."""
+    lines = [line.strip() for line in path.read_text().splitlines()]
+    return {line for line in lines if line and not line.startswith(("#", "level "))}
+
+
 def stack_limit(attributes):
     """The stack in bytes that the test's `ulimit` names, which `--stack-size` gives; None for any other limit."""
     limits = attributes.get("ulimits", ["-s 8192"])
@@ -111,6 +117,7 @@ def main():
     parser.add_argument("--threads", type=int, default=2, help="of one compiler")
     parser.add_argument("--level", choices=["baseline", "quick", "o3"], default="baseline")
     parser.add_argument("--only", help="a regular expression of names")
+    parser.add_argument("--list", type=lambda p: pathlib.Path(p).resolve(), help="a file of names, as quick.txt")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -198,6 +205,10 @@ def main():
             source = (ROOT / root).read_text().replace("#![dialect(Rust)]\n", "")
             (args.out / f"{stem}.reference.rs").write_text(source)
             entry["reference"] = f"{stem}.reference.rs"
+        if args.list and "reference" not in entry:
+            # For run-tests.py to ask Rust on Windows where ours is not as expected.
+            (args.out / f"{stem}.reference.rs").write_text((ROOT / root).read_text().replace("#![dialect(Rust)]\n", ""))
+            entry["source"] = f"{stem}.reference.rs"
         return entry
 
     # probes/: small programs that run-tests.py compares with what Rust on Windows makes of the same source.
@@ -207,6 +218,12 @@ def main():
         probes.append((f"probes:{source.stem}", source.parent, attributes))
 
     chosen = [t for t in [*targets(), *probes] if not args.only or re.search(args.only, t[0])]
+    if args.list:
+        names = listed(args.list)
+        unknown = names - {t[0] for t in chosen}
+        if unknown:
+            sys.exit(f"error: no test is named {sorted(unknown)[0]}")
+        chosen = [t for t in chosen if t[0] in names]
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         entries = list(pool.map(build, chosen))
     shutil.rmtree(args.out / "work", ignore_errors=True)

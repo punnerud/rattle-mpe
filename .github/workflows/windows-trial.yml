@@ -73,6 +73,17 @@ jobs:
         with:
           path: kept/linker
           key: ${{ steps.keys.outputs.linker }}
+      # The parts under `kept`, with their keys, for windows-quick.yml: another branch can't read this one's caches.
+      - name: The keys beside the kept parts
+        run: |
+          rattle/tools/windows-trial/cache-key.sh stage1 > kept/stage1.key
+          rattle/tools/windows-trial/cache-key.sh linker > kept/linker.key
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-trial-kept
+          path: kept
+          retention-days: 14
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: windows-trial
@@ -327,6 +338,14 @@ jobs:
         with:
           path: kept/full
           key: ${{ steps.keys.outputs.full }}
+      - name: The key beside the compiler
+        run: rattle/tools/windows-trial/cache-key.sh linker > kept/full/key
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-trial-full
+          path: kept/full
+          retention-days: 14
+          if-no-files-found: error
       - name: Build the tests with Quick and O3
         run: |
           chmod +x kept/full/rattle kept/full/link_windows
@@ -400,88 +419,5 @@ jobs:
           if-no-files-found: error
 
   native-run:
-    name: compiling on windows-latest, with no Linux in between (experimental)
     needs: native
-    runs-on: windows-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-trial-native
-      - name: std, to the same bytes as from Linux
-        shell: pwsh
-        run: |
-          cd tree
-          python -I native.py build "$env:GITHUB_WORKSPACE\rattle-compiler.exe" out core os access global alloc heap std
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          python -I native.py compare out ..\sums.txt
-          exit $LASTEXITCODE
-      - name: hello.rt, compiled, linked and run here
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: |
-          cd tree
-          python -I native.py build "$env:GITHUB_WORKSPACE\rattle-compiler.exe" out hello
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          python -I native.py link "$env:GITHUB_WORKSPACE\rattle-link.exe" out hello hello.exe
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $said = .\hello.exe
-          $said
-          if ($LASTEXITCODE -ne 0 -or $said -cne "Hello from Rattle") { Write-Host "hello.exe: not as expected"; exit 1 }
-      - name: The compiler and the linker compile themselves
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: |
-          cd tree
-          python -I native.py build "$env:GITHUB_WORKSPACE\rattle-compiler.exe" self
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          python -I native.py compare self ..\sums.txt
-          $same = $LASTEXITCODE
-          foreach ($pair in @(("bootstrap", "rattle-compiler"), ("link_windows", "rattle-link"), ("rattle", "rattle"))) {
-            python -I native.py link "$env:GITHUB_WORKSPACE\rattle-link.exe" self $pair[0] "$($pair[1])-again.exe"
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-            $first = (Get-FileHash "..\$($pair[1]).exe").Hash
-            $again = (Get-FileHash "$($pair[1])-again.exe").Hash
-            if ($first -eq $again) { Write-Host "$($pair[1]).exe: the same bytes" }
-            else { Write-Host "$($pair[1]).exe: other bytes"; $same = 1 }
-          }
-          exit $same
-      - name: The zip, installed for this user, used by the command people type, removed
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $false
-          $failed = @()
-          function Check($name, [bool]$holds) { Write-Host "$(if ($holds) {'ok'} else {'FAILED'}) $name"; if (-not $holds) { $script:failed += $name } }
-          $sum = (Get-Content zip\rattle-windows-x64-experimental.zip.sha256).Split(' ')[0]
-          # As README.txt says, in Windows PowerShell.
-          powershell -ExecutionPolicy RemoteSigned -File zip\install.ps1 -Zip zip\rattle-windows-x64-experimental.zip -Sha256 $sum
-          $folder = "$env:LOCALAPPDATA\rattle-mpe"
-          Check "the folder is on the user's PATH" ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' -contains $folder)
-          $env:Path = "$env:Path;$folder"
-          New-Item -ItemType Directory "a folder" | Out-Null
-          Set-Location "a folder"
-          'fn main() -> u8 { println!("Hello from Rattle"); 0 }' | Set-Content hello.rt
-          rattle --version
-          Check "--version" ($LASTEXITCODE -eq 0)
-          rattle hello.rt -o hello.exe
-          Check "one file" ($LASTEXITCODE -eq 0 -and (.\hello.exe) -ceq "Hello from Rattle")
-          Copy-Item -Recurse ..\example example
-          Set-Content example\app.crates "mylib mylib std`napp app std mylib"
-          rattle build example\app.crates -o next.exe
-          Check "two crates" ($LASTEXITCODE -eq 0)
-          .\next.exe
-          Check "their program ends with 42" ($LASTEXITCODE -eq 42)
-          rattle hello.rt --prove
-          Check "--prove is refused" ($LASTEXITCODE -eq 1)
-          'fn main() -> u8 { nothing() }' | Set-Content bad.rt
-          rattle bad.rt
-          Check "a fault in the source ends with 1" ($LASTEXITCODE -eq 1)
-          Check "no folder of the steps is left" (-not (Get-ChildItem $env:TEMP -Directory -Filter "rattle-*"))
-          Set-Location ..
-          powershell -ExecutionPolicy RemoteSigned -File "$folder\install.ps1" -Uninstall
-          Check "removed" (-not (Test-Path $folder))
-          Check "and taken off the PATH" (-not ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' -contains $folder))
-          if ($failed) { Write-Host "failed: $($failed -join ', ')"; exit 1 }
-          exit 0
+    uses: ./.github/workflows/windows-native-run.yml
