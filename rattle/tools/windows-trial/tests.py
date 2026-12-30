@@ -50,7 +50,29 @@ WINDOWS = {
 # BUILD files name no sources, so why_skipped reads none). Each is skipped with why.
 MODES = "expects Unix's permission bits (std::os::unix::fs::PermissionsExt); Windows has none"
 LINUX = "calls what only std::os::linux has, with Linux's numbers"
+NOT_WINDOWS = "made for a build that is not Windows: what it has under #[cfg(windows)] must be left out"
+C = "calls C's library, or code that cargo builds, which this script does not link"
+TOO_LARGE = "over 2 GiB of code or statics, which no Windows executable can have (the loader refuses such an image)"
+TOO_DEEP = "asks for a stack above what this build for Windows allows (its stacks are committed whole, at most 1 GiB)"
 SKIPPED = {
+    "tests/dialect/conditions/modules:modules": NOT_WINDOWS,
+    "tests/dialect/module_paths:module_paths": NOT_WINDOWS + " (a module's file is missing there, on purpose)",
+    "tests/language/macros/corners:corners": NOT_WINDOWS,
+    "tests/language/macros/derived_docs:derived_docs": NOT_WINDOWS,
+    "tests/language/macros/modules:modules": NOT_WINDOWS,
+    "tests/ffi/closed_peer:closed_peer": C,
+    "tests/ffi/forged:forged": C,
+    "tests/ffi/libc:libc": C,
+    "tests/ffi/rust:rust": C,
+    "tests/ffi/rust/handles:handles": C,
+    "tests/arrays/large:large": "needs more than 5,000 GiB of address space for its tables and statics",
+    "tests/config:large_code": TOO_LARGE,
+    "tests/config:large_code_optimized": TOO_LARGE,
+    "tests/config:large_data": TOO_LARGE,
+    "tests/config:large_data_optimized": TOO_LARGE,
+    "tests/config:in_main_has_a_huge_limit": TOO_DEEP,
+    "tests/config:hosted_in_main_has_a_huge_limit": TOO_DEEP,
+    "tests/config:in_thread_ignores_a_limit_above_memory": TOO_DEEP,
     "tests/buffer_lists/messages:messages": "sends messages over Linux's sockets (std::os::linux); std on Windows has no "
                                             "sendmsg or recvmsg yet",
     "tests/files:files": MODES,
@@ -161,6 +183,10 @@ def main():
         common = ["--library-crates", ",".join(LIBRARIES), "--crate-name", name.split(":")[1].replace(".", "_"), "--target", "x86_64-windows", "--threads", str(args.threads)]
         edition = ["--edition", f"{common[3]}/{attributes['crate_edition']}"] if "crate_edition" in attributes else []
         common += edition
+        # What `env!` finds, as the crate's `crate_env` says (bazel/proofs.bzl).
+        variables = [word for variable, value in attributes.get("crate_env", {}).items()
+                     for word in ("--env", f"{common[3]}/{variable}={value}")]
+        common += variables
         for library in libraries:
             common += ["--interface", str(args.lib / f"{library}.interface"),
                        "--codegen-interface", str(args.lib / f"{library}.rtc")]
@@ -178,7 +204,7 @@ def main():
             # `bodies`, then `object`: a dev build takes the bodies that the crates below export, and O3 all of theirs.
             own = work / "app.rtb"
             words = ["--library-crates", ",".join(LIBRARIES), "--crate-name", common[3], "--target", "x86_64-windows",
-                     "--threads", str(args.threads), "--output", work / "app.object", *edition]
+                     "--threads", str(args.threads), "--output", work / "app.object", *edition, *variables]
             below = [args.lib / f"{library}.{'rtg' if args.level == 'quick' else 'rtb'}" for library in libraries]
             code = [[args.rattle, "bodies", *common, "--export-output", work / "app.rtg", "--output", own, root],
                     [args.rattle, "object", *words, *(["-O3"] if args.level == "o3" else []), own, *below]]

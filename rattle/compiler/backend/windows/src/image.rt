@@ -1,7 +1,8 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Taken from rattle-foundation/rattle at b43d6d6f (see NOTICE) and changed here: nothing but this note.
+//! Taken from rattle-foundation/rattle at b43d6d6f (see NOTICE) and changed here: this note, and a check of the image's
+//! size before the sections are built.
 //! **Experimental: nothing about Windows is verified.**
 //!
 //! Writes a Windows executable instead of an ELF one.
@@ -84,6 +85,10 @@ fn write_pe(
 ) -> Result<Rope, Error> {
     if !layout.defines(Symbol::Runtime(Runtime::Start)) {
         return Err(Error::NoStart);
+    }
+    // Before the sections are built: statics of several GiB made that panic with no message.
+    if layout.sizes().locals_end() >= MAX_IMAGE_BYTES {
+        return Err(Error::TooLarge);
     }
     let Parts {
         pointers,

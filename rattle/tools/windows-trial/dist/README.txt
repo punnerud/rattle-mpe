@@ -1,7 +1,10 @@
 Rattle MPE for x86-64 Windows - EXPERIMENTAL, NOT VERIFIED
 
-Nothing about this build is proved, and it proves nothing about your program. --prove isn't there yet: no contract
-and no proof is checked, and even safe code can corrupt memory. For proofs, use Rattle MPE for Linux under WSL 2.
+Nothing about this build is proved. Without --prove no contract and no proof is checked, and even safe code can
+corrupt memory. With --prove, Rattle MPE for Linux, installed under WSL 2, checks the contracts and proofs of the same
+sources before the Windows program is built; nothing is proved about the Windows executable. To install it there:
+    wsl -- sh -c "curl -fsSL https://punnerud.github.io/rattle-mpe/install.sh | sh"
+Sources that ask which system they are compiled for (cfg(windows), cfg(unix), ...) are refused.
 
 Install (no administrator)
     powershell -ExecutionPolicy RemoteSigned -File install.ps1 -Zip rattle-windows-x64-experimental.zip -Sha256 SUM

@@ -155,6 +155,8 @@ pub(crate) fn stack_bytes(asked: u64) -> u64 {
 
 pub(crate) const MEM_COMMIT_AND_RESERVE: i32 = 0x3000;
 const MEM_DECOMMIT: i32 = 0x4000;
+const MEM_RESERVE: i32 = 0x2000;
+const PAGE_NO_ACCESS: i32 = 1;
 pub(crate) const MEM_RELEASE: i32 = 0x8000;
 const MEM_FREE: i32 = 0x10000;
 
@@ -344,9 +346,56 @@ fn returns(value: i32) -> Code {
 }
 
 /// `fn(size: u64) -> *mut u8`, which is null if Windows refuses. A size of 0 asks for one byte, as on Linux.
+///
+/// A size that is a multiple of 2 MiB gets a mapping that starts on such a multiple, as Linux places it from 6.7: the
+/// heap's segments need that, and Windows aligns only to 64 KiB (without it the heap mapped twice each segment). A
+/// reservation of 2 MiB more finds room, is released, and the aligned part of it is asked for. Another thread may
+/// take the place in between, so this tries four times, and then takes what Windows gives.
 fn map() -> Code {
+    const ALIGNMENT: i32 = 1 << 21;
+    const TRIES: i32 = 4;
+    // Past the shadow space, 8 bytes that the calls leave alone.
+    const RESERVED: i32 = 32;
     let mut asm = Assembler::new();
+    let plain = asm.new_label();
+    let to_plain = plain.label();
+    let done = asm.new_label();
+    let to_done = done.label();
     asm.emit(Alu(Sub, Rsp, Imm(FRAME_BYTES)));
+    asm.emit(Alu(Cmp, Rdi, Imm(0)));
+    asm.jump(JumpIf(Condition::Equal), to_plain);
+    asm.emit(Mov(Rax, Reg(Rdi)));
+    asm.emit(Alu(And, Rax, Imm(ALIGNMENT - 1)));
+    asm.jump(JumpIf(Condition::NotEqual), to_plain);
+    // `rdi` and `rsi` survive the calls.
+    asm.emit(Mov(Rsi, Imm(TRIES)));
+    let again = asm.label_here();
+    asm.emit(Mov(Rcx, Imm(0)));
+    asm.emit(Mov(Rdx, Reg(Rdi)));
+    asm.emit(Alu(Add, Rdx, Imm(ALIGNMENT)));
+    asm.emit(Mov(R8, Imm(MEM_RESERVE)));
+    asm.emit(Mov(R9, Imm(PAGE_NO_ACCESS)));
+    call_import(&mut asm, VIRTUAL_ALLOC);
+    asm.emit(Alu(Cmp, Rax, Imm(0)));
+    asm.jump(JumpIf(Condition::Equal), to_plain);
+    asm.emit(Store(Width::Bits64, at(Rsp, RESERVED), Rax));
+    asm.emit(Mov(Rcx, Reg(Rax)));
+    asm.emit(Mov(Rdx, Imm(0)));
+    asm.emit(Mov(R8, Imm(MEM_RELEASE)));
+    call_import(&mut asm, VIRTUAL_FREE);
+    asm.emit(Mov(Rcx, Mem(at(Rsp, RESERVED))));
+    asm.emit(Alu(Add, Rcx, Imm(ALIGNMENT - 1)));
+    asm.emit(Alu(And, Rcx, Imm(-ALIGNMENT)));
+    asm.emit(Mov(Rdx, Reg(Rdi)));
+    asm.emit(Mov(R8, Imm(MEM_COMMIT_AND_RESERVE)));
+    asm.emit(Mov(R9, Imm(PAGE_READ_WRITE)));
+    call_import(&mut asm, VIRTUAL_ALLOC);
+    asm.emit(Alu(Cmp, Rax, Imm(0)));
+    asm.jump(JumpIf(Condition::NotEqual), to_done);
+    asm.emit(Alu(Sub, Rsi, Imm(1)));
+    asm.jump(JumpIf(Condition::NotEqual), again);
+
+    asm.bind(plain);
     asm.emit(Mov(Rdx, Reg(Rdi)));
     asm.emit(Mov(Rax, Imm(1)));
     asm.emit(Alu(Cmp, Rdx, Imm(0)));
@@ -355,6 +404,8 @@ fn map() -> Code {
     asm.emit(Mov(R8, Imm(MEM_COMMIT_AND_RESERVE)));
     asm.emit(Mov(R9, Imm(PAGE_READ_WRITE)));
     call_import(&mut asm, VIRTUAL_ALLOC);
+
+    asm.bind(done);
     asm.emit(Alu(Add, Rsp, Imm(FRAME_BYTES)));
     asm.emit(Ret);
     asm.finish_short()

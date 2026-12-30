@@ -1,0 +1,89 @@
+# EXPERIMENTAL: tries `rattle --prove` on Windows, which has the released Linux package under WSL check the sources
+# before the Windows program is built. It uses the zip of the artifact windows-trial-native of the same run. For
+# windows-trial.yml and windows-quick.yml. What is checked is the Linux build, never the Windows executable.
+name: windows-prove
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    name: rattle --prove, through WSL (experimental)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      WSL_UTF8: "1"
+      DISTRIBUTION: Ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-trial-native
+      - name: Without WSL it is refused; then WSL, without Rattle; then Rattle, by the command that is said
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $script:failed = @()
+          function Check($name, [bool]$holds) { Write-Host "$(if ($holds) {'ok'} else {'FAILED'}) $name"; if (-not $holds) { $script:failed += $name } }
+          # What a command says on both outputs, shown and given back.
+          function Say($block) { $text = (& $block 2>&1 | ForEach-Object { "$_" }) -join "`n"; Write-Host $text; $text }
+
+          $sum = (Get-Content zip\rattle-windows-x64-experimental.zip.sha256).Split(' ')[0]
+          powershell -ExecutionPolicy RemoteSigned -File zip\install.ps1 -Zip zip\rattle-windows-x64-experimental.zip -Sha256 $sum
+          $env:Path = "$env:Path;$env:LOCALAPPDATA\rattle-mpe"
+          New-Item -ItemType Directory "a folder" | Out-Null
+          Set-Location "a folder"
+          '#[unconfined]', 'fn main() -> u8 { println!("Hello, world!"); 0 }' | Set-Content hello.rt
+
+          $said = Say { rattle hello.rt --prove -o hello.exe }
+          Check "no distribution: refused" ($LASTEXITCODE -eq 1 -and $said.Contains('needs WSL') -and -not (Test-Path hello.exe))
+
+          $used = $null
+          foreach ($version in 2, 1) {
+            wsl --set-default-version $version | Out-Host
+            wsl --install --distribution $env:DISTRIBUTION --no-launch | Out-Host
+            if ($LASTEXITCODE -eq 0) {
+              wsl --distribution $env:DISTRIBUTION --user root -- uname -r | Out-Host
+              if ($LASTEXITCODE -eq 0) { $used = $version; break }
+            }
+            wsl --unregister $env:DISTRIBUTION | Out-Host
+          }
+          if (-not $used) { Write-Host "neither WSL 2 nor WSL 1 runs here"; exit 1 }
+          Write-Host "This run uses WSL $used."
+          "This run uses WSL $used." >> $env:GITHUB_STEP_SUMMARY
+          wsl --set-default $env:DISTRIBUTION | Out-Host
+          wsl --distribution $env:DISTRIBUTION --user root -- sh -c 'useradd --create-home --shell /bin/bash tester && printf "[user]\ndefault=tester\n" > /etc/wsl.conf' | Out-Host
+          wsl --terminate $env:DISTRIBUTION | Out-Host
+
+          $said = Say { rattle hello.rt --prove -o hello.exe }
+          Check "no Rattle in WSL: the command is said" ($LASTEXITCODE -eq 1 -and $said.Contains('install.sh | sh') -and -not (Test-Path hello.exe))
+          wsl -- sh -c "curl -fsSL https://punnerud.github.io/rattle-mpe/install.sh | sh" | Out-Host
+          Check "that command installs it" ($LASTEXITCODE -eq 0)
+
+          $checked = 'contracts and proofs checked by the Linux build; nothing is proved about the Windows executable'
+          $said = Say { rattle hello.rt --prove -o hello.exe }
+          Check "a program is checked and built" ($LASTEXITCODE -eq 0 -and $said.Contains($checked) -and -not $said.Contains('verdict'))
+          Check "and runs" ((.\hello.exe) -ceq "Hello, world!")
+
+          # The crates of the example, with the line ends that Windows writes.
+          Copy-Item -Recurse ..\example example
+          Set-Content example\app.crates "mylib mylib std`r`napp app std mylib"
+          $said = Say { rattle build example\app.crates --prove -o next.exe }
+          Check "two crates are checked and built" ($LASTEXITCODE -eq 0 -and $said.Contains($checked))
+          .\next.exe
+          Check "their program ends with 42" ($LASTEXITCODE -eq 42)
+
+          Remove-Item next.exe
+          (Get-Content example\app\src\main.rt) -replace 'next\(41\)', 'next(42)' | Set-Content example\app\src\main.rt
+          $said = Say { rattle build example\app.crates --prove -o next.exe }
+          Check "a broken contract is refused" ($LASTEXITCODE -eq 1 -and -not (Test-Path next.exe))
+
+          '#[cfg(windows)]', 'fn only() {}', 'fn main() -> u8 { 0 }' | Set-Content split.rt
+          $said = Say { rattle split.rt --prove -o split.exe }
+          Check "sources that differ by system are refused, and named" ($LASTEXITCODE -eq 1 -and $said.Contains('split.rt:1') -and -not (Test-Path split.exe))
+
+          if ($script:failed.Count) { Write-Host "failed: $($script:failed -join ', ')"; exit 1 }
+          exit 0
