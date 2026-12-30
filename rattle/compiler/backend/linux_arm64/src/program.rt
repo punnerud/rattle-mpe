@@ -1,37 +1,35 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! Linking a whole program for arm64 Linux, as `codegen::link_program` does for x86-64 Linux.
+//! Linking a whole program for arm64 Linux, as `codegen::link_program` does for x86-64 Linux, but with pages of
+//! 64 KiB, so that one file runs where the kernel's pages are 4, 16 or 64 KiB (a Raspberry Pi 5's are 16).
 //! **Experimental. No theorem covers this module.**
 
-use crate::calls;
+use crate::{calls, file};
 use codegen::{BuildError, byte_routines, check_short_fills, declare_main, pointer_holders, system_calls_of, unproved_fills};
 use limits::CompilationConfig;
-use object::Object;
+use link::{Layout, Section};
+use object::{Object, Runtime, Symbol};
 use pool::Pool;
 use runtime::RuntimeConfig;
 
-/// `e_machine` of an ELF file for arm64, and where the header has it.
-const EM_AARCH64: u16 = 183;
-const MACHINE_AT: usize = 18;
+/// The largest page that arm64 Linux has.
+const PAGE: u64 = 65536;
 
-/// The relocation that adds the load address, and the one that the ELF writer puts for x86-64.
-const R_AARCH64_RELATIVE: u64 = 1027;
-const R_X86_64_RELATIVE: u64 = 8;
-
-/// The writer puts the pointers' section right after the page of headers.
-const POINTERS_AT: usize = 4096;
-/// Each entry is a place, a kind and a value.
-const ENTRY_BYTES: usize = 24;
+/// A spawned thread's copy of the thread locals starts at the next multiple of `PAGE` in a region that the kernel
+/// aligns only to its own page, and there is room for that skip with this many bytes of them or fewer.
+const MAX_LOCALS_BYTES: u64 = 4096;
 
 #[derive(Debug)]
 pub enum Error {
     Build(BuildError),
     /// The runtime has a system call that this crate can't rewrite.
     Runtime,
+    /// The thread locals take this many bytes, more than `MAX_LOCALS_BYTES`.
+    ThreadLocals(u64),
 }
 
-/// The executable's bytes. `objects` are compiled for aarch64-linux.
+/// The executable's bytes. `objects` are compiled for aarch64-linux, and have what `main` reaches.
 pub fn link_linux_arm64(
     mut objects: Vec<Object>,
     main_crate: &str,
@@ -53,33 +51,31 @@ pub fn link_linux_arm64(
     objects.push(tables::object(limits));
     objects.push(byte_routines());
 
-    let linked = link::link(&objects, pool);
+    let written = write(&objects, pool);
     let mut batches = Vec::new();
     for object in objects {
         batches.append(&mut object.into_batches());
     }
     parallel::leave(pool, batches);
-    let file = linked.map_err(|error| Error::Build(BuildError::Link(error)))?;
-    let mut bytes = file.to_vec();
-    set_processor(&mut bytes);
-    Ok(bytes)
+    written
 }
 
-/// The ELF writer's file, said to be for arm64.
-fn set_processor(bytes: &mut [u8]) {
-    let [low, high] = EM_AARCH64.to_le_bytes();
-    bytes[MACHINE_AT] = low;
-    bytes[MACHINE_AT + 1] = high;
-    // The start fills the pointers in itself and doesn't read the kind; tools that read the file do.
-    let mut at = POINTERS_AT;
-    while at + ENTRY_BYTES <= bytes.len() && word_at(bytes, at + 8) == R_X86_64_RELATIVE {
-        bytes[at + 8..at + 16].copy_from_slice(&R_AARCH64_RELATIVE.to_le_bytes());
-        at += ENTRY_BYTES;
+/// An image that reaches its targets without the linker's stubs, which it has less than 128 MiB of code for.
+fn write(objects: &[Object], pool: &Pool) -> Result<Vec<u8>, Error> {
+    let linked = |error| Error::Build(BuildError::Link(error));
+    let layout = Layout::new_paged(objects, PAGE, pool).map_err(linked)?;
+    let body = link::body(objects, &layout, pool).map_err(linked)?;
+    let sizes = layout.sizes();
+    let locals = sizes.size(Section::ThreadLocals);
+    if locals > MAX_LOCALS_BYTES {
+        return Err(Error::ThreadLocals(locals));
     }
-}
-
-fn word_at(bytes: &[u8], at: usize) -> u64 {
-    let mut word = [0; 8];
-    word.copy_from_slice(&bytes[at..at + 8]);
-    u64::from_le_bytes(word)
+    let entry = layout.address(Symbol::Runtime(Runtime::Start));
+    let places = file::Places {
+        text: sizes.start(Section::Text),
+        data: sizes.start(Section::Data),
+        zeros: sizes.start(Section::Bss),
+        end: sizes.locals_end(),
+    };
+    Ok(file::write(PAGE, entry, &places, &body.to_vec()))
 }

@@ -12,6 +12,7 @@ rattle_binary(
         "//compiler/backend/link",
         "//compiler/backend/link/versions:link_versions",
         "//compiler/backend/linux_arm64",
+        "//compiler/base",
         "//compiler/cli",
         "//compiler/pool",
         "//compiler/pool/parallel",

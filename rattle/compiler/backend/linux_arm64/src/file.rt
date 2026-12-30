@@ -1,0 +1,73 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The ELF file of an arm64 Linux program. **Experimental.**
+//!
+//! A static position-independent executable: a page of headers, then the linker's sections, each at the same
+//! place in the file as in memory. There are three loaded segments with different rights, and each starts on a
+//! page of its own. It has no dynamic table, symbols or section headers: the start fills in the pointers itself.
+//! The x86-64 writer (link's `elf.rt`, which a theorem covers) has pages of 4 KiB fixed in it.
+
+/// Where each segment starts, counted from the file's start and the image's.
+pub struct Places {
+    pub text: u64,
+    pub data: u64,
+    pub zeros: u64,
+    pub end: u64,
+}
+
+const HEADER_BYTES: u64 = 64;
+const SEGMENT_BYTES: u16 = 56;
+const SEGMENTS: u16 = 4;
+
+/// Position independent.
+const ET_DYN: u16 = 3;
+const EM_AARCH64: u16 = 183;
+
+const PT_LOAD: u32 = 1;
+const PT_GNU_STACK: u32 = 0x6474_e551;
+
+const PF_X: u32 = 1;
+const PF_W: u32 = 2;
+const PF_R: u32 = 4;
+
+fn segment(out: &mut Vec<u8>, kind: u32, flags: u32, at: u64, file_bytes: u64, memory_bytes: u64, align: u64) {
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
+    // Its place in the file, its address and its physical address.
+    for _ in 0..3 {
+        out.extend_from_slice(&at.to_le_bytes());
+    }
+    out.extend_from_slice(&file_bytes.to_le_bytes());
+    out.extend_from_slice(&memory_bytes.to_le_bytes());
+    out.extend_from_slice(&align.to_le_bytes());
+}
+
+/// `body` is what follows the page of headers, up to `places.zeros`.
+pub fn write(page: u64, entry: u64, places: &Places, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(page as usize + body.len());
+    // 64-bit, little-endian, version 1, System V.
+    out.extend_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out.extend_from_slice(&ET_DYN.to_le_bytes());
+    out.extend_from_slice(&EM_AARCH64.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&entry.to_le_bytes());
+    out.extend_from_slice(&HEADER_BYTES.to_le_bytes()); // Where the segments' table is.
+    out.extend_from_slice(&0u64.to_le_bytes()); // No sections.
+    out.extend_from_slice(&0u32.to_le_bytes()); // No flags.
+    out.extend_from_slice(&(HEADER_BYTES as u16).to_le_bytes());
+    out.extend_from_slice(&SEGMENT_BYTES.to_le_bytes());
+    out.extend_from_slice(&SEGMENTS.to_le_bytes());
+    out.extend_from_slice(&[0; 6]); // No section headers, and no names of sections.
+
+    let code = places.data - places.text;
+    let data = places.zeros - places.data;
+    segment(&mut out, PT_LOAD, PF_R, 0, places.text, places.text, page);
+    segment(&mut out, PT_LOAD, PF_R | PF_X, places.text, code, code, page);
+    segment(&mut out, PT_LOAD, PF_R | PF_W, places.data, data, places.end - places.data, page);
+    segment(&mut out, PT_GNU_STACK, PF_R | PF_W, 0, 0, 0, 16);
+
+    out.resize(page as usize, 0);
+    out.extend_from_slice(body);
+    out
+}
