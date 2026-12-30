@@ -16,8 +16,9 @@ mkdir -p "$(dirname "$output")"
 [ -z "$prove" ] || case $system in linux-x64 | macos-arm64) ;; *) die "the release for $system can't prove" ;; esac
 
 # The released tools decide by content what to do again, with two gaps (README.md): a file that a source includes
-# (include_str!) or a `#[path]` leads to isn't in every key, and a Mac's store doesn't look into a linked folder. So
-# where a crate's folder has either, what was kept is dropped unless every file in those folders is as it was.
+# (include_str!) or a `#[path]` leads to isn't in every key of rattle-prove (its verdict then refuses the old proof), and
+# a Mac's store doesn't look into a linked folder (it gives the old program). So where a crate's folder has either, what
+# was kept is dropped unless every file in those folders is as it was.
 folders() {
   local base name root rest
   if [[ $input == *.crates ]]; then

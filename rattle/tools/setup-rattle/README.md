@@ -62,11 +62,14 @@ only chooses which folder of old results to start from. It doesn't decide what i
 1. `rattle-prove` computes a key for each crate from the compiler's sha256, the options of every step, the bytes of
    the crate's files, and the keys of the crates below it. It takes a kept result only if the key written beside it is
    that one. Otherwise it proves the crate again. The Mac's build store does the same for builds.
-2. The verdict is made anew each time.
-3. The released tools' keys have two gaps: a crate given by a root file outside `src/` can `include_str!` a file that
-   isn't in the key, and the Mac's build store doesn't look into a linked folder. So if one of your crates has
-   `include_str!`, a `path = "..."` attribute or a linked folder, `rattle-ci` drops all that was kept unless every file
-   in the crates' folders is unchanged.
+2. The verdict is made anew each time. The compiler writes into each kept proof the sum of every file that it read,
+   and the verdict stops if one of them has changed.
+3. The released tools have two gaps, and `rattle-ci` closes both: if one of your crates has `include_str!`, a
+   `path = "..."` attribute or a linked folder, it drops all that was kept unless every file in the crates' folders is
+   unchanged. Without that:
+   - A crate given by a root file outside `src/` can read a file that isn't in `rattle-prove`'s key. The old proof is
+     then taken, and the verdict refuses it ("is out of date") until it is deleted.
+   - The Mac's build store doesn't look into a linked folder, so an unproved build there gives the old program.
 
 So an old cache can only save time or be ignored. What this rests on: your crates and what they include are inside
 their folders; and **the cache itself is trusted**. A kept result is a file that says "proved", not a proof that is
