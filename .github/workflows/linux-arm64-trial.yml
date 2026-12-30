@@ -1,0 +1,23 @@
+# A side trial: programs for arm64 Linux, built on a Mac (cross) and committed, are run on a real arm64 Linux
+# machine and compared with what they have to say. Experimental: nothing about arm64 Linux is verified.
+name: linux-arm64-trial
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [linux-arm64-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: rattle/tests/linux_arm64
+      - name: Run the committed programs
+        run: bash rattle/tests/linux_arm64/run.sh

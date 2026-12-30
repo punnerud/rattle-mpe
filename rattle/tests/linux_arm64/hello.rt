@@ -1,0 +1,6 @@
+#![dialect(Rust)]
+
+fn main() -> u8 {
+    println!("hello from Rattle on arm64 Linux");
+    7
+}
