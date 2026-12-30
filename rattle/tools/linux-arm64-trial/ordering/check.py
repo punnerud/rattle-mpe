@@ -7,10 +7,13 @@ two threads explains. The program has tests of the ordered operations, which may
 plain loads and stores (`*_plain`): the broken form, which has to show some, or else this machine couldn't have shown
 a fault. `weak-loops` is our loops with LDXR and STXR and no DMB; what it shows is only reported. A test, not a proof.
 """
+import os
 import subprocess
 import sys
 
 sys.dont_write_bytecode = True
+# python3 -I leaves the script's folder off the path.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import litmus
 
 # The plain shapes that reordered on every machine parasxos tried.
