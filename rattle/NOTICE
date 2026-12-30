@@ -1771,3 +1771,14 @@ b43d6d6f6c783e5e0b7abb8e7b5f8c1020134f7f, a modified version of Anthropic's Ratt
 (https://github.com/openrattleorg/rattle). Copyright 2026 Open Rattle contributors, under the Apache License,
 Version 2.0 (LICENSE). Each changed file says what was changed. They are not affiliated with or endorsed by
 Anthropic PBC.
+
+From the same commit, for the same target:
+- library/std/src/os/windows.rt, library/std/src/os/windows/ (with
+  library/third_party/rust/std/src/os/windows/env/parse.rt, which one of them links to) and
+  library/std/src/os/linux.windows.rt. Changed: `extern "win64"` is written `extern "C"`, which on this target is
+  Microsoft's convention. library/std/src/os/windows/files/open.rt is taken as it was before commit 46d177b0a.
+- compiler/backend/windows/src/known_imports.rt (its list, with a new heading).
+- The pairs in compiler/backend/windows/src/system_calls.rt are those of its library/std/src/intrinsics.windows.rt.
+- The rule that NAME.windows.rt stands in for NAME.rt (compiler/driver/src/modules.rt, from its commit 6f48a50a7),
+  and the dropping of unused declarations of foreign functions (compiler/backend/windows/src/imports.rt,
+  `without_unused`), follow its code.

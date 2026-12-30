@@ -1,5 +1,5 @@
-# EXPERIMENTAL: runs a program that was built on a Mac for x86_64-windows. It tests that this one .exe runs.
-# Nothing about Windows is verified.
+# EXPERIMENTAL: runs programs that were built on a Mac for x86_64-windows. It tests that these .exe files do what
+# their sources beside them say. Nothing about Windows is verified.
 name: windows-trial
 
 on:
@@ -25,8 +25,8 @@ jobs:
           name: windows-trial
           path: rattle/tools/windows-trial
           if-no-files-found: error
-  hello:
-    name: hello.exe on windows-latest (experimental)
+  run:
+    name: trial programs on windows-latest (experimental)
     needs: take
     runs-on: windows-latest
     timeout-minutes: 10
@@ -34,15 +34,47 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows-trial
-      - name: Run hello.exe and check its output and exit code
+      - name: Run the programs and check their output and exit codes
         shell: pwsh
         run: |
-          $exe = "./hello.exe"
-          $expected = "hello from Rattle on Windows"
-          $output = (& $exe | Out-String).TrimEnd("`r", "`n")
-          $code = $LASTEXITCODE
-          Write-Host "output: $output"
-          Write-Host ("exit code: {0} (0x{0:X8})" -f $code)
-          if ($output -cne $expected) { throw "wrong output" }
-          if ($code -ne 7) { throw "wrong exit code" }
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+          $OutputEncoding = [Text.UTF8Encoding]::new($false)
+          $PSNativeCommandUseErrorActionPreference = $false
+          $script:failed = @()
+          # Runs one case. $out is all of standard output, without the last line's end.
+          function Check($name, $exe, [string[]]$arguments, $code, $out, $errorText, $inputLines) {
+            if ($null -ne $inputLines) {
+              $got = ($inputLines | & "./$exe" @arguments 2> err.txt | Out-String)
+            } else {
+              $got = (& "./$exe" @arguments 2> err.txt | Out-String)
+            }
+            $exit = $LASTEXITCODE
+            $got = $got.Replace("`r", "").TrimEnd("`n")
+            $err = [string](Get-Content err.txt -Raw -Encoding utf8)
+            Write-Host "== $name"
+            Write-Host "output: $got"
+            Write-Host "errors: $err"
+            Write-Host ("exit code: {0} (0x{0:X8})" -f $exit)
+            $ok = $exit -eq $code
+            if ($null -ne $out) { $ok = $ok -and ($got -ceq $out) }
+            if ($null -ne $errorText) { $ok = $ok -and $err.Contains($errorText) }
+            if (-not $ok) { $script:failed += $name; Write-Host "FAILED: $name" }
+          }
+          # 1. The target.
+          Check "target" "target.exe" @() 0 "cfg(windows) windows windows x86_64`nsuffix .exe unix false" $null $null
+          # 2. Console, arguments, environment, exit codes, panics, stack overflow, heap.
+          Check "arguments" "console.exe" @("args", "two words", "blåbær", "a\b") 0 "[two words]`n[blåbær]`n[a\b]" $null $null
+          $env:RATTLE_TRIAL = "ja æøå"
+          Check "environment" "console.exe" @("env") 0 "RATTLE_TRIAL=ja æøå" $null $null
+          Remove-Item Env:RATTLE_TRIAL
+          Check "no variable" "console.exe" @("env") 0 "RATTLE_TRIAL is not set" $null $null
+          Check "input" "console.exe" @("echo") 0 "got one`ngot æøå" $null @("one", "æøå")
+          Check "utf-8" "console.exe" @("utf8") 0 "blåbær på ski ✓ 𝄞" "til feilstrømmen: æøå" $null
+          Check "heap" "console.exe" @("heap") 0 "heap 160613150" $null $null
+          Check "exit code" "console.exe" @("exit") 5 "" $null $null
+          # A panic ends at an illegal instruction, and a stack overflow at a breakpoint.
+          Check "panic" "console.exe" @("panic") -1073741795 "" "trial panic with 1" $null
+          Check "stack overflow" "console.exe" @("overflow") -2147483645 "" $null $null
+          if ($script:failed.Count) { throw ("failed: " + ($script:failed -join ", ")) }
           exit 0

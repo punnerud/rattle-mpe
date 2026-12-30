@@ -1,8 +1,0 @@
-// EXPERIMENTAL: the first Windows program. Nothing about Windows is verified.
-// hello.exe beside this was built on a Mac from this file; .github/workflows/windows-trial.yml runs it.
-#![dialect(Rust)]
-
-fn main() -> u8 {
-    println!("hello from Rattle on Windows");
-    7
-}

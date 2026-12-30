@@ -1,7 +1,7 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Taken from rattle-foundation/rattle at b43d6d6f (see NOTICE) and changed here: only `link_windows`; no imports of the program, no `--image`.
+//! Taken from rattle-foundation/rattle at b43d6d6f (see NOTICE) and changed here: only `link_windows`, with its own adapters for the program's imports (`imports.rt`) and no `--image`.
 //! **Experimental: nothing about Windows is verified.**
 //!
 //! Linking a whole program for Windows. No theorem covers this module.
