@@ -11,18 +11,33 @@ permissions:
   contents: read
 
 jobs:
-  hello:
-    name: hello.exe on windows-latest (experimental)
-    runs-on: windows-latest
+  # Git on Windows can't check this tree out: antt has files named con.rs, a reserved name there.
+  take:
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: rattle/tools/windows-trial
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-trial
+          path: rattle/tools/windows-trial
+          if-no-files-found: error
+  hello:
+    name: hello.exe on windows-latest (experimental)
+    needs: take
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-trial
       - name: Run hello.exe and check its output and exit code
         shell: pwsh
         run: |
-          $exe = "rattle/tools/windows-trial/hello.exe"
+          $exe = "./hello.exe"
           $expected = "hello from Rattle on Windows"
           $output = (& $exe | Out-String).TrimEnd("`r", "`n")
           $code = $LASTEXITCODE
