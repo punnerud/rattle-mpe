@@ -84,7 +84,7 @@ jobs:
         if: inputs.stage == 5
         run: |
           set -euo pipefail
-          rattle/tools/linux/fast.sh same rattle/build/fast/stage4 rattle/build/fast/stage5 | tee -a "$GITHUB_STEP_SUMMARY"
+          rattle/tools/linux/fast.sh same "$PWD/rattle/build/fast/stage4" "$PWD/rattle/build/fast/stage5" | tee -a "$GITHUB_STEP_SUMMARY"
           {
             echo "commit $GITHUB_SHA"
             echo "compiler_sha256 $(sha256sum rattle/build/fast/stage5/rattle | cut -d ' ' -f 1)"
