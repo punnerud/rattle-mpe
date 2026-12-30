@@ -23,7 +23,7 @@ use assembler::Width::{Bits8, Bits16, Bits64};
 use assembler::{Assembler, Condition};
 use base::{ItemId, Name};
 use foreign::{Crossing, Role};
-use layout::{ItemMap, Types};
+use layout::{Concrete, ItemMap, Types, View};
 use limits::CompilationConfig;
 use mir::{PackedDeclaration, Ty};
 use object::{Code, Contents, Declaration, Definition, Object, Runtime, Symbol, foreign_id};
@@ -176,26 +176,27 @@ fn sizes(types: &mut Types<'_>, crossing: &Crossing) -> Option<(Vec<u64>, u64)> 
     let environment = types.instantiate(&header.generics, &[]).ok()?;
     let mut all = Vec::new();
     for ty in header.parameters.clone() {
-        if crossing.is_slice(all.len()) || matches!(ty, Ty::F32 | Ty::F64) {
+        if crossing.is_slice(all.len()) {
             return None;
         }
-        let size = types.layout(environment.resolve(ty).ok()?).ok()?.size();
-        if size == 0 || size > 8 {
+        let size = size_in_word(types, environment.resolve(ty).ok()?)?;
+        if size == 0 {
             return None;
         }
         all.push(size);
     }
-    if matches!(header.result, Ty::F32 | Ty::F64) {
-        return None;
-    }
-    let returned = match environment.resolve(header.result) {
-        Ok(ty) => types.layout(ty).ok()?.size(),
-        Err(_) => return None,
-    };
-    if returned > 8 {
-        return None;
-    }
+    let returned = size_in_word(types, environment.resolve(header.result).ok()?)?;
     Some((all, returned))
+}
+
+/// The bytes of a value that fits one word and is no float.
+#[partial]
+fn size_in_word(types: &mut Types<'_>, ty: Concrete) -> Option<u64> {
+    let size = types.layout(ty).ok()?.size();
+    if size > 8 || matches!(types.try_view(ty)?, View::Scalar(Ty::Float(_) | Ty::MaybeNan(_))) {
+        return None;
+    }
+    Some(size)
 }
 
 /// Rattle has word `i` in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, and from the seventh on the stack. Microsoft has
