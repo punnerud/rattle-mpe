@@ -46,6 +46,10 @@ WINDOWS = {
 }
 
 
+# With more programs than this that are not built, the build has failed.
+MOST_NOT_BUILT = 10
+
+
 def targets():
     for build in sorted((ROOT / "tests/library").glob("*/BUILD.bazel")):
         package = build.parent.relative_to(ROOT).as_posix()
@@ -213,6 +217,9 @@ def main():
     for entry in entries:
         if "not_built" in entry:
             print(f"not built: {entry['name']}: {entry['not_built']}")
+    missing = [f"{e['name']}: {e['not_built']}" for e in entries if "not_built" in e]
+    if len(missing) > MOST_NOT_BUILT:
+        sys.exit(f"error: {len(missing)} programs were not built, the first {missing[0]}")
 
 
 if __name__ == "__main__":

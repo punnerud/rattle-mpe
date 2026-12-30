@@ -14,5 +14,5 @@ case ${1:-} in
 esac
 {
   git ls-files -s | awk -F '\t' -v out="$out" '$2 !~ out'
-  git ls-files -s rattle/tools/windows-trial/build.sh
+  git ls-files -s rattle/tools/windows-trial/{build,compile,linker}.sh
 } | sha256sum | cut -c 1-64

@@ -79,12 +79,6 @@ jobs:
           path: |
             ${{ runner.temp }}/exe
             !${{ runner.temp }}/exe/tests
-            !${{ runner.temp }}/exe/linker
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-trial-linker
-          path: ${{ runner.temp }}/exe/linker
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -293,7 +287,7 @@ jobs:
       - name: The key of the cached compiler
         id: keys
         run: |
-          echo "full=windows-trial-full-$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh stage1)" >> "$GITHUB_OUTPUT"
+          echo "full=windows-trial-full-$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh linker)" >> "$GITHUB_OUTPUT"
       - name: Restore the compiler
         id: full
         uses: actions/cache/restore@v4
@@ -325,25 +319,25 @@ jobs:
           "$RUNNER_TEMP/tree/rattle/tools/ci-proofs/build.sh" "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/tools"
           mkdir -p kept/full
           cp "$RUNNER_TEMP/tools/rattle" kept/full/
+          # The linker that reads what this compiler writes, kept with it.
+          "$RUNNER_TEMP/tree/rattle/tools/windows-trial/linker.sh" kept/full
       - name: Save the compiler
-        if: always() && steps.full.outputs.cache-hit != 'true' && hashFiles('kept/full/rattle') != ''
+        if: always() && steps.full.outputs.cache-hit != 'true' && hashFiles('kept/full/link_windows') != ''
         uses: actions/cache/save@v4
         with:
           path: kept/full
           key: ${{ steps.keys.outputs.full }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-trial-linker
-          path: linker
       - name: Build the tests with Quick and O3
         run: |
-          chmod +x kept/full/rattle linker/link_windows
-          rattle/tools/windows-trial/levels.sh kept/full/rattle linker/link_windows "$RUNNER_TEMP/levels"
+          chmod +x kept/full/rattle kept/full/link_windows
+          rattle/tools/windows-trial/levels.sh kept/full/rattle kept/full/link_windows "$RUNNER_TEMP/levels"
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: windows-trial-tests-quick
           path: ${{ runner.temp }}/levels/quick
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: windows-trial-tests-o3
           path: ${{ runner.temp }}/levels/o3
@@ -351,6 +345,8 @@ jobs:
   level-tests:
     name: tests of the library, ${{ matrix.level }}, on windows-latest (experimental)
     needs: levels
+    # Also when `levels` failed, so that what was built is run.
+    if: ${{ !cancelled() && needs.levels.result != 'skipped' }}
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:

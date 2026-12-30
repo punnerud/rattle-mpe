@@ -20,20 +20,7 @@ cd "$(dirname "$0")/../.."
 [ ! -e build ] || { echo "error: rattle/build is there already, and nothing of an earlier build may be used" >&2; exit 2; }
 source bootstrap/steps.sh
 
-# steps.sh's `compile`, but with at most as many object steps at once as there are processors, as tools/ci-proofs does.
-compile() {
-  local crate job jobs=() layouts
-  for crate in $(crates "$3"); do
-    [ ${#jobs[@]} -lt "$(processors)" ] || { wait "${jobs[0]}"; jobs=("${jobs[@]:1}"); }
-    source_step "$1" "$2" "$crate" object &
-    jobs+=($!)
-    layouts=$2/$(name "$crate")
-    source_step "$1" "$2" "$crate" interface --codegen-output "$layouts.rtc"
-    require_plain_files "$layouts.rtc"
-    mv --no-target-directory "$layouts.rtc" "$layouts.codegen-interface"
-  done
-  for job in "${jobs[@]}"; do wait "$job"; done
-}
+source tools/windows-trial/compile.sh
 
 say() { echo "$(date -u +%T) $*"; }
 mkdir -p build/stage1 build/linker build/windows build/cargo/release
@@ -57,7 +44,9 @@ else
     cp "$rattle" "$kept/stage1/bootstrap"
   fi
 fi
-if [ -n "$kept" ] && [ -f "$kept/linker/link_windows" ]; then
+# A kept linker reads only what a compiler with the same hash of sources writes, so it is taken only with that hash.
+hash=build/compiler/cli/source-hash/src/lib.rt
+if [ -n "$kept" ] && [ -f "$kept/linker/link_windows" ] && cmp -s "$hash" "$kept/linker/source-hash.rt"; then
   say "link_windows, from an earlier run"
   cp "$kept/linker/link_windows" "$linker"
   chmod +x "$linker"
@@ -68,6 +57,7 @@ else
   if [ -n "$kept" ]; then
     mkdir -p "$kept/linker"
     cp "$linker" "$kept/linker/link_windows"
+    cp "$hash" "$kept/linker/source-hash.rt"
   fi
 fi
 
@@ -92,7 +82,5 @@ cd ../..
 say "the original's tests of the library"
 python3 -B tools/windows-trial/tests.py --rattle "$rattle" --linker "$linker" --lib "$lib" --out "$out/tests"
 cp tools/windows-trial/run-tests.py "$out/tests/"
-mkdir -p "$out/linker"
-cp "$linker" "$out/linker/"
 say "done"
 (cd "$out" && sha256sum ./*.exe)

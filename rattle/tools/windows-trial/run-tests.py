@@ -66,7 +66,7 @@ def ask_rust(folder, test, ours):
 
 folder = pathlib.Path(sys.argv[1]).resolve()
 repeat = int(sys.argv[2]) if len(sys.argv) > 2 else 1
-passed, own, failed, unstable, skipped, outside = [], [], [], [], [], []
+passed, own, failed, unbuilt, unstable, skipped, outside = [], [], [], [], [], [], []
 tests = json.loads((folder / "tests.json").read_text())
 probes = [test for test in tests if test.get("probe")]
 tests = [test for test in tests if not test.get("probe")]
@@ -76,7 +76,7 @@ for test in tests:
         skipped.append(f"{name}: {test['skipped']}")
         continue
     if "not_built" in test:
-        failed.append(f"{name}: not built: {test['not_built']}")
+        unbuilt.append(f"{name}: {test['not_built']}")
         continue
     runs = [run(folder, test) for _ in range(repeat)]
     if "reference" in test:
@@ -107,8 +107,8 @@ for test in tests:
         outside.append(f"== {test['name']}, 200 runs: {len(faults)} failed" + (f": {faults[0]}" if faults else ""))
 
 report = [f"passed {len(passed)}, passed with Windows' own expectation {len(own)}, failed {len(failed)}, "
-          f"unstable {len(unstable)}, skipped {len(skipped)}; each run {repeat} times (experimental, nothing is verified)",
-          "", "failed:", *failed, "", "unstable:", *unstable, "", "passed with Windows' own expectation:", *own, "", "skipped:", *skipped]
+          f"not built {len(unbuilt)}, unstable {len(unstable)}, skipped {len(skipped)}; each run {repeat} times (experimental, nothing is verified)",
+          "", "failed:", *failed, "", "not built:", *unbuilt, "", "unstable:", *unstable, "", "passed with Windows' own expectation:", *own, "", "skipped:", *skipped]
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 print("\n".join(report))
 print("\nBeside Rust on this machine, and other questions:")
@@ -116,4 +116,4 @@ print("\n".join(outside))
 if "GITHUB_STEP_SUMMARY" in os.environ:
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("\n".join(["```", *report, "```", ""]))
-sys.exit(1 if failed or unstable else 0)
+sys.exit(1 if failed or unbuilt or unstable else 0)
