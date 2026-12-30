@@ -1,0 +1,5 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/// The import table: each DLL and its functions, in the order of their slots.
+pub type Lists = Vec<(String, Vec<String>)>;

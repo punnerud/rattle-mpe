@@ -1,0 +1,16 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Linking a program for x86-64 Windows. **Experimental: nothing about Windows is verified.**
+//!
+//! Taken from rattle-foundation/rattle at b43d6d6f (see NOTICE), cut down to a console program with one thread.
+//! No proved crate may depend on this one (`proved = False`), and no program with a verdict reaches it.
+
+#![targets("x86_64-linux", "aarch64-macos")]
+
+pub mod image;
+pub mod imports;
+pub mod program;
+pub mod routines;
+
+pub use program::link_windows;

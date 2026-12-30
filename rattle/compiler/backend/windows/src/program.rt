@@ -1,0 +1,73 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Taken from rattle-foundation/rattle at b43d6d6f (see NOTICE) and changed here: only `link_windows`; no imports of the program, no `--image`.
+//! **Experimental: nothing about Windows is verified.**
+//!
+//! Linking a whole program for Windows. No theorem covers this module.
+
+use crate::image::{Dll, link_pe};
+use crate::imports::Lists;
+use crate::routines::{self, MAX_RESERVE};
+use codegen::{BuildError, byte_routines, check_short_fills, declare_main, system_calls_of, unproved_fills, pointer_holders};
+use limits::CompilationConfig;
+use link::Rope;
+use object::Object;
+use pool::Pool;
+use runtime::RuntimeConfig;
+
+/// Like `codegen::link_program`, for Windows: the runtime is written over `kernel32.dll`, and the file is a PE
+/// executable. A system call that the Windows runtime lacks fails the link as undefined. It imports the runtime's 14
+/// functions and no others (`link_imports` imports the functions that a program calls too).
+///
+/// No theorem covers it, and no proved program calls it.
+pub fn link_windows(
+    objects: Vec<Object>,
+    main_crate: &str,
+    limits: CompilationConfig,
+    config: RuntimeConfig,
+    pool: &Pool,
+) -> Result<Rope, BuildError> {
+    let lists: Lists = routines::lists();
+    link_with(objects, main_crate, limits, config, &lists, pool)
+}
+
+fn link_with(
+    mut objects: Vec<Object>,
+    main_crate: &str,
+    limits: CompilationConfig,
+    config: RuntimeConfig,
+    lists: &Lists,
+    pool: &Pool,
+) -> Result<Rope, BuildError> {
+    let main = declare_main(main_crate);
+    let fills = unproved_fills(&[pointer_holders(&objects, pool)])?;
+    let reserve = tables::stack_reserve();
+    if reserve > MAX_RESERVE || !config.is_for(reserve) {
+        return Err(BuildError::OtherReserve);
+    }
+    check_short_fills(&fills)?;
+    let calls = system_calls_of(&objects, pool);
+    objects.push(routines::object(main, &calls, &fills, config, reserve));
+    objects.push(tables::object(limits));
+    objects.push(byte_routines());
+
+    let mut names: Vec<Vec<&str>> = Vec::new();
+    for (_, functions) in lists {
+        names.push(functions.iter().map(|function| function.as_str()).collect());
+    }
+    let mut dlls = Vec::new();
+    for (at, (name, _)) in lists.iter().enumerate() {
+        dlls.push(Dll {
+            name: name.as_str(),
+            functions: &names[at],
+        });
+    }
+    let linked = link_pe(&objects, &dlls, routines::stack_bytes(config), pool);
+    let mut batches = Vec::new();
+    for object in objects {
+        batches.append(&mut object.into_batches());
+    }
+    parallel::leave(pool, batches);
+    linked.map_err(|error| BuildError::Link(error))
+}
