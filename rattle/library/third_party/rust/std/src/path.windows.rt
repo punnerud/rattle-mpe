@@ -1,6 +1,8 @@
 // Modified by Anthropic, 2026-12-14
 // Modified by the Open Rattle contributors, 2026.
 
+// Changed for Rattle MPE: without the module `name`; `file_prefix` is as in path.rt.
+
 //! Paths, as Windows has them: `\` and `/` between names, an optional prefix (`C:`, `\\server\share`, `\\?\C:`,
 //! `\\.\NUL`) and a root.
 //!
@@ -15,7 +17,6 @@ mod buffer;
 mod components;
 mod cow;
 mod key;
-mod name;
 mod queries;
 mod shared;
 
@@ -162,9 +163,15 @@ impl<'a> RefPath<'a> {
         }
     }
 
-    /// The file's name up to the first dot after its first byte.
+    /// The file's name, with every extension removed.
+    #[partial]
+    #[never_panics]
     pub fn file_prefix(self) -> Option<RefOsStr<'a>> {
-        Some(RefOsStr::from_bytes(name::prefix(self.file_name()?.as_bytes())))
+        let mut name = self.file_name()?.as_bytes();
+        while let Some((stem, _)) = split_extension(name) {
+            name = stem;
+        }
+        Some(RefOsStr::from_bytes(name))
     }
 
     /// What follows the last dot of the file's name, unless that dot is its first byte.
