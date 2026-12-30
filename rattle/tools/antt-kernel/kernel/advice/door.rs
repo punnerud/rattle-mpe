@@ -46,10 +46,8 @@ pub struct Board<X>(Box<[Page<Page<X, 512>, 2048>; 2048]>);
 type Page<X, const N: usize> = OnceLock<Box<[X; N]>>;
 
 fn page<X: Default, const N: usize>() -> Box<[X; N]> {
-    Vec::from_iter((0..N).map(|_| X::default()))
-        .try_into()
-        .ok()
-        .expect("a page")
+    // (changed for Rattle: no Box of an array from a Vec, so the page is made on the stack and moved)
+    Box::new(std::array::from_fn(|_| X::default()))
 }
 
 impl<X> Default for Board<X> {

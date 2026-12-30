@@ -182,7 +182,7 @@ pub struct NoRoom;
 
 #[cold]
 pub fn no_room() -> ! {
-    std::panic::resume_unwind(Box::new(NoRoom))
+    crate::catch::unwind(crate::catch::NO_ROOM)
 }
 
 /// The bytes that `ulimit -v` and `ulimit -d` still allow, if either is set.

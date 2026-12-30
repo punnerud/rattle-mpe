@@ -7,6 +7,7 @@
 // Clippy's advice here is a slice or a method of std. The proof is written over the vectors and the plain operations.
 #![allow(clippy::len_zero, clippy::ptr_arg)]
 
+pub mod catch;
 mod hint;
 #[allow(unsafe_code)]
 mod life;

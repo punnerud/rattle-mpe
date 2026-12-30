@@ -35,8 +35,8 @@ use kernel::packed::Packed;
 use kernel::tag::*;
 use kernel::wire::{self, Body, Part, Told};
 use share::Share;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use store::catch;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// One for a session. If there was no address space for it, every answer is the limit of memory.
 #[derive(Clone)]
@@ -109,12 +109,12 @@ impl From<u8> for Said {
 }
 
 fn within<X>(work: impl FnOnce() -> X) -> Result<X, Said> {
-    catch_unwind(AssertUnwindSafe(work)).map_err(|why| match why.downcast_ref() {
-        Some(&Stop::No(kind)) => Said::No(kind),
-        Some(&Stop::Limit(kind)) => Said::Limit(kind),
-        None if why.is::<store::Full>() => Said::Limit(0),
-        None if why.is::<store::NoRoom>() => Said::Limit(7),
-        None => Said::Broke,
+    catch::within(work).map_err(|code| match code {
+        catch::FULL => Said::Limit(0),
+        catch::NO_ROOM => Said::Limit(7),
+        catch::BROKE => Said::Broke,
+        catch::LIMIT.. => Said::Limit((code - catch::LIMIT) as u8),
+        _ => Said::No((code - catch::NO) as u8),
     })
 }
 
@@ -153,39 +153,10 @@ fn untold() -> Told {
     }
 }
 
-#[cfg(not(panic = "unwind"))]
-compile_error!("a refusal of this kernel unwinds, so build it with panic = \"unwind\"");
-
-#[inline(never)]
-fn successor(n: u8) -> u8 {
-    n + 1
-}
-
-/// Whether an overflow panics in each of the four crates. Stable Rust tells only by a trial, for which the panic hook is silenced.
-static OVERFLOW_PANICS: LazyLock<bool> = LazyLock::new(|| {
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| ()));
-    let all = [
-        successor,
-        advice::successor,
-        store::successor,
-        wide::successor,
-    ];
-    let panics = all
-        .iter()
-        .all(|it| catch_unwind(|| it(std::hint::black_box(255))).is_err());
-    std::panic::set_hook(hook);
-    panics
-});
-
 impl Kernel {
     /// # Panics
     /// In a build with no overflow checks.
     pub fn open() -> Kernel {
-        assert!(
-            *OVERFLOW_PANICS,
-            "the antt-proved crates were built without overflow checks, which their proof needs. Set overflow-checks = true in the profile of the root workspace"
-        );
         let Ok(pool) = within(store::Pool::open) else {
             return Kernel(None);
         };

@@ -332,7 +332,7 @@ pub fn leaf(tag: u8, flags: u8, aux: u64) -> T {
 
 #[cold]
 fn full() -> ! {
-    std::panic::resume_unwind(Box::new(Full))
+    crate::catch::unwind(crate::catch::FULL)
 }
 
 #[inline(always)]

@@ -3,7 +3,8 @@
 
 //! Trusted: arithmetic past one word, by num-bigint. Its model is `wide.arith` in the proof.
 #![forbid(unsafe_code)]
-use num_bigint::BigUint;
+mod big;
+use big::BigUint;
 
 /// For `antt_proved::Kernel::open`, which tries it at 255 to see that this crate has overflow checks.
 #[inline(never)]

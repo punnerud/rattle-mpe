@@ -125,7 +125,11 @@ pub const ATOMS: u8 = 1;
 
 #[cold]
 pub fn stop(why: Stop) -> ! {
-    std::panic::resume_unwind(Box::new(why))
+    use store::catch::{LIMIT, NO, unwind};
+    match why {
+        Stop::No(kind) => unwind(NO + i32::from(kind)),
+        Stop::Limit(kind) => unwind(LIMIT + i32::from(kind)),
+    }
 }
 
 #[cold]
