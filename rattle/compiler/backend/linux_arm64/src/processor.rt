@@ -352,9 +352,9 @@ pub fn flag(main_crate: &str) -> (Declaration, Object) {
     (declaration, Object::new(vec![definition], Vec::new()))
 }
 
-/// `object` for any of the processors. `start` is the symbol where the program starts, and `flag` as `flag` gives.
+/// `object` for any of the processors, or the name of a routine that can't be made so. `start` is the symbol where the program starts, and `flag` as `flag` gives.
 /// Without the check at the start, the flag stays 0 and the loops run.
-pub fn in_object(object: Object, start: Symbol, flag: &Declaration, atomics: &Atomics) -> Result<Object, ()> {
+pub fn in_object(object: Object, start: Symbol, flag: &Declaration, atomics: &Atomics) -> Result<Object, Name> {
     let (checks, is_weak) = (matches!(atomics, Atomics::Detected), matches!(atomics, Atomics::WeakLoops));
     let mut imports = object.imports().to_vec();
     let mut definitions: Vec<Definition> = Vec::new();
@@ -363,7 +363,8 @@ pub fn in_object(object: Object, start: Symbol, flag: &Declaration, atomics: &At
         for definition in batch.definitions() {
             let new = match definition.contents() {
                 Contents::Code(code) => {
-                    changed(code, definition.symbol() == start, checks, flag.symbol(), is_weak)?
+                    let changed = changed(code, definition.symbol() == start, checks, flag.symbol(), is_weak);
+                    changed.map_err(|()| definition.declaration().name().clone())?
                 }
                 _ => None,
             };
