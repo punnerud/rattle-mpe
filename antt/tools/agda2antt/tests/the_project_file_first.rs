@@ -4,6 +4,9 @@
 //! 'port' runs Agda and then writes modules, whose 'use' paths begin with the name that antt-project.json gives
 //! the library. This runs the built program, since the order of the two is `main`'s.
 
+// Unix only: the stand-in for Agda is a shell script, made executable.
+#![cfg(unix)]
+
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 

@@ -375,6 +375,10 @@ impl Roots {
         let mut real = known.or_insert_with(|| Self::real(top)).clone();
         for (folder, name) in below.into_iter().rev() {
             real.push(name);
+            // Windows reads a name in another case, or in its short form (`RUNNER~1`), so each folder is asked for.
+            if cfg!(windows) {
+                real = Self::real(folder);
+            }
             self.folders.insert(folder.to_path_buf(), real.clone());
         }
         real
@@ -1385,7 +1389,11 @@ mod tests {
         ] {
             std::fs::write(dir.join(folder).join(PROJECT_FILE), text).unwrap();
         }
-        std::os::unix::fs::symlink(dir.join("a/src/D"), dir.join("link")).unwrap();
+        #[cfg(windows)]
+        use antt_win::symlink;
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink;
+        symlink(dir.join("a/src/D"), dir.join("link")).unwrap();
         let p = Project::read(&dir.join(PROJECT_FILE)).unwrap();
         let paths: Vec<PathBuf> = [
             "a/src/D/Y.antt",

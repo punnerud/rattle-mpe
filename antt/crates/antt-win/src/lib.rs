@@ -111,16 +111,23 @@ struct Slot {
     len: AtomicUsize,
 }
 
-static LAZY: [Slot; 4096] = [const {
+static LAZY: [Slot; 65536] = [const {
     Slot {
         start: AtomicUsize::new(0),
         len: AtomicUsize::new(0),
     }
-}; 4096];
+}; 65536];
+
+/// One more than the highest slot that was ever taken: nothing beyond it is walked.
+static TAKEN: AtomicUsize = AtomicUsize::new(0);
+
+fn taken() -> &'static [Slot] {
+    &LAZY[..TAKEN.load(Acquire)]
+}
 
 /// The start and length of the lazy mapping that holds `address`.
 fn lazy_around(address: usize) -> Option<(usize, usize)> {
-    LAZY.iter().find_map(|slot| {
+    taken().iter().find_map(|slot| {
         let start = slot.start.load(Acquire);
         let len = slot.len.load(Acquire);
         (start != 0 && address.wrapping_sub(start) < len).then_some((start, len))
@@ -155,9 +162,10 @@ fn remember(start: usize, len: usize) -> bool {
         let added = unsafe { AddVectoredExceptionHandler(1, on_fault) };
         assert!(!added.is_null(), "no exception handler could be added");
     });
-    for slot in &LAZY {
+    for (k, slot) in LAZY.iter().enumerate() {
         if slot.len.compare_exchange(0, len, AcqRel, Acquire).is_ok() {
             slot.start.store(start, Release);
+            TAKEN.fetch_max(k + 1, AcqRel);
             return true;
         }
     }
@@ -165,7 +173,10 @@ fn remember(start: usize, len: usize) -> bool {
 }
 
 fn forget(start: usize) {
-    if let Some(slot) = LAZY.iter().find(|slot| slot.start.load(Acquire) == start) {
+    if let Some(slot) = taken()
+        .iter()
+        .find(|slot| slot.start.load(Acquire) == start)
+    {
         slot.start.store(0, Release);
         slot.len.store(0, Release);
     }
@@ -227,7 +238,11 @@ pub unsafe fn mprotect(at: *mut c_void, len: usize, _protect: c_int) -> c_int {
 pub unsafe fn munmap(at: *mut c_void, _len: usize) -> c_int {
     forget(at.addr());
     // SAFETY: the caller's mapping.
-    if unsafe { VirtualFree(at, 0, MEM_RELEASE) } == 0 { -1 } else { 0 }
+    if unsafe { VirtualFree(at, 0, MEM_RELEASE) } == 0 {
+        -1
+    } else {
+        0
+    }
 }
 
 /// `MADV_FREE`, on a lazy mapping: the pages are given back, and read as zero when they are touched again.
@@ -239,7 +254,11 @@ pub unsafe fn madvise(at: *mut c_void, len: usize, how: c_int) -> c_int {
         return -1;
     }
     // SAFETY: the caller's pages, inside one reservation.
-    if unsafe { VirtualFree(at, len, MEM_DECOMMIT) } == 0 { -1 } else { 0 }
+    if unsafe { VirtualFree(at, len, MEM_DECOMMIT) } == 0 {
+        -1
+    } else {
+        0
+    }
 }
 
 /// Windows limits neither: both are infinite.
@@ -353,6 +372,29 @@ pub fn identity(file: &File) -> io::Result<Identity> {
     })
 }
 
+/// `std::os::unix::fs::symlink`, for the tests. Windows has one kind of link to a file and another to a folder, so
+/// what lies at `original` decides, and a link to nothing is a file's. A relative `original` is written with
+/// backslashes, which the system needs in a link. Only an administrator, or developer mode, may make one.
+///
+/// # Errors
+/// Those of making the link.
+pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<()> {
+    let link = link.as_ref();
+    let original = original
+        .as_ref()
+        .to_str()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let original = std::path::PathBuf::from(original.replace('/', "\\"));
+    let there = link
+        .parent()
+        .map_or_else(|| original.clone(), |it| it.join(&original));
+    if there.is_dir() {
+        std::os::windows::fs::symlink_dir(&original, link)
+    } else {
+        std::os::windows::fs::symlink_file(&original, link)
+    }
+}
+
 /// `mmap`, `munmap` and `madvise` under their C names, for code that declares them `extern "C"` itself (the proved
 /// kernel's store). An address is a `usize` there.
 ///
@@ -362,7 +404,14 @@ mod c_names {
     use std::ffi::{c_int, c_void};
 
     #[unsafe(export_name = "mmap")]
-    unsafe extern "C" fn mmap(at: usize, len: usize, protect: c_int, flags: c_int, fd: c_int, offset: i64) -> usize {
+    unsafe extern "C" fn mmap(
+        at: usize,
+        len: usize,
+        protect: c_int,
+        flags: c_int,
+        fd: c_int,
+        offset: i64,
+    ) -> usize {
         let hint = std::ptr::with_exposed_provenance_mut::<c_void>(at);
         // SAFETY: the caller's, as for `mmap(2)`.
         unsafe { super::mmap(hint, len, protect, flags, fd, offset) }.expose_provenance()

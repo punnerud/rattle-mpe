@@ -4,6 +4,10 @@
 //! The command itself, started as a program (`docs/export-format.md`, section 7): what it writes, what
 //! it leaves alone, and its exit statuses.
 
+#[cfg(windows)]
+use antt_win::symlink;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 mod common;
 #[path = "../../antt/tests/common/tree.rs"]
 mod tree;
@@ -91,7 +95,6 @@ fn written(dir: &Path, what: &str) {
 /// This fails if the command writes to, removes or replaces something of the user's.
 #[test]
 fn nothing_is_replaced_that_the_command_did_not_write() {
-    use std::os::unix::fs::symlink;
     let dir = directory("in-the-way");
     type Make = fn(&Path, &Path) -> std::io::Result<()>;
     let (soft, hard): (Make, Make) = (
@@ -104,6 +107,8 @@ fn nothing_is_replaced_that_the_command_did_not_write() {
     let alike: Make =
         |_, at| std::fs::write(at, b"\x13\0\0\0\0\0\0\0other words, and more of them");
     let short: Make = |_, at| std::fs::write(at, b"\x13\0\0\0\0\0\0\0antt stored items");
+    // Unix only: a socket that is a file.
+    #[cfg(unix)]
     let socket: Make = |_, at| std::os::unix::net::UnixListener::bind(at).map(|_| ());
     let (status, said) = run(&dir, &["-o", "older", "good"]);
     assert_eq!(status, 0, "{said}");
@@ -142,7 +147,9 @@ fn nothing_is_replaced_that_the_command_did_not_write() {
         ),
         ("an export cut short at 25 bytes", short, "", "out.partial"),
         ("an export cut short at 25 bytes", short, "", "out"),
+        #[cfg(unix)]
         ("a socket", socket, "", "out.partial"),
+        #[cfg(unix)]
         ("a socket", socket, "", "out"),
     ] {
         let what = format!("{at}, {what}");
@@ -437,8 +444,7 @@ fn project(dir: &Path) {
         std::fs::create_dir_all(file.parent().expect("in a directory")).expect("directories");
         tree::write(file, "later : Type 1\nlater = ?\n").expect("writable");
     }
-    std::os::unix::fs::symlink(dir.join("outside/Real.antt"), dir.join("p/linked/M.antt"))
-        .expect("a link");
+    symlink(dir.join("outside/Real.antt"), dir.join("p/linked/M.antt")).expect("a link");
     // (the helper passes links over)
     std::fs::write(dir.join("p/linked/Lib.antt"), "pub mod M\n").expect("writable");
 }

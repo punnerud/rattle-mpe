@@ -32,3 +32,7 @@ path = "tests/vectors.rs"
 
 [lints]
 workspace = true
+
+# The tests' symbolic links on Windows. EXPERIMENTAL.
+[target.'cfg(windows)'.dev-dependencies]
+antt-win = { path = "../antt-win" }

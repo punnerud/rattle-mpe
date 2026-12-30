@@ -5,6 +5,10 @@
 //! `-j`, across two libraries; that the list follows what a check rests on; which axioms a check accepts; that `antt fmt` keeps an axiom; and a core file's
 //! lines and print.
 
+#[cfg(windows)]
+use antt_win::symlink;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 mod common;
 
 use std::path::PathBuf;
@@ -773,7 +777,7 @@ fn what_is_no_outside_dependency() {
         work.write(&[(&path.replace("low/", "app/in/"), text)]);
     }
     for (to, link) in [("../low", "app/out"), ("app/in", "back"), ("app", "alias")] {
-        std::os::unix::fs::symlink(to, work.0.join("project").join(link)).expect("a link");
+        symlink(to, work.0.join("project").join(link)).expect("a link");
     }
     for (low, status) in [
         ("../low", 0),
@@ -795,7 +799,7 @@ fn what_is_no_outside_dependency() {
     std::fs::create_dir(work.0.join("project/other")).expect("a folder");
     for name in ["antt-project.json", "src"] {
         let link = work.0.join("project/other").join(name);
-        std::os::unix::fs::symlink(format!("../app/{name}"), link).expect("a link");
+        symlink(format!("../app/{name}"), link).expect("a link");
     }
     assert_eq!(refusals(&work.antt(&["check", "other"])).len(), 1);
     // (a project file that is named with no folder before it)

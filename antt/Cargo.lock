@@ -24,6 +24,7 @@ dependencies = [
  "antt-process-sys",
  "antt-terms",
  "antt-text",
+ "antt-win",
  "mimalloc",
  "serde_json",
 ]
@@ -100,6 +101,7 @@ dependencies = [
  "antt-native",
  "antt-terms",
  "antt-text",
+ "antt-win",
  "mimalloc",
 ]
 

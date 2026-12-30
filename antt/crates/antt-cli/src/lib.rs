@@ -7083,21 +7083,29 @@ mod cache_dir_tests {
     #[test]
     fn an_empty_or_relative_cache_variable_names_no_directory() {
         let mut notes = Vec::new();
-        let got = cache_dir(env(&[("ANTT_CACHE_DIR", "/c"), ("HOME", "/h")]), |n| {
-            notes.push(n.to_string())
-        });
-        assert_eq!(got, Some(PathBuf::from("/c")));
-        assert!(notes.is_empty());
-        let got = cache_dir(env(&[("ANTT_CACHE_DIR", ""), ("HOME", "/h")]), |n| {
-            notes.push(n.to_string())
-        });
-        assert_eq!(got, Some(PathBuf::from("/h/.cache/antt")));
-        assert_eq!(notes.len(), 1, "{notes:?}");
+        // An absolute path begins with a drive on Windows.
+        let top = if cfg!(windows) { "C:" } else { "" };
+        let at = |path: &str| format!("{top}{path}");
+        let (c, h, x) = (at("/c"), at("/h"), at("/x"));
         let got = cache_dir(
-            env(&[("ANTT_CACHE_DIR", "rel/dir"), ("XDG_CACHE_HOME", "/x")]),
+            env(&[("ANTT_CACHE_DIR", c.as_str()), ("HOME", h.as_str())]),
             |n| notes.push(n.to_string()),
         );
-        assert_eq!(got, Some(PathBuf::from("/x/antt")));
+        assert_eq!(got, Some(PathBuf::from(&c)));
+        assert!(notes.is_empty());
+        let got = cache_dir(env(&[("ANTT_CACHE_DIR", ""), ("HOME", h.as_str())]), |n| {
+            notes.push(n.to_string())
+        });
+        assert_eq!(got, Some(PathBuf::from(at("/h/.cache/antt"))));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        let got = cache_dir(
+            env(&[
+                ("ANTT_CACHE_DIR", "rel/dir"),
+                ("XDG_CACHE_HOME", x.as_str()),
+            ]),
+            |n| notes.push(n.to_string()),
+        );
+        assert_eq!(got, Some(PathBuf::from(at("/x/antt"))));
         assert_eq!(notes.len(), 2, "{notes:?}");
         let got = cache_dir(env(&[("XDG_CACHE_HOME", ""), ("HOME", "h")]), |n| {
             notes.push(n.to_string())

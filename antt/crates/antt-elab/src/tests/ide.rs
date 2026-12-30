@@ -6,6 +6,10 @@
 //! it plus the elaborated type at the use, syntax errors and per-declaration elaboration errors
 //! and goals as diagnostics, the formatter behind `format`.
 
+#[cfg(windows)]
+use antt_win::symlink;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 /// The front end, with no stack check: these texts are small.
 fn surface() -> crate::ide::Surface {
     crate::ide::Surface::on_stack(antt_terms::StackBudget::UNLIMITED)
@@ -3723,7 +3727,7 @@ fn an_analysis_sees_a_file_come_or_go_while_it_runs() {
     ];
     for ((file, module), cached) in each.into_iter().flat_map(|it| [(it, false), (it, true)]) {
         let dir = laid_out("meanwhile", "p", &files);
-        std::os::unix::fs::symlink("../Aside.antt", dir.join("src/C/Link.antt")).unwrap();
+        symlink("../Aside.antt", dir.join("src/C/Link.antt")).unwrap();
         let (path, moved) = (dir.join("src/C.antt"), dir.join(format!("src/{file}.antt")));
         let cache = cached.then(|| crate::session::Cache {
             dir: dir.join("cache"),

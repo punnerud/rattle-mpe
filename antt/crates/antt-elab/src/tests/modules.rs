@@ -11,6 +11,10 @@ use super::supposed_lines::{
 };
 use crate::hash::Map;
 use antt_text::digest::Hashed as _;
+#[cfg(windows)]
+use antt_win::symlink;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 
 use crate::elab::error::ElabErrorKind as EK;
 use crate::session::{
@@ -21575,7 +21579,7 @@ fn an_artifact_that_failed_to_load_is_marked_or_removed_and_the_words_say_which(
     ] {
         std::fs::write(&behind, b"somebody else's file").unwrap();
         let link = dir.join(name);
-        std::os::unix::fs::symlink(&behind, &link).unwrap();
+        symlink(&behind, &link).unwrap();
         let retired = retire_artifact(&link, "sha256:0", why, false);
         match marked {
             true => assert!(matches!(retired, Retired::Marked), "{retired:?}"),
