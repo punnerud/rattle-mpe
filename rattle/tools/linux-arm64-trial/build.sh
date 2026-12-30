@@ -82,6 +82,9 @@ python3 -I tools/linux-arm64-trial/check_pages.py "$out/work/built" | tail -5
 cp tools/linux-arm64-trial/run.sh tools/linux-arm64-trial/boot.sh "$out/work/"
 tar -czf "$out/built.tar.gz" -C "$out/work" built run.sh boot.sh
 
+# The two programs that write arm64 code, for the job that builds the tests with Quick and O3.
+tar -czf "$out/cross.tar.gz" -C "$PWD/build" cross/bootstrap linker/link_linux_arm64
+
 say "the test of the atomics' order"
 RATTLE=$rattle LINK=$linker python3 -I tools/linux-arm64-trial/ordering/build.py "$out/work" "$out/work/ordering"
 tar -czf "$out/ordering.tar.gz" -C "$out/work" ordering

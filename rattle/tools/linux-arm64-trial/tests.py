@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # tests.py WORK [NAME...]: builds the original's program tests (tests/**/BUILD.bazel, `program_test`) for
-# aarch64-linux with the baseline generator, from $RATTLE (a compiler with the A64 assembler) and $LINK
-# (link_linux_arm64). NAME is a label such as tests/programs/hello:hello, or a part of one. It writes
+# aarch64-linux with the baseline generator, or with $LEVEL=quick or o3, from $RATTLE (a compiler with the A64
+# assembler) and $LINK (link_linux_arm64). NAME is a label such as tests/programs/hello:hello, or a part of one. It writes
 # WORK/results.tsv and WORK/built: for each program that was built, ID and ID.{out,status,args,env,in,limits,signal}, and
 # skipped.txt with the others and why, which run.sh reads. EXPERIMENTAL: nothing about arm64 Linux is verified.
 import concurrent.futures, os, shutil, subprocess, sys, threading
@@ -12,6 +12,12 @@ LIBRARIES = {"core": [], "os": ["core"], "access": ["core", "os"], "global": ["c
              "heap": ["core", "access", "os"], "std": ["core", "access", "alloc", "global", "heap", "os"]}
 LIBRARY = ",".join(LIBRARIES)
 SECONDS = 300  # for one step
+# How the objects are made: baseline, quick (a dev build) or o3.
+LEVEL = os.environ.get("LEVEL", "baseline")
+if LEVEL not in ("baseline", "quick", "o3"):
+    sys.exit(f"LEVEL={LEVEL} is none of baseline, quick and o3")
+if LEVEL == "o3":
+    SECONDS = 1800  # O3 of a library takes many minutes
 
 
 def calls_of(folder):
@@ -143,8 +149,18 @@ class Builder:
         if not (os.environ.get("REUSE") and os.path.exists(f"{out}/done")):
             self.run([self.rattle, "interface", *common, "--output", f"{out}/it.interface", "--codegen-output",
                       f"{out}/it.rtc", *deps, root], out)
-            self.run([self.rattle, "object", *common, "--baseline", "--threads", "2", "--output", f"{out}/it.object",
-                      *deps, root], out)
+            if LEVEL == "baseline":
+                self.run([self.rattle, "object", *common, "--baseline", "--threads", "2", "--output", f"{out}/it.object",
+                          *deps, root], out)
+            else:
+                self.run([self.rattle, "bodies", *common, "--output", f"{out}/it.rtb", "--export-output",
+                          f"{out}/it.rtg", *deps, root], out)
+                # O3 reads every body below, and Quick only what the crates below export. Neither falls back to the
+                # baseline generator here: a refusal is what the test is to show.
+                read = "it.rtb" if LEVEL == "o3" else "it.rtg"
+                self.run([self.rattle, "object", "--library-crates", LIBRARY, "--crate-name", name, "--target",
+                          "aarch64-linux", "--threads", "2", "--output", f"{out}/it.object", f"{out}/it.rtb",
+                          *[f"{self.made[d][0]}/{read}" for d in below], *(["-O3"] if LEVEL == "o3" else [])], out)
             open(f"{out}/done", "w").close()
         self.made[key] = (out, below)
 

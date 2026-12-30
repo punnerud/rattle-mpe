@@ -82,6 +82,11 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
+          name: linux-arm64-trial-cross
+          path: ${{ runner.temp }}/exe/cross.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
           name: linux-arm64-trial-compiler
           path: |
             ${{ runner.temp }}/exe/native.tar.gz
@@ -110,6 +115,60 @@ jobs:
         run: |
           sudo sysctl -w kernel.core_pattern=core
           PROGRAM_SECONDS=300 sh run.sh built 3
+
+  # The same tests with the other two generators. Neither falls back to the baseline one, so that a function that
+  # one refuses is listed as a test that wasn't built.
+  levels:
+    name: the tests built with ${{ matrix.level }} (experimental)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [quick, o3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-trial-cross
+          path: ${{ runner.temp }}
+      - name: Build the programs
+        env:
+          LEVEL: ${{ matrix.level }}
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/cross.tar.gz" -C "$RUNNER_TEMP"
+          cd rattle
+          RATTLE=$RUNNER_TEMP/cross/bootstrap LINK=$RUNNER_TEMP/linker/link_linux_arm64 \
+            python3 -I tools/linux-arm64-trial/tests.py "$RUNNER_TEMP/work"
+          cp tools/linux-arm64-trial/run.sh "$RUNNER_TEMP/work/"
+          tar -czf "$RUNNER_TEMP/built-$LEVEL.tar.gz" -C "$RUNNER_TEMP/work" built run.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-trial-${{ matrix.level }}
+          path: ${{ runner.temp }}/built-${{ matrix.level }}.tar.gz
+          if-no-files-found: error
+
+  run-levels:
+    name: run the tests built with ${{ matrix.level }} (experimental)
+    needs: levels
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [quick, o3]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-trial-${{ matrix.level }}
+      - run: tar -xzf built-${{ matrix.level }}.tar.gz
+      - name: Run the programs
+        run: |
+          sudo sysctl -w kernel.core_pattern=core
+          PROGRAM_SECONDS=300 sh run.sh built
 
   # Two threads race on two words, millions of times: the ordered operations may show no outcome that no interleaving
   # explains, with LSE and with our loops, and the same shapes with plain loads and stores have to show some. After
