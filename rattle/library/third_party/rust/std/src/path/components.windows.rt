@@ -209,7 +209,7 @@ impl<'a> Component<'a> {
 impl Debug for Component<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match *self {
-            Component::Prefix(prefix) => f.debug_tuple("Prefix").field(&prefix.0).finish(),
+            Component::Prefix(prefix) => f.debug_tuple("Prefix").field(&prefix).finish(),
             Component::RootDir => f.write_str("RootDir"),
             Component::CurDir => f.write_str("CurDir"),
             Component::ParentDir => f.write_str("ParentDir"),
@@ -232,6 +232,13 @@ impl<'a> PrefixComponent<'a> {
     #[inline]
     pub fn as_os_str(self) -> RefOsStr<'a> {
         self.0
+    }
+}
+
+/// As Rust's derived `Debug` writes it.
+impl Debug for PrefixComponent<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PrefixComponent").field("raw", &self.0).field("parsed", &self.1).finish()
     }
 }
 

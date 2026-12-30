@@ -6,7 +6,7 @@ Some tests have an expectation of Windows' own (tests.py says which, and why); t
 apart. For each of them it also builds the same source with this machine's `rustc`, and shows what that prints and
 whether ours prints the same: an answer from outside.
 EXPERIMENTAL: nothing about Windows is verified."""
-import json, os, pathlib, subprocess, sys, tempfile
+import difflib, json, os, pathlib, subprocess, sys, tempfile
 
 def run(folder, test, program=None):
     """One run of a test's program in an empty folder; None if it did not end in two minutes."""
@@ -25,7 +25,11 @@ def judge(folder, test, done):
         return "not ended after two minutes"
     status = done.returncode % 2**32
     want = (folder / test["output"]).read_bytes() if "output" in test else b""
-    if status == test["status"] and done.stdout == want:
+    got = done.stdout
+    if "may_differ" in test:
+        expected_line, other_line = (line.encode() + b"\n" for line in test["may_differ"])
+        got = got.replace(other_line, expected_line)
+    if status == test["status"] and got == want:
         return None
     why = f"status {status:#x}, not {test['status']:#x}" if status != test["status"] else "other output"
     if done.stdout != want:
@@ -47,19 +51,16 @@ def ask_rust(folder, test, ours):
                                 str(folder / test["reference"])], cwd=scratch, capture_output=True, timeout=300)
         if built.returncode:
             text = f"== {name}: rustc does not build it\n{built.stderr.decode(errors='replace')[-800:]}"
-            return text + "-- ours\n" + ours.stdout.decode(errors="replace") if "probe" in test else text
+            return text + f"-- ours, status {ours.returncode % 2**32:#x}\n" + ours.stdout.decode(errors="replace")
         done = run(folder, test, program)
     if done is None or ours is None:
         return f"== {name}: Rust's program or ours did not end"
     theirs = done.stdout.decode(errors="replace").splitlines()
     mine = ours.stdout.decode(errors="replace").splitlines()
-    differ = [i for i in range(max(len(theirs), len(mine)))
-              if i >= len(theirs) or i >= len(mine) or theirs[i] != mine[i]]
     status = (done.returncode % 2**32, ours.returncode % 2**32)
+    difference = list(difflib.unified_diff(theirs, mine, "Rust", "ours", lineterm="", n=1))
     text = f"== {name}: status of Rust {status[0]:#x}, of ours {status[1]:#x}; {len(theirs)} and {len(mine)} lines, "
-    text += f"{len(differ)} differ\n"
-    for i in differ[:6]:
-        text += f"line {i + 1}\n  Rust {theirs[i:i + 1]}\n  ours {mine[i:i + 1]}\n"
+    text += f"{'the same' if not difference else 'different'}\n" + "".join(line[:600] + "\n" for line in difference[:120])
     return text
 
 
@@ -83,7 +84,8 @@ for test in tests:
     whys = [judge(folder, test, done) for done in runs]
     faults = [why for why in whys if why]
     if not faults:
-        if "windows" in test:
+        want = (folder / test["output"]).read_bytes() if "output" in test else b""
+        if "windows" in test and ("may_differ" not in test or any(done.stdout != want for done in runs)):
             own.append(f"{name}: {test['windows']}")
         else:
             passed.append(name)

@@ -24,6 +24,10 @@ SEPARATOR = "Windows' separator is a backslash, and `join` and `push` put it in 
 ABSOLUTE = "on Windows a path without a prefix, as \"/a\", is not absolute (std::path::Path::is_absolute)"
 WINDOWS = {
     "tests/library/forms:two_views": {"why": SEPARATOR},
+    "tests/library/io:descriptors": {"why": "Windows chooses the number of a new descriptor, a handle; the one just freed "
+                                     "is usually taken again (1000 of 1000 in one process), unless something else in the "
+                                     "process opened a handle in between (Rust's std has no std::os::fd there)",
+                                     "may_differ": ["the first was closed: true", "the first was closed: false"]},
     "tests/library/io:vectored": {"why": "a read of a pipe or a file into several buffers may stop after the first that "
                                   "holds bytes, as std's on Windows does (std::io::Read::read_vectored)"},
     "tests/library/net:options": {"why": "the time to live of a new socket is the system's, 128 on Windows (ttl gives "
@@ -160,6 +164,8 @@ def main():
             return entry | {"probe": True, "reference": f"{stem}.reference.rs"}
         if name in WINDOWS:
             own = folder / f"{name.split(':')[1]}.windows.out"
+            if "may_differ" in WINDOWS[name]:
+                entry |= {"may_differ": WINDOWS[name]["may_differ"], "windows": WINDOWS[name]["why"]}
             if "status" in WINDOWS[name]:
                 entry |= {"status": WINDOWS[name]["status"], "windows": WINDOWS[name]["why"]}
             if own.is_file():
