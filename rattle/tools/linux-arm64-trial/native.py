@@ -15,7 +15,9 @@ def main():
     rattle, link = os.environ["RATTLE"], os.environ["LINK"]
     crates, order, roots_of = {}, {}, {}
     for top in PROGRAMS:
+        # The tree has the proved encoder over the x86 one's files (build.sh), so no other assembler takes its place.
         listed = subprocess.run(["bash", f"{tree}/tools/arm64-port/M4.2/gen-crates.sh", tree, top], check=True,
+                                env={**os.environ, "RATTLE_TARGET": os.environ.get("RATTLE_TARGET", "aarch64-macos-proved")},
                                 capture_output=True, text=True).stdout
         names = []
         for line in listed.splitlines():
