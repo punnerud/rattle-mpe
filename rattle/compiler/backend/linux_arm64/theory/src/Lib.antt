@@ -1,19 +1,20 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- What the link puts in place of CFINV on a processor without it does to the model's state what CFINV does, but
--- for X18, the link's scratch register: that the code around keeps nothing in it isn't proved here. The two
--- branches, to it and back, change only the pc.
+-- What the link puts in place of CFINV on a processor without it. From memory, a branch there, three words and the
+-- branch back leave everything as CFINV does but X18, the link's scratch register (`replaced_step`). So a run of a
+-- program is matched by a run of the program with the replacements (`followed`), if each of its other steps is: that
+-- those words read no X18 and no byte of the changed code is `followed`'s premise, and isn't proved here.
 -- The model is the arm64 backend's (`../../arm64/model`). Nothing here is used by another crate.
 
 from Arm64.Decode use branch, decode, decode_more
 from Arm64.Richer use decode_richer, logical_constant, repeated
-from Arm64.Execute use Machine, execute, next_pc, wrap
+from Arm64.Execute use Machine, execute, next_pc, signed, wrap
 from Arm64.State use with_pc
-from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, not, true
 from std.Option use none, some
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- One word, as the processor runs it.
 pub step : (word : ℕ) → Machine → Machine
@@ -227,3 +228,220 @@ pub branch_moves_only : (distance : ℕ) (m : Machine)
           bytes = m.bytes;
         }
 branch_moves_only distance m = refl
+
+-- ## The whole of it, from memory
+
+pub word_at : (bytes : ℕ → ℕ) (at : ℕ) → ℕ
+word_at bytes at = bytes at + bytes (at + 1) * 256 + bytes (at + 2) * 65536 + bytes (at + 3) * 16777216
+
+-- The word at the pc, run.
+pub next : Machine → Machine
+next m = step (word_at m.bytes m.registers.pc) m
+
+-- `b`, `distance` words on.
+pub is_branch : (n : ℕ) → n < 2 ^ 26 → decode (0x14000000 + n) ≡ some (branch n)
+unfolding decode
+is_branch n is_small = grind_qf only is_small
+
+pub branches : (n : ℕ) → n < 2 ^ 26 → (m : Machine)
+    → step (0x14000000 + n) m ≡ execute (branch n) m
+unfolding step
+branches n is_small m = rw (is_branch n is_small) refl
+
+-- The link's replacement of a `cfinv` at `at`, `4 * k` bytes before the words that stand in for it.
+pub record IsReplaced (bytes : ℕ → ℕ) (at k : ℕ) : Type 0 where
+  pub reaches : k + 2 ≤ 2 ^ 25
+  pub fits : at + 4 * k + 16 < 2 ^ 64
+  pub there : word_at bytes at ≡ 0x14000000 + k
+  pub reads : word_at bytes (at + 4 * k) ≡ 0xD53B4212
+  pub flips : word_at bytes (at + 4 * k + 4) ≡ 0xD2630252
+  pub writes : word_at bytes (at + 4 * k + 4 + 4) ≡ 0xD51B4212
+  pub back : word_at bytes (at + 4 * k + 4 + 4 + 4) ≡ 0x14000000 + (2 ^ 26 - (k + 2))
+
+-- Five steps.
+pub detour : Machine → Machine
+detour m = next (next (next (next (next m))))
+
+pub forward : (at k : ℕ) → k + 2 ≤ 2 ^ 25 → at + 4 * k + 16 < 2 ^ 64
+    → wrap (at + signed 28 (4 * k)) ≡ at + 4 * k
+unfolding wrap signed
+forward at k reaches fits = grind_qf only (reaches, fits)
+
+pub backward : (at k : ℕ) → k + 2 ≤ 2 ^ 25 → at + 4 * k + 16 < 2 ^ 64
+    → wrap (wrap (wrap (wrap (at + 4 * k + 4) + 4) + 4) + signed 28 (4 * (2 ^ 26 - (k + 2)))) ≡ at + 4
+unfolding wrap signed
+backward at k reaches fits = grind_qf only (reaches, fits)
+
+pub small : (a : ℕ) → a < 2 ^ 64 → wrap a ≡ a
+unfolding wrap
+small a is_small = grind_qf only is_small
+
+pub short : (k : ℕ) → k + 2 ≤ 2 ^ 25 → k < 2 ^ 26
+short k reaches = grind_qf only reaches
+
+pub short_back : (k : ℕ) → k + 2 ≤ 2 ^ 25 → 2 ^ 26 - (k + 2) < 2 ^ 26
+short_back k reaches = grind_qf only reaches
+
+pub first_inside : (at k : ℕ) → at + 4 * k + 16 < 2 ^ 64 → at + 4 * k + 4 < 2 ^ 64
+first_inside at k fits = grind_qf only fits
+
+pub second_inside : (at k : ℕ) → at + 4 * k + 16 < 2 ^ 64 → at + 4 * k + 4 + 4 < 2 ^ 64
+second_inside at k fits = grind_qf only fits
+
+pub third_inside : (at k : ℕ) → at + 4 * k + 16 < 2 ^ 64 → at + 4 * k + 4 + 4 + 4 < 2 ^ 64
+third_inside at k fits = grind_qf only fits
+
+pub early : (at k : ℕ) → at + 4 * k + 16 < 2 ^ 64 → at + 4 < 2 ^ 64
+early at k fits = grind_qf only fits
+
+-- ## One step of the old program, as steps of the new
+
+pub runs : (count : ℕ) → Machine → Machine
+runs zero m = m
+runs (suc count) m = next (runs count m)
+
+-- The two agree in every register but X18, and in memory but where the code differs.
+pub record Same (differs : ℕ → Bool) (old new : Machine) : Type 0 where
+  pub same_x : (i : ℕ) → eqb i 18 ≡ false → old.registers.x i ≡ new.registers.x i
+  pub same_sp : old.registers.sp ≡ new.registers.sp
+  pub same_pc : old.registers.pc ≡ new.registers.pc
+  pub same_n : old.registers.n ≡ new.registers.n
+  pub same_z : old.registers.z ≡ new.registers.z
+  pub same_c : old.registers.c ≡ new.registers.c
+  pub same_v : old.registers.v ≡ new.registers.v
+  pub same_q : old.registers.q ≡ new.registers.q
+  pub same_bytes : (address : ℕ) → differs address ≡ false → old.bytes address ≡ new.bytes address
+
+-- What the five steps lead to.
+pub moved : (new : Machine) (at k : ℕ) → new.registers.pc ≡ at → IsReplaced new.bytes at k → Machine
+moved new at k is_at replaced =
+    execute (branch (2 ^ 26 - (k + 2)))
+      (three (start new.registers.x new.registers.sp (at + 4 * k) new.registers.n new.registers.z
+                new.registers.c new.registers.v new.registers.q new.bytes))
+
+pub detoured : (new : Machine) (at k : ℕ) → (is_at : new.registers.pc ≡ at)
+    → (replaced : IsReplaced new.bytes at k) → runs 5 new ≡ moved new at k is_at replaced
+unfolding runs next moved three start step decode decode_more decode_richer logical_constant repeated
+detoured new at k is_at replaced =
+    let s1 = start new.registers.x new.registers.sp (at + 4 * k) new.registers.n new.registers.z
+          new.registers.c new.registers.v new.registers.q new.bytes in
+    let s2 = step 0xD53B4212 s1 in
+    let s3 = step 0xD2630252 s2 in
+    let s4 = step 0xD51B4212 s3 in
+    let b = 2 ^ 26 - (k + 2) in
+    let first : next new ≡ s1 =
+          ap (λ w. step w new) (ap (word_at new.bytes) is_at ∙ replaced.there)
+          ∙ branches k (short k replaced.reaches) new
+          ∙ ap (λ to. record {
+                  registers = with_pc to new.registers;
+                  bytes = new.bytes;
+                }) (ap (λ from. wrap (from + signed 28 (4 * k))) is_at
+                    ∙ forward at k replaced.reaches replaced.fits) in
+    let second : next s1 ≡ s2 = ap (λ w. step w s1) replaced.reads in
+    let third : next s2 ≡ s3 =
+          ap (λ w. step w s2)
+            (ap (word_at new.bytes) (small (at + 4 * k + 4) (first_inside at k replaced.fits))
+             ∙ replaced.flips) in
+    let fourth : next s3 ≡ s4 =
+          ap (λ w. step w s3)
+            (ap (word_at new.bytes)
+               (ap (λ a. wrap (a + 4)) (small (at + 4 * k + 4) (first_inside at k replaced.fits))
+                ∙ small (at + 4 * k + 4 + 4) (second_inside at k replaced.fits))
+             ∙ replaced.writes) in
+    let fifth : next s4 ≡ execute (branch b) s4 =
+          ap (λ w. step w s4)
+            (ap (word_at new.bytes)
+               (ap (λ a. wrap (wrap (a + 4) + 4))
+                  (small (at + 4 * k + 4) (first_inside at k replaced.fits))
+                ∙ ap (λ a. wrap (a + 4)) (small (at + 4 * k + 4 + 4) (second_inside at k replaced.fits))
+                ∙ small (at + 4 * k + 4 + 4 + 4) (third_inside at k replaced.fits))
+             ∙ replaced.back)
+          ∙ branches b (short_back k replaced.reaches) s4 in
+    ap (λ m. next (next (next (next m)))) first
+    ∙ ap (λ m. next (next (next m))) second
+    ∙ ap (λ m. next (next m)) third
+    ∙ ap next fourth
+    ∙ fifth
+
+pub is_stepped : (old : Machine) (at : ℕ) → old.registers.pc ≡ at → word_at old.bytes at ≡ 0xD500401F
+    → next old ≡ one old
+unfolding next one
+is_stepped old at old_at is_cfinv = ap (λ w. step w old) (ap (word_at old.bytes) old_at ∙ is_cfinv)
+
+pub related : (differs : ℕ → Bool) (old new : Machine) (at k : ℕ) → (old_at : old.registers.pc ≡ at)
+    → (replaced : IsReplaced new.bytes at k) → (same : Same differs old new)
+    → Same differs (one old) (moved new at k (sym same.same_pc ∙ old_at) replaced)
+unfolding moved one step decode decode_more three decode_richer start
+related differs old new at k old_at replaced same =
+    let x = new.registers.x in
+    let sp = new.registers.sp in
+    let n = new.registers.n in
+    let z = new.registers.z in
+    let c = new.registers.c in
+    let v = new.registers.v in
+    let q = new.registers.q in
+    let bytes = new.bytes in
+    let pc = at + 4 * k in
+    record {
+      same_x = λ i other.
+        same.same_x i other
+        ∙ sym (ap (λ t. cond t ((three (start x sp pc n z c v q bytes)).registers.x 18) (x i)) other)
+        ∙ sym (same_x x sp pc n z c v q bytes i);
+      same_sp = same.same_sp ∙ sym (same_sp x sp pc n z c v q bytes);
+      same_pc =
+        ap (λ a. wrap (a + 4)) old_at ∙ small (at + 4) (early at k replaced.fits)
+        ∙ sym (backward at k replaced.reaches replaced.fits)
+        ∙ ap (λ a. wrap (a + signed 28 (4 * (2 ^ 26 - (k + 2))))) (sym (three_on x sp pc n z c v q bytes));
+      same_n = same.same_n ∙ sym (same_n x sp pc n z c v q bytes);
+      same_z = same.same_z ∙ sym (same_z x sp pc n z c v q bytes);
+      same_c = ap not same.same_c ∙ sym (same_c x sp pc n z c v q bytes);
+      same_v = same.same_v ∙ sym (same_v x sp pc n z c v q bytes);
+      same_q = same.same_q ∙ sym (same_q x sp pc n z c v q bytes);
+      same_bytes = λ address alike.
+        same.same_bytes address alike
+        ∙ sym (ap (λ memory. memory address) (same_bytes x sp pc n z c v q bytes));
+    }
+
+pub replaced_step : (differs : ℕ → Bool) (old new : Machine) (at k : ℕ)
+    → old.registers.pc ≡ at → word_at old.bytes at ≡ 0xD500401F → IsReplaced new.bytes at k
+    → Same differs old new → Same differs (next old) (runs 5 new)
+replaced_step differs old new at k old_at is_cfinv replaced same =
+    let is_at = sym same.same_pc ∙ old_at in
+    subst⁻¹ (λ a. Same differs a (runs 5 new)) (is_stepped old at old_at is_cfinv)
+      (subst⁻¹ (Same differs (one old)) (detoured new at k is_at replaced)
+         (related differs old new at k old_at replaced same))
+
+-- ## Any number of steps
+
+-- Steps one after another are their number together.
+pub add_zero : (first : ℕ) → first + 0 ≡ first
+add_zero first = omega
+
+pub add_suc : (first second : ℕ) → first + suc second ≡ suc (first + second)
+add_suc first second = omega
+
+pub added : (first second : ℕ) (m : Machine) → runs second (runs first m) ≡ runs (first + second) m
+unfolding runs
+added first zero m = sym (ap (λ c. runs c m) (add_zero first))
+added first (suc second) m =
+    ap next (added first second m) ∙ sym (ap (λ c. runs c m) (add_suc first second))
+
+pub record IsRunOf (differs : ℕ → Bool) (old new : Machine) : Type 0 where
+  pub count : ℕ
+  pub same : Same differs old (runs count new)
+
+
+-- Each step of the old program from where it gets is some steps of the new one: `replaced_step` gives that at a
+-- replaced word. At any other it is a premise: that word reads no X18 and no byte of the changed code.
+pub followed : (differs : ℕ → Bool) (old new : Machine) → Same differs old new
+    → ((i : ℕ) (now : Machine) → Same differs (runs i old) now → IsRunOf differs (next (runs i old)) now)
+    → (count : ℕ) → IsRunOf differs (runs count old) new
+unfolding runs
+followed differs old new same each zero = record { count = 0; same = same }
+followed differs old new same each (suc count) =
+    let before = followed differs old new same each count in
+    let after = each count (runs before.count new) before.same in
+    record {
+      count = before.count + after.count;
+      same = subst (Same differs (runs (suc count) old)) (added before.count after.count new) after.same;
+    }
