@@ -1,0 +1,229 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the link puts in place of CFINV on a processor without it does to the model's state what CFINV does, but
+-- for X18, the link's scratch register: that the code around keeps nothing in it isn't proved here. The two
+-- branches, to it and back, change only the pc.
+-- The model is the arm64 backend's (`../../arm64/model`). Nothing here is used by another crate.
+
+from Arm64.Decode use branch, decode, decode_more
+from Arm64.Richer use decode_richer, logical_constant, repeated
+from Arm64.Execute use Machine, execute, next_pc, wrap
+from Arm64.State use with_pc
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+-- One word, as the processor runs it.
+pub step : (word : ℕ) → Machine → Machine
+step word m = elim (decode word) [ none ↦ m | some i ↦ execute i m ]
+
+-- `cfinv`
+pub one : Machine → Machine
+one m = step 0xD500401F m
+
+-- `mrs x18, nzcv; eor x18, x18, #1 << 29; msr nzcv, x18`, the linker's `CARRY_INVERTED`.
+pub three : Machine → Machine
+three m = step 0xD51B4212 (step 0xD2630252 (step 0xD53B4212 m))
+
+pub start : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ) → Machine
+start x sp pc n z c v q bytes = record {
+  registers = record { x = x; sp = sp; pc = pc; n = n; z = z; c = c; v = v; q = q };
+  bytes = bytes;
+}
+
+pub twice : (b : Bool) (a other y : ℕ) → cond b a (cond b other y) ≡ cond b a y
+twice false a other y = refl
+twice true a other y = refl
+
+pub same_n : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ)
+    → (three (start x sp pc n z c v q bytes)).registers.n ≡ (one (start x sp pc n z c v q bytes)).registers.n
+unfolding three one step start decode decode_more decode_richer logical_constant repeated
+same_n x sp pc false false false false q bytes = refl
+same_n x sp pc false false false true q bytes = refl
+same_n x sp pc false false true false q bytes = refl
+same_n x sp pc false false true true q bytes = refl
+same_n x sp pc false true false false q bytes = refl
+same_n x sp pc false true false true q bytes = refl
+same_n x sp pc false true true false q bytes = refl
+same_n x sp pc false true true true q bytes = refl
+same_n x sp pc true false false false q bytes = refl
+same_n x sp pc true false false true q bytes = refl
+same_n x sp pc true false true false q bytes = refl
+same_n x sp pc true false true true q bytes = refl
+same_n x sp pc true true false false q bytes = refl
+same_n x sp pc true true false true q bytes = refl
+same_n x sp pc true true true false q bytes = refl
+same_n x sp pc true true true true q bytes = refl
+
+pub same_z : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ)
+    → (three (start x sp pc n z c v q bytes)).registers.z ≡ (one (start x sp pc n z c v q bytes)).registers.z
+unfolding three one step start decode decode_more decode_richer logical_constant repeated
+same_z x sp pc false false false false q bytes = refl
+same_z x sp pc false false false true q bytes = refl
+same_z x sp pc false false true false q bytes = refl
+same_z x sp pc false false true true q bytes = refl
+same_z x sp pc false true false false q bytes = refl
+same_z x sp pc false true false true q bytes = refl
+same_z x sp pc false true true false q bytes = refl
+same_z x sp pc false true true true q bytes = refl
+same_z x sp pc true false false false q bytes = refl
+same_z x sp pc true false false true q bytes = refl
+same_z x sp pc true false true false q bytes = refl
+same_z x sp pc true false true true q bytes = refl
+same_z x sp pc true true false false q bytes = refl
+same_z x sp pc true true false true q bytes = refl
+same_z x sp pc true true true false q bytes = refl
+same_z x sp pc true true true true q bytes = refl
+
+pub same_c : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ)
+    → (three (start x sp pc n z c v q bytes)).registers.c ≡ (one (start x sp pc n z c v q bytes)).registers.c
+unfolding three one step start decode decode_more decode_richer logical_constant repeated
+same_c x sp pc false false false false q bytes = refl
+same_c x sp pc false false false true q bytes = refl
+same_c x sp pc false false true false q bytes = refl
+same_c x sp pc false false true true q bytes = refl
+same_c x sp pc false true false false q bytes = refl
+same_c x sp pc false true false true q bytes = refl
+same_c x sp pc false true true false q bytes = refl
+same_c x sp pc false true true true q bytes = refl
+same_c x sp pc true false false false q bytes = refl
+same_c x sp pc true false false true q bytes = refl
+same_c x sp pc true false true false q bytes = refl
+same_c x sp pc true false true true q bytes = refl
+same_c x sp pc true true false false q bytes = refl
+same_c x sp pc true true false true q bytes = refl
+same_c x sp pc true true true false q bytes = refl
+same_c x sp pc true true true true q bytes = refl
+
+pub same_v : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ)
+    → (three (start x sp pc n z c v q bytes)).registers.v ≡ (one (start x sp pc n z c v q bytes)).registers.v
+unfolding three one step start decode decode_more decode_richer logical_constant repeated
+same_v x sp pc false false false false q bytes = refl
+same_v x sp pc false false false true q bytes = refl
+same_v x sp pc false false true false q bytes = refl
+same_v x sp pc false false true true q bytes = refl
+same_v x sp pc false true false false q bytes = refl
+same_v x sp pc false true false true q bytes = refl
+same_v x sp pc false true true false q bytes = refl
+same_v x sp pc false true true true q bytes = refl
+same_v x sp pc true false false false q bytes = refl
+same_v x sp pc true false false true q bytes = refl
+same_v x sp pc true false true false q bytes = refl
+same_v x sp pc true false true true q bytes = refl
+same_v x sp pc true true false false q bytes = refl
+same_v x sp pc true true false true q bytes = refl
+same_v x sp pc true true true false q bytes = refl
+same_v x sp pc true true true true q bytes = refl
+
+pub same_sp : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ)
+    → (three (start x sp pc n z c v q bytes)).registers.sp ≡ (one (start x sp pc n z c v q bytes)).registers.sp
+unfolding three one step start decode decode_more decode_richer logical_constant repeated
+same_sp x sp pc false false false false q bytes = refl
+same_sp x sp pc false false false true q bytes = refl
+same_sp x sp pc false false true false q bytes = refl
+same_sp x sp pc false false true true q bytes = refl
+same_sp x sp pc false true false false q bytes = refl
+same_sp x sp pc false true false true q bytes = refl
+same_sp x sp pc false true true false q bytes = refl
+same_sp x sp pc false true true true q bytes = refl
+same_sp x sp pc true false false false q bytes = refl
+same_sp x sp pc true false false true q bytes = refl
+same_sp x sp pc true false true false q bytes = refl
+same_sp x sp pc true false true true q bytes = refl
+same_sp x sp pc true true false false q bytes = refl
+same_sp x sp pc true true false true q bytes = refl
+same_sp x sp pc true true true false q bytes = refl
+same_sp x sp pc true true true true q bytes = refl
+
+pub same_q : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ)
+    → (three (start x sp pc n z c v q bytes)).registers.q ≡ (one (start x sp pc n z c v q bytes)).registers.q
+unfolding three one step start decode decode_more decode_richer logical_constant repeated
+same_q x sp pc false false false false q bytes = refl
+same_q x sp pc false false false true q bytes = refl
+same_q x sp pc false false true false q bytes = refl
+same_q x sp pc false false true true q bytes = refl
+same_q x sp pc false true false false q bytes = refl
+same_q x sp pc false true false true q bytes = refl
+same_q x sp pc false true true false q bytes = refl
+same_q x sp pc false true true true q bytes = refl
+same_q x sp pc true false false false q bytes = refl
+same_q x sp pc true false false true q bytes = refl
+same_q x sp pc true false true false q bytes = refl
+same_q x sp pc true false true true q bytes = refl
+same_q x sp pc true true false false q bytes = refl
+same_q x sp pc true true false true q bytes = refl
+same_q x sp pc true true true false q bytes = refl
+same_q x sp pc true true true true q bytes = refl
+
+pub same_bytes : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ)
+    → (three (start x sp pc n z c v q bytes)).bytes ≡ (one (start x sp pc n z c v q bytes)).bytes
+unfolding three one step start decode decode_more decode_richer logical_constant repeated
+same_bytes x sp pc false false false false q bytes = refl
+same_bytes x sp pc false false false true q bytes = refl
+same_bytes x sp pc false false true false q bytes = refl
+same_bytes x sp pc false false true true q bytes = refl
+same_bytes x sp pc false true false false q bytes = refl
+same_bytes x sp pc false true false true q bytes = refl
+same_bytes x sp pc false true true false q bytes = refl
+same_bytes x sp pc false true true true q bytes = refl
+same_bytes x sp pc true false false false q bytes = refl
+same_bytes x sp pc true false false true q bytes = refl
+same_bytes x sp pc true false true false q bytes = refl
+same_bytes x sp pc true false true true q bytes = refl
+same_bytes x sp pc true true false false q bytes = refl
+same_bytes x sp pc true true false true q bytes = refl
+same_bytes x sp pc true true true false q bytes = refl
+same_bytes x sp pc true true true true q bytes = refl
+
+pub three_on : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ)
+    → (three (start x sp pc n z c v q bytes)).registers.pc ≡ wrap (wrap (wrap (pc + 4) + 4) + 4)
+unfolding three one step start decode decode_more decode_richer logical_constant repeated
+three_on x sp pc false false false false q bytes = refl
+three_on x sp pc false false false true q bytes = refl
+three_on x sp pc false false true false q bytes = refl
+three_on x sp pc false false true true q bytes = refl
+three_on x sp pc false true false false q bytes = refl
+three_on x sp pc false true false true q bytes = refl
+three_on x sp pc false true true false q bytes = refl
+three_on x sp pc false true true true q bytes = refl
+three_on x sp pc true false false false q bytes = refl
+three_on x sp pc true false false true q bytes = refl
+three_on x sp pc true false true false q bytes = refl
+three_on x sp pc true false true true q bytes = refl
+three_on x sp pc true true false false q bytes = refl
+three_on x sp pc true true false true q bytes = refl
+three_on x sp pc true true true false q bytes = refl
+three_on x sp pc true true true true q bytes = refl
+
+-- Every register but X18 is what CFINV leaves.
+pub same_x : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ) (i : ℕ)
+    → (three (start x sp pc n z c v q bytes)).registers.x i
+      ≡ cond (eqb i 18) ((three (start x sp pc n z c v q bytes)).registers.x 18) ((one (start x sp pc n z c v q bytes)).registers.x i)
+unfolding three one step start decode decode_more decode_richer logical_constant repeated
+same_x x sp pc false false false false q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc false false false true q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc false false true false q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc false false true true q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc false true false false q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc false true false true q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc false true true false q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc false true true true q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc true false false false q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc true false false true q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc true false true false q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc true false true true q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc true true false false q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc true true false true q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc true true true false q bytes i = twice (eqb i 18) _ _ (x i)
+same_x x sp pc true true true true q bytes i = twice (eqb i 18) _ _ (x i)
+
+-- The branch there and the branch back.
+pub branch_moves_only : (distance : ℕ) (m : Machine)
+    → execute (branch distance) m
+      ≡ record {
+          registers = with_pc (next_pc (branch distance) m.registers) m.registers;
+          bytes = m.bytes;
+        }
+branch_moves_only distance m = refl
