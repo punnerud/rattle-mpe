@@ -32,7 +32,7 @@ mod terms;
 mod update;
 
 pub use crate::body::decimal::nearest_float;
-pub use crate::collect::options::{BuildTarget, Extension};
+pub use crate::collect::options::{BuildTarget, Extension, Processor, System};
 pub use crate::definitions::crowded::impl_around;
 pub use crate::definitions::members::Method;
 pub use crate::definitions::supertraits::implied_traits;

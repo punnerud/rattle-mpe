@@ -5,7 +5,7 @@
 
 use driver::{Session, Tests};
 use limits::{CompilationConfig, EffortConfig};
-use resolve::BuildTarget;
+use resolve::{BuildTarget, System};
 use runtime::RuntimeConfig;
 
 pub const USAGE: &str = "\
@@ -611,6 +611,17 @@ impl<'a> Arguments<'a> {
 
     /// Only a step that writes code needs the assembler. The others serve any target.
     fn check_target(&self) -> Result<(), String> {
+        // No verdict says anything about a target that is only experimental.
+        let is_experimental = matches!(self.target.system(), System::Windows)
+            || matches!(self.target, BuildTarget::Arm64Linux);
+        if is_experimental
+            && matches!(self.step, Step::Build | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict)
+        {
+            return Err(format!(
+                "error: `{}` is experimental: it has no proofs and no `build`",
+                self.target.name()
+            ));
+        }
         if writes_code(self.step, self.writes_mir) && !Session::can_encode(self.target) {
             return Err(format!(
                 "error: this compiler's assembler can't write code for `{}`",

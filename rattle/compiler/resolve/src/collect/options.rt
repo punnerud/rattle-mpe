@@ -163,12 +163,31 @@ impl CrateSettings {
     }
 }
 
-/// A processor and an operating system.
+/// The processor of a target: what the assembler, the generators and the words of instructions follow.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Processor {
+    X64,
+    Arm64,
+}
+
+/// The operating system of a target: what the names of calls, the runtime, the file format and the linker follow.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    Linux,
+    Macos,
+    Windows,
+}
+
+/// A processor and an operating system: the pairs that there are. Interfaces record them in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BuildTarget {
     X64Linux,
     /// Apple silicon, with macOS.
     Arm64Macos,
+    /// Experimental: nothing about Windows is verified.
+    X64Windows,
+    /// Experimental.
+    Arm64Linux,
 }
 
 impl BuildTarget {
@@ -176,6 +195,8 @@ impl BuildTarget {
         match name {
             "x86_64-linux" => Some(BuildTarget::X64Linux),
             "aarch64-macos" => Some(BuildTarget::Arm64Macos),
+            "x86_64-windows" => Some(BuildTarget::X64Windows),
+            "aarch64-linux" => Some(BuildTarget::Arm64Linux),
             _ => None,
         }
     }
@@ -184,30 +205,49 @@ impl BuildTarget {
         match self {
             BuildTarget::X64Linux => "x86_64-linux",
             BuildTarget::Arm64Macos => "aarch64-macos",
+            BuildTarget::X64Windows => "x86_64-windows",
+            BuildTarget::Arm64Linux => "aarch64-linux",
+        }
+    }
+
+    pub fn processor(self) -> Processor {
+        match self {
+            BuildTarget::X64Linux | BuildTarget::X64Windows => Processor::X64,
+            BuildTarget::Arm64Macos | BuildTarget::Arm64Linux => Processor::Arm64,
+        }
+    }
+
+    pub fn system(self) -> System {
+        match self {
+            BuildTarget::X64Linux | BuildTarget::Arm64Linux => System::Linux,
+            BuildTarget::Arm64Macos => System::Macos,
+            BuildTarget::X64Windows => System::Windows,
         }
     }
 
     /// What `cfg(target_arch = "..")` holds for.
     pub fn arch(self) -> &'static str {
-        match self {
-            BuildTarget::X64Linux => "x86_64",
-            BuildTarget::Arm64Macos => "aarch64",
+        match self.processor() {
+            Processor::X64 => "x86_64",
+            Processor::Arm64 => "aarch64",
         }
     }
 
     /// What `cfg(target_os = "..")` holds for.
     pub fn os(self) -> &'static str {
-        match self {
-            BuildTarget::X64Linux => "linux",
-            BuildTarget::Arm64Macos => "macos",
+        match self.system() {
+            System::Linux => "linux",
+            System::Macos => "macos",
+            System::Windows => "windows",
         }
     }
 
     /// What `cfg(target_vendor = "..")` holds for.
     pub fn vendor(self) -> &'static str {
-        match self {
-            BuildTarget::X64Linux => "unknown",
-            BuildTarget::Arm64Macos => "apple",
+        match self.system() {
+            System::Linux => "unknown",
+            System::Macos => "apple",
+            System::Windows => "pc",
         }
     }
 }
@@ -450,6 +490,8 @@ impl Encode for BuildTarget {
         match self {
             BuildTarget::X64Linux => 0u8.encode(out),
             BuildTarget::Arm64Macos => 1u8.encode(out),
+            BuildTarget::X64Windows => 2u8.encode(out),
+            BuildTarget::Arm64Linux => 3u8.encode(out),
         }
     }
 
@@ -458,6 +500,8 @@ impl Encode for BuildTarget {
         match u8::decode(input)? {
             0 => Ok(BuildTarget::X64Linux),
             1 => Ok(BuildTarget::Arm64Macos),
+            2 => Ok(BuildTarget::X64Windows),
+            3 => Ok(BuildTarget::Arm64Linux),
             _ => Err(input.error(DecodeErrorKind::InvalidValue)),
         }
     }
