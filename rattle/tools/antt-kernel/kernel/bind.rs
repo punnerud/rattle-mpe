@@ -47,7 +47,10 @@ fn explore(m: &mut M, g: &G, cx: T, root: T) -> Vec<T> {
             near[advice::native::source(&m.adv)],
             advice::native::way(&m.adv),
         );
-        assert!(!is_none(t));
+        // (changed for Rattle: the original's `assert!` panics on some inputs, and its door catches it)
+        if is_none(t) {
+            store::catch::unwind(store::catch::BROKE);
+        }
         near.push(t);
     }
     near

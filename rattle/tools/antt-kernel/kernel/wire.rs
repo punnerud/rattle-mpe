@@ -83,11 +83,20 @@ pub fn uint(b: &[u8], pos: &mut usize) -> u64 {
     let mut x = byte(b, pos) as u64;
     let (mut sum, mut scale) = (0u64, 1u64);
     while x >= 128 {
-        sum += (x - 128) * scale;
-        scale *= 128;
+        sum = grown(sum, x - 128, scale);
+        scale = grown(0, scale, 128);
         x = byte(b, pos) as u64;
     }
-    sum + x * scale
+    grown(sum, x, scale)
+}
+
+/// Changed for Rattle: `sum + x * scale`, refusing where the original's overflow check panics.
+#[inline(always)]
+fn grown(sum: u64, x: u64, scale: u64) -> u64 {
+    match x.checked_mul(scale).and_then(|p| sum.checked_add(p)) {
+        Some(n) => n,
+        None => store::catch::unwind(store::catch::BROKE),
+    }
 }
 
 fn skip_uint(b: &[u8], pos: &mut usize) {
