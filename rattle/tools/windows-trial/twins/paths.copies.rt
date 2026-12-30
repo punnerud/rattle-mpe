@@ -1,6 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
-// A twin of tests/library/paths/copies for x86_64-windows: without the mode, the link and `/dev/null`.
+// A twin of tests/library/paths/copies for x86_64-windows: without the mode, the link and `/dev/null`. A copy of a file onto itself is an error there, in Rust's std too, so only that is printed.
 
 #![dialect(Rust)]
 
@@ -23,7 +23,7 @@ fn regular() -> io::Result<()> {
 
     File::create("sparse")?.set_len(1 << 20)?;
     println!("{} {}", fs::copy("sparse", "target")?, fs::read("target")?.iter().all(|byte| *byte == 0));
-    println!("{}", fs::copy("target", "target")?);
+    println!("{}", fs::copy("target", "target").is_err());
     Ok(())
 }
 
