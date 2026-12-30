@@ -166,7 +166,7 @@ class Builder:
     def keep(self, folder, attributes, program):
         """What run.sh needs of one test."""
         name = attributes["name"]
-        ident = folder.removeprefix("tests/").replace("/", "-")
+        ident = folder.removeprefix("tests/").removeprefix("tools/linux-arm64-trial/").replace("/", "-")
         ident = ident if ident.rsplit("-", 1)[-1] == name else f"{ident}-{name}"
         at = f"{self.work}/built/{ident}"
         os.makedirs(f"{self.work}/built", exist_ok=True)
@@ -197,6 +197,7 @@ def main():
     builder = Builder(work)
     os.makedirs(work, exist_ok=True)
     folders = sorted(os.path.relpath(root, TOP) for root, _, files in os.walk(f"{TOP}/tests") if "BUILD.bazel" in files)
+    folders.append("tools/linux-arm64-trial/programs")
     for library in LIBRARIES:
         builder.dependency(f"library/{library}", library)
     tests = []

@@ -3,14 +3,22 @@
 
 //! **Experimental. No theorem covers this module.**
 //!
-//! The A64 assembler is written for Apple's processors and uses CFINV (FEAT_FlagM) and AXFLAG with RMIF
-//! (FEAT_FlagM2). The Cortex-A76 of a Raspberry Pi 5 and the Neoverse N1 don't have them. For this target the link
-//! puts a branch in each one's place, to words of ARMv8.0 at the routine's end that do the same and branch back.
-//! They use x18, which the assembler never does and Linux leaves to programs. So the Mac's words don't change.
+//! The A64 assembler is written for Apple's processors. The link changes what it wrote where a Linux machine's
+//! processor may lack an instruction, so the Mac's words don't change. Each such instruction gets a branch in its
+//! place, to words at the routine's end that branch back.
 //!
-//! The first routine also ends with a line of text, rather than SIGILL, on a processor without LSE atomics.
+//! CFINV (FEAT_FlagM) and AXFLAG with RMIF (FEAT_FlagM2) get words of ARMv8.0, always: the Cortex-A72 and A76 of a
+//! Raspberry Pi 4 and 5 and the Neoverse N1 lack them.
+//!
+//! SWPAL, LDADDAL and CASAL (FEAT_LSE, ARMv8.1) stay where the processor has them: a byte that the program's start
+//! sets from AT_HWCAP says so, as for GCC's outline atomics. Otherwise a loop of LDAXR and STLXR does the same, with
+//! no other load or store between the two, and DMB ISH after it, as Linux has it: x86-64's locked instructions,
+//! which these stand for, are full barriers. The test is an ADRP, an ADD, a load and a CBZ before each one.
+//!
+//! x18 is the scratch register: the assembler never uses it, and Linux leaves it to programs.
 
-use object::{Code, Contents, Definition, Object, Symbol};
+use base::{ItemId, Name};
+use object::{Code, Contents, Declaration, Definition, Field, Object, Relocation, Symbol};
 
 /// `cfinv`
 const CFINV: u32 = 0xD500_401F;
@@ -19,6 +27,42 @@ const AXFLAG: u32 = 0xD500_405F;
 const RMIF: u32 = 0xBA00_0609;
 const NOP: u32 = 0xD503_201F;
 const B: u32 = 0x1400_0000;
+
+/// The fields of the three LSE instructions that say which it is, with acquire and release. The top two bits are
+/// the size, and the low 20 the registers.
+const LSE_MASK: u32 = 0x3FE0_FC00;
+const SWPAL: u32 = 0x38E0_8000;
+const LDADDAL: u32 = 0x38E0_0000;
+const CASAL: u32 = 0x08E0_FC00;
+
+const LDAXR: u32 = 0x085F_FC00;
+const STLXR: u32 = 0x0800_FC00;
+const ADD_W: u32 = 0x0B00_0000;
+const ADD_X: u32 = 0x8B00_0000;
+const SUB_W: u32 = 0x4B00_0000;
+const SUB_X: u32 = 0xCB00_0000;
+const CMP_BYTE: u32 = 0x6B20_001F;
+const CMP_HALF: u32 = 0x6B20_201F;
+const CMP_W: u32 = 0x6B00_001F;
+const CMP_X: u32 = 0xEB00_001F;
+/// `b.ne` four words on.
+const UNLESS_EQUAL: u32 = 0x5400_0081;
+/// `cbnz w18` two and four words back.
+const AGAIN_2: u32 = 0x35FF_FFD2;
+const AGAIN_3: u32 = 0x35FF_FFB2;
+const AGAIN_4: u32 = 0x35FF_FF92;
+/// `b` three words on.
+const OVER_FAILURE: u32 = 0x1400_0003;
+const CLREX: u32 = 0xD503_3F5F;
+const DMB_ISH: u32 = 0xD503_3BBF;
+/// `mov xd, x18`, without d.
+const FROM_X18: u32 = 0xAA12_03E0;
+/// `adrp x18, flag; add x18, x18, :lo12:flag`, which a relocation fills in, then `ldrb w18, [x18]`.
+const ADRP_X18: u32 = 0x9000_0012;
+const ADD_X18: u32 = 0x9100_0252;
+const LOAD_FLAG: u32 = 0x3940_0252;
+/// `cbz w18` to the words after the LSE instruction and its branch back.
+const WITHOUT_LSE: u32 = 0x3400_0072;
 
 /// `mrs x18, nzcv; eor x18, x18, #1 << 29; msr nzcv, x18`: inverts C.
 const CARRY_INVERTED: [u32; 3] = [
@@ -31,16 +75,13 @@ const FLOAT_FLAGS: [u32; 6] = [
     0x5400_0086, 0xD53B_4212, 0x9263_0652, 0x1400_0002, 0xD2BA_0012, 0xD51B_4212,
 ];
 
-/// Reads AT_HWCAP off the stack that Linux starts a program with. Without LSE atomics (bit 8) it writes why to
-/// standard error and exits with 1. It changes x9 to x11 only.
-const NEEDS_LSE: [u32; 47] = [
-    0x9100_03E9, 0xF940_012A, 0x8B0A_0D29, 0x9100_4129, 0xF840_852A, 0xB5FF_FFEA, 0xA8C1_2D2A, 0xB400_008A,
-    0xF100_415F, 0x54FF_FFA1, 0x3740_04AB, 0xD280_0040, 0x1000_00E1, 0xD280_0DA2, 0xD280_0808, 0xD400_0001,
-    0xD280_0020, 0xD280_0BC8, 0xD400_0001, 0x6F72_7265, 0x7420_3A72, 0x2073_6968, 0x676F_7270, 0x206D_6172,
-    0x6465_656E, 0x6E61_2073, 0x6D72_6120, 0x7020_3436, 0x6563_6F72, 0x726F_7373, 0x7469_7720, 0x534C_2068,
-    0x7461_2045, 0x6369_6D6F, 0x4128_2073, 0x3876_4D52, 0x2C29_312E, 0x6375_7320, 0x7361_2068, 0x5220_6120,
-    0x6270_7361, 0x7972_7265, 0x2069_5020, 0x2073_2735, 0x6E20_726F, 0x7265_7765, 0x0000_000A,
+/// Reads AT_HWCAP off the stack that Linux starts a program with, and sets the flag if it has LSE atomics (bit 8).
+/// The ADRP and ADD at words 11 and 12 take the flag's address. It changes x9 to x11 only.
+const START: [u32; 15] = [
+    0x9100_03E9, 0xF940_012A, 0x8B0A_0D29, 0x9100_4129, 0xF840_852A, 0xB5FF_FFEA, 0xA8C1_2D2A, 0xB400_010A,
+    0xF100_415F, 0x54FF_FFA1, 0x3640_00AB, 0x9000_0009, 0x9100_0129, 0x5280_002A, 0x3900_012A,
 ];
+const START_ADRP: usize = 11;
 
 fn word_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
@@ -85,27 +126,99 @@ fn can_move(word: u32) -> bool {
         && word & 0x3B00_0000 != 0x1800_0000
 }
 
-/// The routine for a processor without FlagM, and with the check of the processor if the program starts here.
-/// `None` if it needs no change.
-fn changed(code: &Code, starts: bool) -> Result<Option<Code>, ()> {
+fn is_lse(word: u32) -> bool {
+    let kind = word & LSE_MASK;
+    kind == SWPAL || kind == LDADDAL || kind == CASAL
+}
+
+/// Appends what stands for the LSE instruction `word` where the processor has no LSE, and returns from it.
+fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize) -> Result<(), ()> {
+    let (kind, size) = (word & LSE_MASK, word >> 30);
+    let (rs, rn, rt) = (word >> 16 & 31, word >> 5 & 31, word & 31);
+    let load = LDAXR | size << 30 | rn << 5;
+    let store = STLXR | size << 30 | 18 << 16 | rn << 5;
+    let wide = size == 3;
+    if rs == 18 || rn == 18 || rt == 18 {
+        return Err(());
+    }
+    if kind == SWPAL {
+        // The old value goes to rt, which the store must still find unchanged if it is rs or rn too.
+        if rt == rs || rt == rn {
+            return Err(());
+        }
+        add_words(bytes, &[load | rt, store | rs, AGAIN_2, DMB_ISH]);
+    } else if kind == LDADDAL {
+        if rt == rs || rt == rn {
+            return Err(());
+        }
+        // rt holds the sum for the store, and the old value again after the subtraction.
+        let add = (if wide { ADD_X } else { ADD_W }) | rs << 16 | rt << 5 | rt;
+        let subtract = (if wide { SUB_X } else { SUB_W }) | rs << 16 | rt << 5 | rt;
+        add_words(bytes, &[load | rt, add, store | rt, AGAIN_3, subtract, DMB_ISH]);
+    } else {
+        if rs == rt || rs == rn {
+            return Err(());
+        }
+        // rs has the expected value and gets the old one: they are the same where the store is made.
+        let compare = if size == 0 {
+            CMP_BYTE
+        } else if size == 1 {
+            CMP_HALF
+        } else if size == 2 {
+            CMP_W
+        } else {
+            CMP_X
+        };
+        add_words(
+            bytes,
+            &[
+                load | 18,
+                compare | rs << 16 | 18 << 5,
+                UNLESS_EQUAL,
+                store | rt,
+                AGAIN_4,
+                OVER_FAILURE,
+                CLREX,
+                FROM_X18 | rs,
+                DMB_ISH,
+            ],
+        );
+    }
+    let end = bytes.len();
+    add_words(bytes, &[branch(end, back)]);
+    Ok(())
+}
+
+/// The routine for any of the processors, and with the start's check of the processor if the program starts here.
+/// `flag` is the byte that says whether it has LSE. `None` if the routine needs no change.
+fn changed(code: &Code, starts: bool, flag: Symbol) -> Result<Option<Code>, ()> {
     let mut bytes = code.bytes().to_vec();
     let length = bytes.len() / 4 * 4;
+    let mut relocations = code.relocations().to_vec();
     let mut found = false;
     let mut at = 0;
     while at < length {
         let word = word_at(&bytes, at);
-        if word == CFINV || word == AXFLAG {
+        if word == CFINV || word == AXFLAG || is_lse(word) {
             while bytes.len() % 4 != 0 {
                 bytes.push(0);
             }
             if word == CFINV {
                 instead(&mut bytes, at, &CARRY_INVERTED, at + 4);
-            } else {
+            } else if word == AXFLAG {
                 if at + 8 > length || word_at(&bytes, at + 4) != RMIF {
                     return Err(());
                 }
                 set_word(&mut bytes, at + 4, NOP);
                 instead(&mut bytes, at, &FLOAT_FLAGS, at + 4);
+            } else {
+                let to = bytes.len();
+                set_word(&mut bytes, at, branch(at, to));
+                relocations.push(Relocation::new(to as u32, Field::AdrpAdd, flag));
+                add_words(&mut bytes, &[ADRP_X18, ADD_X18, LOAD_FLAG, WITHOUT_LSE, word]);
+                let end = bytes.len();
+                add_words(&mut bytes, &[branch(end, at + 4)]);
+                loop_for(&mut bytes, word, at + 4)?;
             }
             found = true;
         }
@@ -121,7 +234,8 @@ fn changed(code: &Code, starts: bool) -> Result<Option<Code>, ()> {
         let first = word_at(&bytes, 0);
         let to = bytes.len();
         set_word(&mut bytes, 0, branch(0, to));
-        add_words(&mut bytes, &NEEDS_LSE);
+        relocations.push(Relocation::new((to + 4 * START_ADRP) as u32, Field::AdrpAdd, flag));
+        add_words(&mut bytes, &START);
         add_words(&mut bytes, &[first]);
         let end = bytes.len();
         add_words(&mut bytes, &[branch(end, 4)]);
@@ -130,24 +244,39 @@ fn changed(code: &Code, starts: bool) -> Result<Option<Code>, ()> {
     if !found {
         return Ok(None);
     }
-    Ok(Some(Code::new(bytes, code.relocations().to_vec())))
+    Ok(Some(Code::new(bytes, relocations)))
 }
 
-/// `object` for a processor of ARMv8.0 with LSE. `start` says whether a definition is where the program starts.
-pub fn in_object(object: Object, start: Symbol) -> Result<Object, ()> {
-    let imports = object.imports().to_vec();
+/// The flag, which is 0 until the program's start has run: its declaration, and the object that defines it.
+pub fn flag(main_crate: &str) -> (Declaration, Object) {
+    let id = ItemId::root(main_crate).child("linux_arm64 has LSE");
+    let declaration = Declaration::new(Symbol::Static(id), Name::new("rattle_has_lse"), Vec::new());
+    let definition = Definition::new(declaration.clone(), Contents::Zeroed(1, 1));
+    (declaration, Object::new(vec![definition], Vec::new()))
+}
+
+/// `object` for any of the processors. `start` is the symbol where the program starts, and `flag` as `flag` gives.
+pub fn in_object(object: Object, start: Symbol, flag: &Declaration) -> Result<Object, ()> {
+    let mut imports = object.imports().to_vec();
     let mut definitions: Vec<Definition> = Vec::new();
+    let mut uses_flag = false;
     for batch in object.batches() {
         for definition in batch.definitions() {
             let new = match definition.contents() {
-                Contents::Code(code) => changed(code, definition.symbol() == start)?,
+                Contents::Code(code) => changed(code, definition.symbol() == start, flag.symbol())?,
                 _ => None,
             };
             definitions.push(match new {
-                Some(code) => Definition::new(definition.declaration().clone(), Contents::Code(code)),
+                Some(code) => {
+                    uses_flag |= code.relocations().iter().any(|it| it.target() == flag.symbol());
+                    Definition::new(definition.declaration().clone(), Contents::Code(code))
+                }
                 None => definition.clone(),
             });
         }
+    }
+    if uses_flag {
+        imports.push(flag.clone());
     }
     Ok(Object::new(definitions, imports))
 }

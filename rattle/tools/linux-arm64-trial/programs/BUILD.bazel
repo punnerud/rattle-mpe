@@ -1,0 +1,14 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Programs of the arm64 Linux trial only, which tests.py builds with the original's.
+
+load("//tests:defs.bzl", "program_test")
+
+program_test(
+    name = "atomic_counts",
+    srcs = ["atomic_counts.rs"],
+    output = "atomic_counts.out",
+    root = "atomic_counts.rs",
+    deps = ["//library/std"],
+)

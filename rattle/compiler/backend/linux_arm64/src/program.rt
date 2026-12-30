@@ -54,10 +54,12 @@ pub fn link_linux_arm64(
     }
 
     let start = Symbol::Runtime(Runtime::Start);
+    let (has_lse, its_object) = processor::flag(main_crate);
     let mut ready = Vec::new();
     for object in objects {
-        ready.push(processor::in_object(object, start).map_err(|()| Error::Runtime)?);
+        ready.push(processor::in_object(object, start, &has_lse).map_err(|()| Error::Runtime)?);
     }
+    ready.push(its_object);
     let objects = ready;
 
     let written = write(&objects, pool);

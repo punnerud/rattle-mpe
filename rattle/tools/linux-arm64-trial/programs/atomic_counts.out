@@ -1,0 +1,16 @@
+u8 add true
+u8 subtract true
+u8 compare and swap true
+u8 swap true
+u16 add true
+u16 subtract true
+u16 compare and swap true
+u16 swap true
+u32 add true
+u32 subtract true
+u32 compare and swap true
+u32 swap true
+u64 add true
+u64 subtract true
+u64 compare and swap true
+u64 swap true

@@ -2,7 +2,7 @@
 # run.sh BUILT [TIMES]: runs each program in BUILT TIMES times, as the original's test of it does, and compares what it
 # writes and its status with NAME.out and NAME.status. A test that passes some times and not others is unstable, and
 # counts as failed. With SELECT=pages it runs only the tests that have to do with pages (memory, heap, stacks,
-# threads, thread locals, files, mapping, panics) and every tenth of the rest. It needs sh, cmp, grep and timeout,
+# threads, atomics, thread locals, files, mapping, panics) and every tenth of the rest. It needs sh, cmp, grep and timeout,
 # diff and date, which BusyBox has too. EXPERIMENTAL: nothing about arm64 Linux is verified.
 built=$(cd "$1" && pwd) || exit 2
 times=${2:-1}
@@ -11,7 +11,7 @@ getconf PAGE_SIZE 2>/dev/null
 work=$(mktemp -d) || exit 2
 # A program that ends on a signal leaves no core: writing one of a large program can take longer than the test may.
 ulimit -c 0
-pages='alloc|heap|mem|stack|recurs|overflow|deep|large|thread|local|tls|sync|mutex|lock|channel|atomic|map|file|library-io|library-paths|descriptors|panic|programs-linux|buffer|collections|vec'
+pages='alloc|heap|mem|stack|recurs|overflow|deep|large|thread|local|tls|sync|mutex|lock|channel|atomic|map|file|library-io|library-paths|descriptors|panic|programs-linux|buffer|collections|vec|sync|queue|counter|dekker'
 passed=0
 failed=0
 unstable=0

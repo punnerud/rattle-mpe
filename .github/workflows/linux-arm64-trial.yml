@@ -121,6 +121,9 @@ jobs:
             cpu: cortex-a76
           - page: 64k
             cpu: neoverse-n1
+          # A Raspberry Pi 4: its kernel, with 39-bit addresses, on its processor, without LSE and FlagM.
+          - page: 4k
+            cpu: cortex-a72
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -133,14 +136,18 @@ jobs:
       - name: Get a kernel with ${{ matrix.page }} pages
         run: |
           mkdir kernel && cd kernel
+          # QEMU runs the threads in parallel on the runner's processors, in the order of memory that those have: this
+          # shows that the programs work, not that the order of their loads and stores is right.
           if [ ${{ matrix.page }} = 64k ]; then
             package=$(apt-cache depends linux-image-generic-64k | awk '/Depends: linux-image/{print $2; exit}')
             apt-get download -q "$package"
           else
             base=https://archive.raspberrypi.com/debian
+            kind=2712
+            [ ${{ matrix.page }} = 16k ] || kind=v8
             curl -sSf "$base/dists/bookworm/main/binary-arm64/Packages.gz" | gunzip > Packages
             awk '/^Package: /{p=$2} /^Filename: /{f=$2} /^SHA256: /{h=$2}
-                 /^$/{if (p ~ /^linux-image-[0-9].*-rpi-2712$/) print f, h; p=""}' Packages | sort -V | tail -1 > chosen
+                 /^$/{if (p ~ /^linux-image-[0-9].*-rpi-'"$kind"'$/) print f, h; p=""}' Packages | sort -V | tail -1 > chosen
             read -r file hash < chosen
             curl -sSf -o kernel.deb "$base/$file"
             echo "$hash  kernel.deb" | sha256sum -c
