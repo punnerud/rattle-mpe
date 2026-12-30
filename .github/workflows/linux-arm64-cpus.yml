@@ -1,0 +1,86 @@
+# EXPERIMENTAL, a question rather than a test: on which ARM64 processors do the programs that linux-arm64-trial.yml
+# built run? It takes them from the run named below, asks the runner's kernel what its processor has, and runs each
+# program in QEMU's user mode as several processors. Nothing about arm64 Linux is verified.
+name: linux-arm64-cpus
+
+on:
+  push:
+    branches: [linux-arm64-cpus]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  BUILT_BY: 52750596297
+
+jobs:
+  cpus:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Fetch the programs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$BUILT_BY" -R "$GITHUB_REPOSITORY" -n linux-arm64-trial
+          tar -xzf built.tar.gz
+      - name: The runner's own processor
+        run: |
+          uname -rm; lscpu | grep -E 'Model name|Vendor|BIOS Model'
+          cat > caps.c <<'C'
+          #include <asm/hwcap.h>
+          #include <stdio.h>
+          #include <sys/auxv.h>
+          int main(void) {
+              unsigned long one = getauxval(AT_HWCAP), two = getauxval(AT_HWCAP2);
+              printf("LSE=%d FlagM=%d FlagM2=%d\n", !!(one & HWCAP_ATOMICS), !!(one & HWCAP_FLAGM), !!(two & HWCAP2_FLAGM2));
+          }
+          C
+          cat > words.c <<'C'
+          // One instruction a run, by its word, so that no assembler has to know it.
+          #include <stdio.h>
+          #include <stdlib.h>
+          int main(int count, char **names) {
+              long place = 1;
+              switch (atoi(names[1])) {
+              case 0: __asm__ volatile("mov x0, #1\n mov x1, #2\n mov x2, %0\n .inst 0xc8a07c41" :: "r"(&place) : "x0", "x1", "x2", "memory"); break;
+              case 1: __asm__ volatile(".inst 0xd500401f" ::: "cc"); break;
+              case 2: __asm__ volatile("mov x0, #0\n .inst 0xba000402" ::: "x0", "cc"); break;
+              case 3: __asm__ volatile(".inst 0xd500405f" ::: "cc"); break;
+              }
+              puts("yes");
+          }
+          C
+          gcc -march=armv8-a -static -o caps caps.c; gcc -march=armv8-a -static -o words words.c
+          ./caps
+      - run: sudo apt-get update -q && sudo apt-get install -y -q qemu-user
+      - name: The four instructions by themselves, and then the programs, as each processor
+        run: |
+          qemu-aarch64 --version | head -1
+          names=(CAS CFINV RMIF AXFLAG)
+          for cpu in runner max cortex-a72 cortex-a76 neoverse-n1 neoverse-v1; do
+            if [ $cpu = runner ]; then as=(); else as=(qemu-aarch64 -cpu $cpu); fi
+            line="$cpu:"
+            for n in 0 1 2 3; do
+              if "${as[@]}" ./words $n > /dev/null 2>&1; then line+=" ${names[$n]}=yes"; else line+=" ${names[$n]}=no($?)"; fi
+            done
+            echo "$line"
+          done
+          for cpu in runner max cortex-a72 cortex-a76 neoverse-n1 neoverse-v1; do
+            if [ $cpu = runner ]; then as=(); else as=(qemu-aarch64 -cpu $cpu); fi
+            good=0; illegal=0; other=0; count=0; first=
+            for status in built/*.status; do
+              program=${status%.status}
+              # Only programs that need nothing but themselves: no words, input, signal or limits, and that should end with 0.
+              [ "$(cat "$status")" = 0 ] || continue
+              [ -s "$program.args" ] || [ -s "$program.signal" ] || [ -s "$program.limits" ] || [ -s "$program.in" ] && continue
+              count=$((count + 1)); [ $((count % 5)) = 0 ] || continue
+              chmod +x "$program"; code=0
+              timeout 60 "${as[@]}" "$program" > output 2> errors < /dev/null || code=$?
+              if [ $code = 0 ] && cmp -s output "$program.out"; then good=$((good + 1))
+              elif [ $code = 132 ]; then illegal=$((illegal + 1)); first=${first:-${program##*/}}
+              else other=$((other + 1)); fi
+            done
+            echo "$cpu: $good as expected, $illegal ended with an illegal instruction${first:+ (first $first)}, $other otherwise"
+          done
