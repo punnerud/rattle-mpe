@@ -6,7 +6,9 @@ even safe code can corrupt memory. Don't rely on it for anything.
 
 It is made for 64-bit arm64 processors, with a 64-bit system. It is tried on GitHub's arm64 machines (Neoverse N2), and
 some of the tests in QEMU set to the processor of a Raspberry Pi 5 (Cortex-A76) and of a Pi 4 (Cortex-A72). **No
-Raspberry Pi has run it**, and no test here shows that loads and stores keep their order on a processor without LSE.
+Raspberry Pi has run it**, and no test here shows that loads and stores keep their order on a processor without LSE. On the Neoverse N2, two threads that raced
+millions of times saw no outcome that no order of their steps explains, with the LSE instructions and with the loops
+for processors without them: a test, not a proof.
 
 ```sh
 echo 'fn main() -> u8 { println!("Hello, world!"); 0 }' > hello.rt
