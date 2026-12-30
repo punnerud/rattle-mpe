@@ -56,9 +56,12 @@ fn link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     let objects = loop {
         let objects = stored::load_reached_from(&inputs, roots.clone(), pool)?;
         let mut is_more = false;
-        for (call, module, function) in SYSTEM_CALLS.iter() {
+        for (call, path) in SYSTEM_CALLS.iter() {
             let symbol = Symbol::Runtime(Runtime::SystemCall(ItemId::root(call)));
-            let id = ItemId::root("std").child("os").child("windows").child(module).child(function);
+            let mut id = ItemId::root("std").child("os").child("windows");
+            for part in path.split("::") {
+                id = id.child(part);
+            }
             if !roots.contains(&id) && refers_to(&objects, symbol) {
                 roots.push(id);
                 wanted.push((call, id));
