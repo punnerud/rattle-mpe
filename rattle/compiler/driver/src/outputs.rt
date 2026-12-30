@@ -31,6 +31,7 @@ use crate::results::{self, build, build_headers, build_items};
 use crate::scope::reals::reveal;
 use crate::{Key, Session};
 use base::{ItemId, Span};
+use resolve::BuildTarget;
 use codegen::Unit;
 use object::{Declaration, Object};
 use pool::Pool;
@@ -402,13 +403,23 @@ fn build_neighbors(
     Ok(used)
 }
 
+/// A crate supports the targets that it names. A pair that no crate names yet, aarch64-linux, it supports too if it
+/// names the pair's system with another processor and the pair's processor with another system: what differs between
+/// targets is one or the other's. So the default targets, and with them what existing targets write, stay as they were.
+fn is_supported(targets: &[BuildTarget], target: BuildTarget) -> bool {
+    targets.contains(&target)
+        || matches!(target, BuildTarget::Arm64Linux)
+            && targets.contains(&BuildTarget::X64Linux)
+            && targets.contains(&BuildTarget::Arm64Macos)
+}
+
 /// Lays out all the crate's own declarations, and these of other crates.
 fn lay_out(session: &mut Session, foreign: &[ItemId], pool: &Pool) -> Result<(), Errors>
     ensures { session.new.engine.inputs ≡ session.old.engine.inputs }
 {
     // The session's, which the command line chose.
     let target = session.target;
-    if !session.passes.scope.definitions.targets().contains(&target) {
+    if !is_supported(session.passes.scope.definitions.targets(), target) {
         let root = ItemId::root(session.name.as_str());
         return Err(vec![Diagnostic::new(
             root,
