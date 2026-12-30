@@ -435,6 +435,40 @@ const PIPE: [u32; 12] = [
     0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
 ];
 
+/// `select`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     cbz x4, 1f
+///     ldp x16, x8, [x4]
+///     mov x3, #1000
+///     mul x8, x8, x3
+///     stp x16, x8, [sp, #32]
+///     add x4, sp, #32
+///     1: mov x3, x7
+///     mov x5, #0
+///     mov x8, #72
+///     svc #0
+///     ldr x16, [sp, #16]
+///     cbz x16, 2f
+///     ldp x3, x8, [sp, #32]
+///     mov x5, #1000
+///     udiv x8, x8, x5
+///     stp x3, x8, [x16]
+///     2:
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const SELECT: [u32; 25] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xB400_00C4, 0xA940_2090, 0xD280_7D03, 0x9B03_7D08,
+    0xA902_23F0, 0x9100_83E4, 0xAA07_03E3, 0xD280_0005, 0xD280_0908, 0xD400_0001, 0xF940_0BF0, 0xB400_00B0,
+    0xA942_23E3, 0xD280_7D05, 0x9AC5_0908, 0xA900_2203, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4,
+    0x9101_03FF,
+];
+
 /// `dup2`, which arm64 has in another form:
 ///     sub sp, sp, #64
 ///     stp x1, x2, [sp]
@@ -707,6 +741,251 @@ const CLONE: [u32; 8] = [
     0xAA04_03E3, 0xAA07_03E4, 0xAA00_03F1, 0xD280_1B88, 0xD400_0001, 0xAA03_03E4, 0xAA00_03E6, 0xAA11_03E0,
 ];
 
+/// `epoll_wait`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x7
+///     mov x4, #0
+///     mov x5, #8
+///     cmp w2, #1
+///     b.lt 1f
+///     b.eq 3f
+///     sxtw x2, w2
+///     add x2, x2, x2, lsl #1
+///     lsr x2, x2, #2
+///     b 1f
+///     3: add x1, sp, #32
+///     mov w2, #1
+///     1: mov x8, #22
+///     svc #0
+///     cmp x0, #0
+///     b.le 5f
+///     ldr x16, [sp]
+///     mov x3, x0
+///     4: ldr w6, [x1]
+///     ldr x8, [x1, #8]
+///     str w6, [x16]
+///     str x8, [x16, #4]
+///     add x1, x1, #16
+///     add x16, x16, #12
+///     subs x3, x3, #1
+///     b.ne 4b
+///     5:
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const EPOLL_WAIT: [u32; 35] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA07_03E3, 0xD280_0004, 0xD280_0105, 0x7100_045F,
+    0x5400_010B, 0x5400_00A0, 0x9340_7C42, 0x8B02_0442, 0xD342_FC42, 0x1400_0003, 0x9100_83E1, 0x5280_0022,
+    0xD280_02C8, 0xD400_0001, 0xF100_001F, 0x5400_016D, 0xF940_03F0, 0xAA00_03E3, 0xB940_0026, 0xF940_0428,
+    0xB900_0206, 0xF800_4208, 0x9100_4021, 0x9100_3210, 0xF100_0463, 0x54FF_FF21, 0xAA00_03E6, 0xAA11_03E0,
+    0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `epoll_pwait`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x7
+///     cmp w2, #1
+///     b.lt 1f
+///     b.eq 3f
+///     sxtw x2, w2
+///     add x2, x2, x2, lsl #1
+///     lsr x2, x2, #2
+///     b 1f
+///     3: add x1, sp, #32
+///     mov w2, #1
+///     1: mov x8, #22
+///     svc #0
+///     cmp x0, #0
+///     b.le 5f
+///     ldr x16, [sp]
+///     mov x3, x0
+///     4: ldr w6, [x1]
+///     ldr x8, [x1, #8]
+///     str w6, [x16]
+///     str x8, [x16, #4]
+///     add x1, x1, #16
+///     add x16, x16, #12
+///     subs x3, x3, #1
+///     b.ne 4b
+///     5:
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const EPOLL_PWAIT: [u32; 33] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA07_03E3, 0x7100_045F, 0x5400_010B, 0x5400_00A0,
+    0x9340_7C42, 0x8B02_0442, 0xD342_FC42, 0x1400_0003, 0x9100_83E1, 0x5280_0022, 0xD280_02C8, 0xD400_0001,
+    0xF100_001F, 0x5400_016D, 0xF940_03F0, 0xAA00_03E3, 0xB940_0026, 0xF940_0428, 0xB900_0206, 0xF800_4208,
+    0x9100_4021, 0x9100_3210, 0xF100_0463, 0x54FF_FF21, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4,
+    0x9101_03FF,
+];
+
+/// `epoll_pwait2`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x7
+///     cmp w2, #1
+///     b.lt 1f
+///     b.eq 3f
+///     sxtw x2, w2
+///     add x2, x2, x2, lsl #1
+///     lsr x2, x2, #2
+///     b 1f
+///     3: add x1, sp, #32
+///     mov w2, #1
+///     1: mov x8, #441
+///     svc #0
+///     cmp x0, #0
+///     b.le 5f
+///     ldr x16, [sp]
+///     mov x3, x0
+///     4: ldr w6, [x1]
+///     ldr x8, [x1, #8]
+///     str w6, [x16]
+///     str x8, [x16, #4]
+///     add x1, x1, #16
+///     add x16, x16, #12
+///     subs x3, x3, #1
+///     b.ne 4b
+///     5:
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const EPOLL_PWAIT2: [u32; 33] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA07_03E3, 0x7100_045F, 0x5400_010B, 0x5400_00A0,
+    0x9340_7C42, 0x8B02_0442, 0xD342_FC42, 0x1400_0003, 0x9100_83E1, 0x5280_0022, 0xD280_3728, 0xD400_0001,
+    0xF100_001F, 0x5400_016D, 0xF940_03F0, 0xAA00_03E3, 0xB940_0026, 0xF940_0428, 0xB900_0206, 0xF800_4208,
+    0x9100_4021, 0x9100_3210, 0xF100_0463, 0x54FF_FF21, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4,
+    0x9101_03FF,
+];
+
+/// `epoll_ctl`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x7
+///     cbz x7, 1f
+///     ldr w16, [x7]
+///     ldr x8, [x7, #4]
+///     str w16, [sp, #32]
+///     str wzr, [sp, #36]
+///     str x8, [sp, #40]
+///     add x3, sp, #32
+///     1:
+///     mov x8, #21
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const EPOLL_CTL: [u32; 19] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA07_03E3, 0xB400_00E7, 0xB940_00F0, 0xF840_40E8,
+    0xB900_23F0, 0xB900_27FF, 0xF900_17E8, 0x9100_83E3, 0xD280_02A8, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0,
+    0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `vfork`, which arm64 has in another form:
+///     mov x17, x0
+///     mov x16, x1
+///     mov x0, #0x4111
+///     mov x1, #0
+///     mov x8, #220
+///     svc #0
+///     mov x1, x16
+///     mov x6, x0
+///     mov x0, x17
+const VFORK: [u32; 9] = [
+    0xAA00_03F1, 0xAA01_03F0, 0xD288_2220, 0xD280_0001, 0xD280_1B88, 0xD400_0001, 0xAA10_03E1, 0xAA00_03E6,
+    0xAA11_03E0,
+];
+
+/// `epoll_create`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x0, #0
+///     mov x8, #20
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const EPOLL_CREATE: [u32; 12] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xD280_0000, 0xD280_0288, 0xD400_0001, 0xAA00_03E6,
+    0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `eventfd`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x1, #0
+///     mov x8, #19
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const EVENTFD: [u32; 12] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xD280_0001, 0xD280_0268, 0xD400_0001, 0xAA00_03E6,
+    0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `signalfd`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, #0
+///     mov x8, #74
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const SIGNALFD: [u32; 12] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xD280_0003, 0xD280_0948, 0xD400_0001, 0xAA00_03E6,
+    0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `inotify_init`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x0, #0
+///     mov x8, #26
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const INOTIFY_INIT: [u32; 12] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xD280_0000, 0xD280_0348, 0xD400_0001, 0xAA00_03E6,
+    0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
 /// The words that make this call of x86-64's, where arm64 has no call that takes the same.
 fn shim(x86: u32) -> Option<&'static [u32]> {
     Some(match x86 {
@@ -717,9 +996,11 @@ fn shim(x86: u32) -> Option<&'static [u32]> {
         7 => &POLL,
         21 => &ACCESS,
         22 => &PIPE,
+        23 => &SELECT,
         33 => &DUP2,
         56 => &CLONE,
         57 => &FORK,
+        58 => &VFORK,
         82 => &RENAME,
         83 => &MKDIR,
         84 => &RMDIR,
@@ -730,8 +1011,16 @@ fn shim(x86: u32) -> Option<&'static [u32]> {
         90 => &CHMOD,
         92 => &CHOWN,
         94 => &LCHOWN,
+        213 => &EPOLL_CREATE,
+        232 => &EPOLL_WAIT,
+        233 => &EPOLL_CTL,
+        253 => &INOTIFY_INIT,
         257 => &OPENAT,
         262 => &NEWFSTATAT,
+        281 => &EPOLL_PWAIT,
+        282 => &SIGNALFD,
+        284 => &EVENTFD,
+        441 => &EPOLL_PWAIT2,
         _ => return None,
     })
 }

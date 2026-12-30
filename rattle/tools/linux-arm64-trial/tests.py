@@ -2,7 +2,7 @@
 # tests.py WORK [NAME...]: builds the original's program tests (tests/**/BUILD.bazel, `program_test`) for
 # aarch64-linux with the baseline generator, from $RATTLE (a compiler with the A64 assembler) and $LINK
 # (link_linux_arm64). NAME is a label such as tests/programs/hello:hello, or a part of one. It writes
-# WORK/results.tsv and WORK/built: for each program that was built, ID and ID.{out,status,args,env,in,limits}, and
+# WORK/results.tsv and WORK/built: for each program that was built, ID and ID.{out,status,args,env,in,limits,signal}, and
 # skipped.txt with the others and why, which run.sh reads. EXPERIMENTAL: nothing about arm64 Linux is verified.
 import concurrent.futures, os, shutil, subprocess, sys, threading
 
@@ -72,10 +72,8 @@ class Builder:
 
     def dependency(self, at, name):
         """The crate of a dependency: its key."""
-        if at.startswith("library/"):
-            key = at.split("/", 1)[1]
-            if key not in LIBRARIES or name != key:
-                raise Refused(f"depends on {at}:{name}")
+        if at.startswith("library/") and at.split("/", 1)[1] in LIBRARIES and name == at.split("/", 1)[1]:
+            key = name
             with self.once(key):
                 if key not in self.made:
                     below = [self.dependency(f"library/{d}", d) for d in LIBRARIES[key]]
@@ -89,16 +87,28 @@ class Builder:
             if key not in self.made:
                 self.plain(attributes)
                 below = self.below(at, attributes.get("deps", []))
-                self.crate(key, attributes.get("crate_name", name), self.root(at, attributes, "src/lib"), below)
+                crate_name = attributes.get("crate_name", name)
+                words = self.conditions(crate_name, attributes)
+                self.crate(key, crate_name, self.root(at, attributes, "src/lib"), below, words)
         return key
 
     def plain(self, attributes):
+        if attributes.get("processor"):
+            raise Refused("not for this machine: it is for x86-64 processors (`processor`)")
         for name in ("cc_deps", "rust_deps"):
             if attributes.get(name) is not None:
-                raise Refused("foreign code")
-        for name in ("crate_features", "crate_env", "crate_edition", "processor", "debug_assertions", "signal", "loopback"):
-            if attributes.get(name):
-                raise Refused(f"needs `{name}`")
+                raise Refused("foreign code: nothing links C for this target yet")
+
+    def conditions(self, name, attributes):
+        """A crate's own words, as bazel/proofs.bzl's `crate_words` writes them."""
+        words = [w for f in attributes.get("crate_features", []) for w in ("--feature", f"{name}/{f}")]
+        if not attributes.get("debug_assertions", True):
+            words += ["--no-debug-assertions", name]
+        if attributes.get("crate_edition"):
+            words += ["--edition", f"{name}/{attributes['crate_edition']}"]
+        for variable, value in attributes.get("crate_env", {}).items():
+            words += ["--env", f"{name}/{variable}={value}"]
+        return words
 
     def below(self, folder, deps):
         keys = [self.dependency("library/core", "core")]
@@ -124,12 +134,12 @@ class Builder:
                 return f"{TOP}/{folder}/{stem}{ending}"
         raise Refused(f"no {stem}")
 
-    def crate(self, key, name, root, below):
+    def crate(self, key, name, root, below, words=()):
         out = f"{self.work}/crates/{key.replace('/', '_').replace(':', '__')}"
         os.makedirs(out, exist_ok=True)
         deps = [w for d in below for w in ("--interface", f"{self.made[d][0]}/it.interface",
                                            "--codegen-interface", f"{self.made[d][0]}/it.rtc")]
-        common = ["--library-crates", LIBRARY, "--crate-name", name, "--target", "aarch64-linux"]
+        common = ["--library-crates", LIBRARY, "--crate-name", name, "--target", "aarch64-linux", *words]
         if not (os.environ.get("REUSE") and os.path.exists(f"{out}/done")):
             self.run([self.rattle, "interface", *common, "--output", f"{out}/it.interface", "--codegen-output",
                       f"{out}/it.rtc", *deps, root], out)
@@ -141,9 +151,11 @@ class Builder:
     def program(self, folder, attributes):
         self.plain(attributes)
         name = attributes["name"]
+        if name.endswith(".v3"):
+            raise Refused("not for this machine: it is for x86-64-v3 processors")
         below = self.below(folder, attributes.get("deps", []))
         key = f"{folder}:{name}!"
-        self.crate(key, name, self.root(folder, attributes, "src/main"), below)
+        self.crate(key, name, self.root(folder, attributes, "src/main"), below, self.conditions(name, attributes))
         program = f"{self.made[key][0]}/program"
         sizes = [w for n in ("stack_size", "table_space") if attributes.get(n) for w in (f"--{n.replace('_', '-')}", str(attributes[n]))]
         objects = [f"{self.made[d][0]}/it.object" for d in [*below, key]]
@@ -171,6 +183,7 @@ class Builder:
         parts = {"out": file_of("output"), "in": file_of("input"),
                  "status": f"{attributes.get('status', 0)}\n".encode(),
                  "args": "".join(f"{a}\n" for a in arguments).encode(),
+                 "signal": attributes.get("signal", "").encode(),
                  "env": "".join(f"{k}={v}\n" for k, v in attributes.get("variables", {}).items()).encode(),
                  "limits": "".join(f"{l}\n" for l in attributes.get("ulimits", ["-s 8192"])).encode()}
         for ending, data in parts.items():

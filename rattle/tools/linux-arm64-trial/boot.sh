@@ -6,7 +6,7 @@ kernel=$(realpath "$1") || exit 2
 root=$(mktemp -d)
 mkdir -p "$root/bin" "$root/dev" "$root/proc" "$root/sys" "$root/tmp" "$root/etc"
 cp "$(command -v busybox)" "$root/bin/busybox"
-for applet in sh mount ip cat cmp cd chmod getconf grep head mkdir mktemp poweroff rm timeout uname wc; do
+for applet in sh mount ip cat cmp cd chmod date diff sleep getconf grep head mkdir mktemp poweroff rm timeout uname wc; do
   ln -s busybox "$root/bin/$applet"
 done
 cp "$here/run.sh" "$root/run.sh"
@@ -20,11 +20,14 @@ mount -t sysfs sys /sys
 mount -t tmpfs tmp /tmp
 exec < /dev/null > /dev/console 2>&1
 ip link set lo up
+# The runner's time: not every kernel here reads the machine's clock.
+date -s @$(cat /now) > /dev/null
 SELECT=pages PROGRAM_SECONDS=120 sh /run.sh /built
 echo "run.sh ended with $?"
 poweroff -f
 INIT
 chmod +x "$root/init"
+date +%s > "$root/now"
 (cd "$root" && find . | cpio -o -H newc --quiet -R 0:0) > "$root.cpio"
 timeout 2400 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 3072 -nographic -no-reboot -kernel "$kernel" \
   -initrd "$root.cpio" -append "console=ttyAMA0 panic=-1 rdinit=/init loglevel=3" | tee boot.log

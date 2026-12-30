@@ -49,9 +49,6 @@ fn link_program(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     let program = linux_arm64::link_linux_arm64(objects, arguments.crate_name, limits, config, pool)
         .map_err(|error| match error {
             linux_arm64::program::Error::Build(error) => steps::link_error(arguments, &error),
-            linux_arm64::program::Error::ThreadLocals(bytes) => {
-                format!("error: the thread locals take {bytes} bytes, more than aarch64-linux's limit yet")
-            }
             linux_arm64::program::Error::Runtime => {
                 String::from("error: the runtime has a system call that can't be rewritten for arm64 Linux")
             }

@@ -9,7 +9,8 @@ use crate::{calls, file};
 use codegen::{BuildError, byte_routines, check_short_fills, declare_main, pointer_holders, system_calls_of, unproved_fills};
 use limits::CompilationConfig;
 use link::{Layout, Section};
-use object::{Object, Runtime, Symbol};
+use base::{ItemId, Name};
+use object::{Contents, Declaration, Definition, Object, Runtime, Symbol};
 use pool::Pool;
 use runtime::RuntimeConfig;
 
@@ -17,16 +18,14 @@ use runtime::RuntimeConfig;
 const PAGE: u64 = 65536;
 
 /// A spawned thread's copy of the thread locals starts at the next multiple of `PAGE` in a region that the kernel
-/// aligns only to its own page, and there is room for that skip with this many bytes of them or fewer.
-const MAX_LOCALS_BYTES: u64 = 4096;
-
+/// aligns only to its own page, at least 4 KiB. A thread local of this many bytes, which no code names, goes last, so
+/// that each region has room for the bytes that the skip can take.
+const SKIPPED_BYTES: u64 = PAGE - 4096;
 #[derive(Debug)]
 pub enum Error {
     Build(BuildError),
     /// The runtime has a system call that this crate can't rewrite.
     Runtime,
-    /// The thread locals take this many bytes, more than `MAX_LOCALS_BYTES`.
-    ThreadLocals(u64),
 }
 
 /// The executable's bytes. `objects` are compiled for aarch64-linux, and have what `main` reaches.
@@ -50,6 +49,9 @@ pub fn link_linux_arm64(
     objects.push(calls::in_object(start).map_err(|()| Error::Runtime)?);
     objects.push(tables::object(limits));
     objects.push(byte_routines());
+    if Layout::new_paged(&objects, PAGE, pool).map_err(linked)?.sizes().thread_locals() > 0 {
+        objects.push(room_for_skip(main_crate));
+    }
 
     let written = write(&objects, pool);
     let mut batches = Vec::new();
@@ -60,16 +62,22 @@ pub fn link_linux_arm64(
     written
 }
 
+fn linked(error: link::Error) -> Error {
+    Error::Build(BuildError::Link(error))
+}
+
+fn room_for_skip(main_crate: &str) -> Object {
+    let id = ItemId::root(main_crate).child("linux_arm64 thread locals' skip");
+    let declaration = Declaration::new(Symbol::ThreadLocal(id), Name::new("rattle_skipped_locals"), Vec::new());
+    let definition = Definition::new(declaration, Contents::ThreadLocal(SKIPPED_BYTES, 1));
+    Object::new(vec![definition], Vec::new())
+}
+
 /// An image that reaches its targets without the linker's stubs, which it has less than 128 MiB of code for.
 fn write(objects: &[Object], pool: &Pool) -> Result<Vec<u8>, Error> {
-    let linked = |error| Error::Build(BuildError::Link(error));
     let layout = Layout::new_paged(objects, PAGE, pool).map_err(linked)?;
     let body = link::body(objects, &layout, pool).map_err(linked)?;
     let sizes = layout.sizes();
-    let locals = sizes.size(Section::ThreadLocals);
-    if locals > MAX_LOCALS_BYTES {
-        return Err(Error::ThreadLocals(locals));
-    }
     let entry = layout.address(Symbol::Runtime(Runtime::Start));
     let places = file::Places {
         text: sizes.start(Section::Text),
