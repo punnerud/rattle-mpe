@@ -1,0 +1,115 @@
+// EXPERIMENTAL: files, folders and paths on Windows. Nothing about Windows is verified.
+// .github/workflows/windows-trial.yml runs files.exe in an empty folder.
+#![dialect(Rust)]
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+fn check(name: &str, holds: bool) {
+    println!("{} {name}", if holds { "ok" } else { "FAILED" });
+}
+
+fn names(folder: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        names.push(entry.unwrap().file_name().into_string().unwrap());
+    }
+    names.sort();
+    names
+}
+
+fn basics() -> std::io::Result<()> {
+    let folder = Path::new("mappe med mellomrom æøå");
+    fs::create_dir(folder)?;
+    let file = folder.join("blåbær fil.txt");
+    fs::write(&file, "første\n")?;
+    OpenOptions::new().append(true).open(&file)?.write_all("andre\n".as_bytes())?;
+    check("write, append and read", fs::read_to_string(&file)? == "første\nandre\n");
+    let metadata = fs::metadata(&file)?;
+    check("size and kind", metadata.len() == 14 && metadata.is_file() && fs::metadata(folder)?.is_dir());
+
+    let mut open = File::open(&file)?;
+    open.seek(SeekFrom::Start(8))?;
+    let mut rest = String::new();
+    open.read_to_string(&mut rest)?;
+    check("seek", rest == "andre\n");
+    drop(open);
+
+    fs::copy(&file, folder.join("kopi.txt"))?;
+    fs::rename(folder.join("kopi.txt"), folder.join("flyttet ø.txt"))?;
+    check("copy and rename", names(folder) == ["blåbær fil.txt", "flyttet ø.txt"]);
+    check("rename over a file", fs::rename(folder.join("flyttet ø.txt"), &file).is_ok() && names(folder).len() == 1);
+
+    check("not found", File::open("finnes ikke").map_err(|e| e.kind()).err() == Some(ErrorKind::NotFound));
+    check(
+        "create new refuses",
+        OpenOptions::new().write(true).create_new(true).open(&file).map_err(|e| e.kind()).err()
+            == Some(ErrorKind::AlreadyExists),
+    );
+    fs::remove_file(&file)?;
+    check("remove file", !file.exists());
+    fs::remove_dir(folder)?;
+    check("remove folder", !folder.exists());
+    Ok(())
+}
+
+fn slashes() -> std::io::Result<()> {
+    fs::create_dir_all("a/b\\c/d")?;
+    fs::write("a\\b/c\\d/f.txt", "x")?;
+    check("both slashes", fs::read_to_string("a/b/c/d/f.txt")? == "x" && Path::new("a\\b\\c\\d\\f.txt").is_file());
+    let path = Path::new("a\\b/c\\fil.tar.gz");
+    check(
+        "parts of a path",
+        path.file_name().unwrap() == "fil.tar.gz"
+            && path.extension().unwrap() == "gz"
+            && path.parent().unwrap() == Path::new("a/b/c")
+            && path.components().count() == 4,
+    );
+    fs::remove_dir_all("a")?;
+    check("remove a tree", !Path::new("a").exists());
+    Ok(())
+}
+
+fn long() -> std::io::Result<()> {
+    let start = std::env::current_dir()?;
+    let mut folder = PathBuf::from("lang");
+    for letter in ["p", "q", "r", "s"] {
+        folder.push(letter.repeat(100));
+    }
+    fs::create_dir_all(&folder)?;
+    let file = folder.join("æ.txt");
+    fs::write(&file, "lang")?;
+    check("long relative path", fs::read_to_string(&file)? == "lang");
+    let whole = start.join(&file);
+    check("long absolute path", whole.as_os_str().len() > 400 && fs::read_to_string(&whole)? == "lang");
+    fs::remove_dir_all("lang")?;
+    check("remove the long tree", !Path::new("lang").exists());
+    Ok(())
+}
+
+fn places() -> std::io::Result<()> {
+    let start = std::env::current_dir()?;
+    check("current folder is absolute", start.is_absolute());
+    fs::create_dir("inn æ")?;
+    std::env::set_current_dir("inn æ")?;
+    fs::write("her.txt", "her")?;
+    let inside = std::env::current_dir()?;
+    std::env::set_current_dir(&start)?;
+    check("change folder", inside == start.join("inn æ") && Path::new("inn æ/her.txt").exists());
+    check("canonical", fs::canonicalize("inn æ\\.\\her.txt")?.ends_with("inn æ\\her.txt"));
+    fs::remove_dir_all("inn æ")?;
+    check("temporary folder", std::env::temp_dir().is_dir());
+    check("the program's own path", std::env::current_exe()?.is_file());
+    Ok(())
+}
+
+fn main() -> u8 {
+    for (name, group) in [("basics", basics as fn() -> std::io::Result<()>), ("slashes", slashes), ("long", long), ("places", places)] {
+        match group() {
+            Ok(()) => println!("done {name}"),
+            Err(error) => println!("FAILED {name}: {error}"),
+        }
+    }
+    0
+}

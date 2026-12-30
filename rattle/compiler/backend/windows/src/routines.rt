@@ -58,7 +58,7 @@
 //! has read it. A program with no such function has none of this: its runtime is as it was, and imports 14 functions.
 
 use pe::mapped::PAGE_BYTES;
-use runtime::{Calls, Fills, MAX_STACK_BYTES, RuntimeConfig, at, breakpoint, inputs, routine, settings, table_bytes, ud2};
+use runtime::{Calls, Fills, MAX_STACK_BYTES, RuntimeConfig, at, inputs, routine, settings, table_bytes, ud2};
 use runtime::{fill_in_pointers, record_settings};
 use assembler::AluOp::{Add, And, Cmp, Sub};
 use assembler::Instruction::{Alu, CallIndirect, Cmov, Div, Lea, Load, Mov, MovAbs, Ret, Store, Ud2, ZeroExtend};
@@ -199,7 +199,7 @@ pub fn object(
             let first = before_main.as_ref().map(|it| it.symbol());
             start(main.symbol(), first, stack, tables, reserve_bytes, fills)
         }),
-        routine(Runtime::Overflow, "_overflow", breakpoint()),
+        routine(Runtime::Overflow, "_overflow", overflow()),
         routine(Runtime::MapPages, "_map_pages", map()),
         routine(Runtime::UnmapPages, "_unmap_pages", unmap()),
         routine(Runtime::Wait, "_wait", wait()),
@@ -413,6 +413,20 @@ fn exit() -> Code {
     asm.emit(Mov(Rdx, Reg(Rdi)));
     asm.emit(ZeroExtend(Rdx, Width::Bits32));
     asm.emit(Mov(Rcx, Imm(CURRENT_PROCESS)));
+    call_import(&mut asm, TERMINATE_PROCESS);
+    asm.emit(Ud2);
+    asm.finish_short()
+}
+
+/// Ends the process with `STATUS_STACK_OVERFLOW`, the code that Windows itself gives, so that an overflow is told
+/// apart from a breakpoint. No message is printed. Below `r15` there are `HEADROOM_BYTES` for this call.
+fn overflow() -> Code {
+    let mut asm = Assembler::new();
+    asm.emit(Alu(And, Rsp, Imm(-16)));
+    asm.emit(Alu(Sub, Rsp, Imm(32)));
+    asm.emit(Mov(Rcx, Imm(CURRENT_PROCESS)));
+    // 0xC00000FD as a signed number.
+    asm.emit(Mov(Rdx, Imm(-1073741571)));
     call_import(&mut asm, TERMINATE_PROCESS);
     asm.emit(Ud2);
     asm.finish_short()

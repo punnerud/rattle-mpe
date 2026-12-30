@@ -73,8 +73,9 @@ jobs:
           Check "utf-8" "console.exe" @("utf8") 0 "blåbær på ski ✓ 𝄞" "til feilstrømmen: æøå" $null
           Check "heap" "console.exe" @("heap") 0 "heap 160613150" $null $null
           Check "exit code" "console.exe" @("exit") 5 "" $null $null
-          # A panic ends at an illegal instruction, and a stack overflow at a breakpoint.
+          # A panic ends at an illegal instruction. A stack overflow ends with STATUS_STACK_OVERFLOW, which tells it apart
+          # from a panic and from a breakpoint (0x80000003). No message is printed for it.
           Check "panic" "console.exe" @("panic") -1073741795 "" "trial panic with 1" $null
-          Check "stack overflow" "console.exe" @("overflow") -2147483645 "" $null $null
+          Check "stack overflow" "console.exe" @("overflow") -1073741571 "" $null $null
           if ($script:failed.Count) { throw ("failed: " + ($script:failed -join ", ")) }
           exit 0
