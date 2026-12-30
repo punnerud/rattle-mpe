@@ -12,12 +12,11 @@ jobs:
     steps:
       - run: |
           set -euo pipefail
-          curl -fsSLO https://github.com/punnerud/rattle-mpe/releases/download/linux-arm64-2026-12-30/install-linux-arm64
-          sh install-linux-arm64
-          export PATH="$HOME/.local/bin:$PATH"
-          echo 'fn main() -> u8 { println!("Hello, world!"); 0 }' > hello.rt
-          rattle build hello.rt -o hello
-          [ "$(./hello)" = "Hello, world!" ]
-          sh install-linux-arm64 --uninstall
+          url=https://github.com/punnerud/rattle-mpe/releases/download/linux-arm64-2026-12-30/install-linux-arm64
+          curl -fsSL $url | sh
+          echo 'fn main() -> u8 { println!("Hello from Rattle"); 0 }' > hello.rt
+          ~/.local/bin/rattle build hello.rt -o hello
+          [ "$(./hello)" = "Hello from Rattle" ]
+          curl -fsSL $url | sh -s -- --uninstall
           [ ! -e "$HOME/.local/bin/rattle" ]
           echo "installed from the release, built, ran and removed"
