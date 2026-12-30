@@ -4,7 +4,8 @@
 # place: a folder, or with URL (http://127.0.0.1:PORT) a server on this machine that serves WORK/releases. Installs below
 # WORK only. An older release for the upgrade is made from ARCHIVE, with a stand-in for its proof results.
 # With CHECK=command, `sh -c "$CHECK"` runs after each good install, with the prefix's bin first on the PATH;
-# CHECK_SMALL the same after an install without the proof results.
+# CHECK_SMALL the same after an install without the proof results. With FAST=FILE, FILE is the release's compiler
+# built at -O3, and --fast is tried too.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 archive=$1 proofs=$2 version=$3 old=2000.01.01
@@ -71,6 +72,22 @@ if [ -z "$(sh "$work/cut.sh" --prefix "$work/cut" 2>&1)" ] && [ ! -e "$work/cut"
 
 run --uninstall && ok uninstall || bad uninstall
 [ ! -e "$prefix/bin/rattle" ] && [ ! -L "$prefix/bin/rattle" ] && [ ! -e "$prefix/share/rattle-mpe" ] && ok "nothing is left" || bad "nothing is left"
+
+# The compiler built at -O3, in a release that has one; without one --fast is refused and nothing changes.
+script test "$good" "$good_proofs"
+if run --fast; then bad "--fast on a release without it is refused"; else ok "--fast on a release without it is refused"; fi
+if [ -n "${FAST:-}" ]; then
+  cp "$FAST" "$work/releases/test/rattle-mpe-fast-$version-x86_64-linux"
+  FAST_SHA256=$(sum "$FAST") bash "$here/stamp-install.sh" "$version" test "$good" "$good_proofs" "$here/install.sh" |
+    sed "s|^RELEASES=.*|RELEASES=$url|" > "$work/install.sh"
+  run --fast && ok "an install with --fast" || bad "an install with --fast"
+  cmp -s "$FAST" "$prefix/share/rattle-mpe/$version/compiler/rattle-fast" && ok "the file is there" || bad "the file is there"
+  RATTLE_FAST=1 "$prefix/bin/rattle" --help > /dev/null && ok "RATTLE_FAST=1 runs it" || bad "RATTLE_FAST=1 runs it"
+  run && [ ! -e "$prefix/share/rattle-mpe/$version/compiler/rattle-fast" ] && ok "an install without --fast removes it" ||
+    bad "an install without --fast removes it"
+  if RATTLE_FAST=1 "$prefix/bin/rattle" --help > /dev/null 2>&1; then bad "RATTLE_FAST=1 without it is refused"; else ok "RATTLE_FAST=1 without it is refused"; fi
+  run --uninstall > /dev/null || bad "uninstall after --fast"
+fi
 
 # From an older version number: install it, then let a script with the newer release install over it.
 tar -xzf "$archive" -C "$work/old-src"

@@ -223,7 +223,7 @@ def main(work):
         must(["chmod", "-R", "u+w", work])
         it = run([shell, f"{HERE}/test-install.sh", f"{work}/one/{tgz}", f"{work}/one/{proofs_tgz}", "2026.12.29",
                   f"{work}/install-{shell}"],
-                 env={"PATH": linux, "RATTLE_CPUINFO": f"{work}/cpu", "CHECK": f". {work}/CHECK", "CHECK_SMALL": f". {work}/CHECK"})
+                 env={"PATH": linux, "RATTLE_CPUINFO": f"{work}/cpu", "CHECK": f". {work}/CHECK", "CHECK_SMALL": f". {work}/CHECK", "FAST": fake})
         print(it.stdout + it.stderr)
         check(f"test-install.sh with {shell}", it.returncode == 0)
     script = f"{HERE}/install.sh"

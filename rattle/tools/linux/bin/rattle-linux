@@ -103,6 +103,6 @@ for name in "${order[@]}"; do
   for dependency in ${library[$name]}; do word+=,$dependency; done
   built+=("$word")
 done
-"$root/compiler/rattle" build --unproved --crate-name "$program" --output "$output" \
+"$compiler" build --unproved --crate-name "$program" --output "$output" \
   --library-crates "$(IFS=,; echo "${order[*]}")" "${built[@]}" "${crates[@]}"
 chmod +x "$output"

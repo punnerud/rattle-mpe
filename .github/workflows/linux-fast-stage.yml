@@ -1,0 +1,114 @@
+# One stage of linux-fast.yml (which calls it): rattle/tools/linux/fast.sh stage 3, 4 or 5.
+name: linux-fast-stage
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        type: number
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  FAST_DEADLINE: '17400'
+
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: { name: linux-fast-base, path: "${{ runner.temp }}" }
+      - uses: actions/download-artifact@v4
+        if: inputs.stage > 3
+        with: { name: "linux-fast-stage${{ inputs.stage == 4 && 3 || 4 }}", path: "${{ runner.temp }}" }
+      - name: What the stage is built from
+        id: sum
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: |
+          set -euo pipefail
+          mkdir -p rattle/build/fast
+          for part in "$RUNNER_TEMP"/*.tar.zst; do zstd -dc "$part" | tar -C rattle/build/fast -xf -; done
+          echo "key=linux-fast-stage$STAGE-$(rattle/tools/linux/fast.sh sum "$STAGE")" >> "$GITHUB_OUTPUT"
+      # The newest of this sum: the whole stage, or what an earlier run had when it stopped.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            rattle/build/fast/stage${{ inputs.stage }}
+            rattle/build/fast/stage${{ inputs.stage }}.done
+            rattle/build/fast/stage${{ inputs.stage }}.times
+          key: ${{ steps.sum.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.sum.outputs.key }}-
+      - name: Free some disk, and add swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          sudo fallocate -l 16G /swap-fast && sudo chmod 600 /swap-fast && sudo mkswap /swap-fast && sudo swapon /swap-fast
+          df -h /; free -m; nproc
+      - name: The stage
+        id: build
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: |
+          set -euo pipefail
+          if [ -e "rattle/build/fast/stage$STAGE.done/linked" ]; then
+            echo "stage $STAGE is whole in the cache" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "ran=yes" >> "$GITHUB_OUTPUT"
+          status=0
+          /usr/bin/time -f "stage $STAGE, this run: %e s, peak %M KiB (largest process)" -o "$RUNNER_TEMP/whole" \
+            rattle/tools/linux/fast.sh stage "$STAGE" || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/whole"
+          [ $status != 75 ] || echo "::error::stage $STAGE didn't end in time. Run the failed jobs again: it goes on from here."
+          exit $status
+      - uses: actions/cache/save@v4
+        if: ${{ always() && steps.build.outputs.ran == 'yes' }}
+        with:
+          path: |
+            rattle/build/fast/stage${{ inputs.stage }}
+            rattle/build/fast/stage${{ inputs.stage }}.done
+            rattle/build/fast/stage${{ inputs.stage }}.times
+          key: ${{ steps.sum.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Its steps (time and the largest one's memory)
+        if: ${{ !cancelled() }}
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: rattle/tools/linux/fast.sh report "stage$STAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Stages 4 and 5 have to be the same
+        if: inputs.stage == 5
+        run: |
+          set -euo pipefail
+          rattle/tools/linux/fast.sh same rattle/build/fast/stage4 rattle/build/fast/stage5 | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "commit $GITHUB_SHA"
+            echo "compiler_sha256 $(sha256sum rattle/build/fast/stage5/rattle | cut -d ' ' -f 1)"
+            echo "built_by stages 3, 4 and 5 of bootstrap.sh from stage 2 of this commit; 4 and 5 are the same bytes"
+            echo "verified no: the compiler's crates aren't verified, and no theorem covers it"
+          } > "$RUNNER_TEMP/BUILDINFO.fast"
+          cp rattle/build/fast/stage5/rattle "$RUNNER_TEMP/rattle-mpe-fast-x86_64-linux"
+          (cd "$RUNNER_TEMP" && sha256sum rattle-mpe-fast-x86_64-linux > rattle-mpe-fast-x86_64-linux.sha256)
+      - name: The hand-over
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: |
+          set -euo pipefail
+          tar -C rattle/build/fast -cf - "stage$STAGE" | zstd -T0 -3 > "$RUNNER_TEMP/out.tar.zst"
+          mkdir "$RUNNER_TEMP/hand" && mv "$RUNNER_TEMP/out.tar.zst" "$RUNNER_TEMP/hand/stage$STAGE.tar.zst"
+      - uses: actions/upload-artifact@v4
+        with: { name: "linux-fast-stage${{ inputs.stage }}", path: "${{ runner.temp }}/hand/stage${{ inputs.stage }}.tar.zst", compression-level: 0, retention-days: 14, overwrite: true }
+      - uses: actions/upload-artifact@v4
+        if: inputs.stage == 5
+        with:
+          name: linux-fast-compiler
+          path: |
+            ${{ runner.temp }}/rattle-mpe-fast-x86_64-linux
+            ${{ runner.temp }}/rattle-mpe-fast-x86_64-linux.sha256
+            ${{ runner.temp }}/BUILDINFO.fast
+          retention-days: 30
+          overwrite: true

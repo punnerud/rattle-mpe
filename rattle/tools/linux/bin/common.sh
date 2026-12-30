@@ -17,3 +17,14 @@ if [ -r "$cpuinfo" ]; then
     fi
   done
 fi
+
+# RATTLE_FAST=1: the compiler built at -O3 (install.sh --fast), whose crates aren't verified. Proof results are kept
+# under the compiler's sha256, so the two never share one.
+compiler=$root/compiler/rattle
+if [ "${RATTLE_FAST:-0}" = 1 ]; then
+  compiler=$root/compiler/rattle-fast
+  if [ ! -x "$compiler" ]; then
+    echo "$(basename "$0"): RATTLE_FAST=1, and there is no compiler built at -O3 here (install.sh --fast)" >&2
+    exit 2
+  fi
+fi

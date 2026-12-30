@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # tools/prove/rattle-prove with the package's compiler, sources and proof results. --help lists its options.
 . "$(dirname "$(readlink -f "$0")")/common.sh"
-export RATTLE="${RATTLE:-$root/compiler/rattle}"
+[ "${RATTLE_FAST:-0}" != 1 ] || RATTLE=$compiler
+export RATTLE="${RATTLE:-$compiler}"
 export RATTLE_SOURCE="${RATTLE_SOURCE:-$root/rattle}"
 export RATTLE_PROVE_SYSTEM_CACHE="${RATTLE_PROVE_SYSTEM_CACHE:-$root/store}"
 # Without the package rattle-mpe-proofs there are none: say once what that costs, if the library is proved here.

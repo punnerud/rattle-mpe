@@ -1,0 +1,169 @@
+# The x86-64 Linux compiler built at -O3: rattle/tools/linux/fast.sh, a job for each stage of bootstrap.sh from our
+# released compiler on, and then the comparison with it (fast-compare.sh). Started by hand. It publishes nothing: the
+# compiler is the artifact linux-fast-compiler. Its crates aren't verified, and no theorem covers it.
+#
+# Each stage is cached under the sum of its sources and the compiler before it. A stage that doesn't end in time stops
+# by itself (status 75), keeps what it has in the cache, and goes on from there when the workflow is started again (or
+# its failed jobs run again).
+name: linux-fast
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: 'rounds of each wall time, A and F in turns (hello gets twice as many and one)'
+        default: '3'
+
+permissions:
+  contents: read
+
+env:
+  # As ci-proofs.yml's and linux-deb.yml's.
+  SEED_RELEASE: stage2-x86_64-linux-2026-12-19
+  SEED: rattle-stage2-x86_64-linux
+  SEED_SHA256: 94eab04dea98b954ae70ff6ef045d3c500146c768eff7264323b5bdd5325187b
+  # No new step of a stage is started after this many seconds; the job's limit is 350 minutes.
+  FAST_DEADLINE: '17400'
+
+jobs:
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The sum of what stage 2 is made from
+        id: sum
+        run: |
+          echo "$SEED_SHA256" > "$RUNNER_TEMP/seed.sum"
+          echo "key=linux-fast-base-$(rattle/tools/linux/fast.sh sum base "$RUNNER_TEMP/seed.sum")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: kept
+        with:
+          path: rattle/build/fast
+          key: ${{ steps.sum.outputs.key }}
+      - name: Free some disk, and add swap
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          sudo fallocate -l 16G /swap-fast && sudo chmod 600 /swap-fast && sudo mkswap /swap-fast && sudo swapon /swap-fast
+          df -h /; free -m; nproc
+      - name: Stage 2, from the released compiler
+        if: steps.kept.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd antt && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal &&
+            rustup target add x86_64-unknown-linux-musl)
+          gh release download "$SEED_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$SEED" --dir "$RUNNER_TEMP"
+          echo "$SEED_SHA256  $RUNNER_TEMP/$SEED" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/$SEED"
+          /usr/bin/time -f 'stage 2 whole: %e s, peak %M KiB (largest process)' -a -o "$RUNNER_TEMP/whole" \
+            rattle/tools/linux/fast.sh base "$RUNNER_TEMP/$SEED"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/whole"
+      - uses: actions/cache/save@v4
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          path: rattle/build/fast
+          key: ${{ steps.sum.outputs.key }}
+      - name: Its steps, and the hand-over
+        run: |
+          set -euo pipefail
+          rattle/tools/linux/fast.sh report base | tee -a "$GITHUB_STEP_SUMMARY"
+          tar -C rattle/build/fast -cf - base | zstd -T0 -3 > "$RUNNER_TEMP/base.tar.zst"
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-fast-base, path: "${{ runner.temp }}/base.tar.zst", compression-level: 0, retention-days: 14, overwrite: true }
+
+  stage3:
+    needs: base
+    uses: ./.github/workflows/linux-fast-stage.yml
+    with: { stage: 3 }
+
+  stage4:
+    needs: stage3
+    uses: ./.github/workflows/linux-fast-stage.yml
+    with: { stage: 4 }
+
+  stage5:
+    needs: stage4
+    uses: ./.github/workflows/linux-fast-stage.yml
+    with: { stage: 5 }
+
+  bytes:
+    needs: stage5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: { name: linux-fast-base, path: "${{ runner.temp }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: linux-fast-stage5, path: "${{ runner.temp }}" }
+      - name: A and F in place
+        run: |
+          set -euo pipefail
+          mkdir -p rattle/build/fast
+          for part in base stage5; do zstd -dc "$RUNNER_TEMP/$part.tar.zst" | tar -C rattle/build/fast -xf -; done
+          rm -rf rattle/build/compiler
+          cp -R rattle/build/fast/base/generated rattle/build/compiler
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - name: The same bytes, and the wall times of the library and of a hello
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+        run: |
+          set -euo pipefail
+          ROUNDS_STD=$ROUNDS ROUNDS_HELLO=$((2 * ROUNDS + 1)) rattle/tools/linux/fast-compare.sh bytes "$RUNNER_TEMP/bytes"
+          cat "$RUNNER_TEMP/bytes/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-fast-bytes
+          path: |
+            ${{ runner.temp }}/bytes/*.tsv
+            ${{ runner.temp }}/bytes/*.log
+            ${{ runner.temp }}/bytes/summary.md
+          if-no-files-found: error
+          overwrite: true
+
+  prove:
+    needs: stage5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: { name: linux-fast-base, path: "${{ runner.temp }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: linux-fast-stage5, path: "${{ runner.temp }}" }
+      - name: A and F in place, and swap
+        run: |
+          set -euo pipefail
+          mkdir -p rattle/build/fast
+          for part in base stage5; do zstd -dc "$RUNNER_TEMP/$part.tar.zst" | tar -C rattle/build/fast -xf -; done
+          rm -rf rattle/build/compiler
+          cp -R rattle/build/fast/base/generated rattle/build/compiler
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          sudo fallocate -l 16G /swap-fast && sudo chmod 600 /swap-fast && sudo mkswap /swap-fast && sudo swapon /swap-fast
+      - name: LINUX.md's example with --prove by both
+        env:
+          ROUNDS_PROVE: ${{ inputs.rounds }}
+        run: |
+          set -euo pipefail
+          rattle/tools/linux/fast-compare.sh prove "$RUNNER_TEMP/prove"
+          cat "$RUNNER_TEMP/prove/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-fast-prove
+          path: |
+            ${{ runner.temp }}/prove/*.tsv
+            ${{ runner.temp }}/prove/*.log
+            ${{ runner.temp }}/prove/summary.md
+          if-no-files-found: error
+          overwrite: true
