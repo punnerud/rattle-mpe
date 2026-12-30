@@ -11,11 +11,16 @@ libraries=core,os,access,global,alloc,heap,std
 
 usage() {
   cat << 'END'
-usage: rattle build FILE [-o OUT]
+usage: rattle build FILE.rt [-o PROGRAM]
+       rattle build APP.crates [-o PROGRAM]
        rattle --version
 
-Compiles one file, with the standard library, to a static program for arm64 Linux.
-Experimental, not verified. --prove isn't there yet.
+A .crates file has a line for each crate, dependencies first: NAME ROOT DEPENDENCIES...
+ROOT is a root file or a crate's folder (with src/), relative to the .crates file. The last line is the program.
+Lines that are empty or begin with # are skipped. The standard library's crates aren't listed.
+
+Makes a static program for arm64 Linux. Experimental, not verified: no contract and no proof is checked.
+--prove isn't there yet.
 END
 }
 die() { printf 'rattle: error: %s\n' "$*" >&2; exit 1; }
@@ -42,26 +47,77 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$source" ] || die "no file to build"
 [ -f "$source" ] || die "no such file: $source"
-name=$(basename "$source")
-name=${name%.*}
-name=$(printf '%s' "$name" | tr -c 'A-Za-z0-9_' _)
-case $name in [0-9]* | '') name=_$name ;; esac
-[ -n "$out" ] || out=$name
+
+# add NAME ROOT DEPENDENCIES...: one more crate. names holds them in order, below_NAME what NAME needs of them.
+names=
+add() {
+  name=$1
+  root=$2
+  shift 2
+  case $name in *[!A-Za-z0-9_]* | [0-9]* | '') die "not a crate's name: $name" ;; esac
+  case " core os access global alloc heap std $names " in *" $name "*) die "there is a crate \`$name\` already" ;; esac
+  if [ -d "$root" ]; then
+    if [ -f "$root/src/main.rt" ]; then root=$root/src/main.rt; else root=$root/src/lib.rt; fi
+  fi
+  [ -f "$root" ] || die "no root file for $name: $root"
+  below=
+  for dependency in "$@"; do
+    case " core os access global alloc heap std " in *" $dependency "*) continue ;; esac
+    case " $names " in
+      *" $dependency "*) eval "below=\"\$below \$below_$dependency $dependency\"" ;;
+      *) die "\`$dependency\` is neither an earlier crate of the list nor of the standard library" ;;
+    esac
+  done
+  eval "below_$name=\$below root_$name=\$root"
+  names="$names $name"
+}
+
+case $source in
+  *.crates)
+    set -f
+    while read -r crate place dependencies || [ -n "$crate" ]; do
+      case $crate in '' | '#'*) continue ;; esac
+      [ -n "$place" ] || die "$source: $crate has no root"
+      case $place in /*) ;; *) place=$(dirname "$source")/$place ;; esac
+      # shellcheck disable=SC2086
+      add "$crate" "$place" $dependencies
+    done < "$source"
+    set +f
+    [ -n "$names" ] || die "$source lists no crate"
+    ;;
+  *)
+    single=$(basename "$source")
+    single=$(printf '%s' "${single%.*}" | tr -c 'A-Za-z0-9_' _)
+    case $single in [0-9]* | '' | core | os | access | global | alloc | heap | std) single=_$single ;; esac
+    add "$single" "$source"
+    ;;
+esac
+last=${names##* }
+[ -n "$out" ] || out=$last
+[ ! "$out" -ef "$source" ] || die "the program would overwrite $source"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 lib=$here/lib
-common="--library-crates $libraries --crate-name $name --target aarch64-linux"
-for library in core os access global alloc heap std; do
-  common="$common --interface $lib/$library.interface --codegen-interface $lib/$library.rtc"
-done
 threads=$(nproc 2> /dev/null || echo 1)
-# The words of `common` have no spaces but those between them: the folder's name is checked here.
-case $lib in *' '*) die "the folder of the installation has a space in its name: $lib" ;; esac
-"$here/libexec/rattle-compiler" interface $common --threads "$threads" --output "$work/app.interface" \
-  --codegen-output "$work/app.rtc" "$source"
-"$here/libexec/rattle-compiler" object $common --threads "$threads" --baseline --output "$work/app.object" "$source"
-"$here/libexec/rattle-link" link --unproved --target aarch64-linux --library-crates "$libraries" --crate-name "$name" \
-  --output "$out" "$lib"/access.object "$lib"/alloc.object "$lib"/core.object "$lib"/global.object "$lib"/heap.object \
-  "$lib"/os.object "$lib"/std.object "$work/app.object"
+for name in $names; do
+  eval "root=\$root_$name below=\$below_$name"
+  set -- --library-crates "$libraries" --crate-name "$name" --target aarch64-linux --threads "$threads"
+  for library in core os access global alloc heap std; do
+    set -- "$@" --interface "$lib/$library.interface" --codegen-interface "$lib/$library.rtc"
+  done
+  for dependency in $names; do
+    case " $below " in
+      *" $dependency "*) set -- "$@" --interface "$work/$dependency.interface" --codegen-interface "$work/$dependency.rtc" ;;
+    esac
+  done
+  "$here/libexec/rattle-compiler" interface "$@" --output "$work/$name.interface" --codegen-output "$work/$name.rtc" \
+    "$root"
+  "$here/libexec/rattle-compiler" object "$@" --baseline --output "$work/$name.object" "$root"
+done
+set --
+for library in access alloc core global heap os std; do set -- "$@" "$lib/$library.object"; done
+for name in $names; do set -- "$@" "$work/$name.object"; done
+"$here/libexec/rattle-link" link --unproved --target aarch64-linux --library-crates "$libraries" --crate-name "$last" \
+  --output "$out" "$@"

@@ -27,10 +27,6 @@ have() { command -v "$1" > /dev/null 2>&1; }
 
 check_system() {
   [ "$(uname -s)-$(uname -m)" = Linux-aarch64 ] || die "this is for arm64 Linux, not $(uname -s) on $(uname -m)"
-  cpuinfo=${RATTLE_CPUINFO:-/proc/cpuinfo}
-  if [ -r "$cpuinfo" ] && ! grep -qw atomics "$cpuinfo"; then
-    die "this processor lacks LSE atomics (ARMv8.1). A Raspberry Pi 5 or newer has them; a Pi 4 doesn't"
-  fi
   for tool in tar gzip mktemp readlink sha256sum; do have "$tool" || die "$tool is needed"; done
 }
 

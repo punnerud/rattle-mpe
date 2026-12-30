@@ -88,7 +88,8 @@ python3 -I tools/arm64-port/M4.2/add-a64-targets.py "$PWD" "$out/sources.crates"
 RATTLE=$rattle LINK=$linker python3 -I tools/linux-arm64-trial/native.py "$PWD" "$out/native"
 tar -czf "$out/native.tar.gz" -C "$out/native" rattle-compiler rattle-link lib objects.sum
 # What the arm64 machine needs to compile all of it again.
-tar -czf "$out/tree.tar.gz" BUILD.bazel compiler library bootstrap build/compiler tools/arm64-port/M4.2 tools/linux-arm64-trial
+# -h: some sources are links into third_party.
+tar -chzf "$out/tree.tar.gz" BUILD.bazel compiler library bootstrap build/compiler tools/arm64-port/M4.2 tools/linux-arm64-trial
 version=experimental-$(git rev-parse --short HEAD)
 tools/linux-arm64-trial/package.sh "$out/native" "$version" "$out/install"
 cp tools/linux-arm64-trial/test-install.sh "$out/install/"

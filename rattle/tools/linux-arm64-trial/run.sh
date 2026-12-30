@@ -28,6 +28,18 @@ for expected in "$built"/*.status; do
       continue
     fi
   fi
+  # TCP's TCP_RTO_MAX_MS and TCP_RTO_MIN_US, which this test sets, came with Linux 6.15.
+  if [ "$name" = programs-linux-tcp ]; then
+    release=$(uname -r)
+    major=${release%%.*}
+    minor=${release#*.}
+    minor=${minor%%.*}
+    if [ "$major" -lt 6 ] || { [ "$major" = 6 ] && [ "$minor" -lt 15 ]; }; then
+      elsewhere=$((elsewhere + 1))
+      echo "SKIPPED $name: not for this machine: its Linux $release is older than 6.15"
+      continue
+    fi
+  fi
   chmod +x "$test"
   wanted=$(cat "$expected")
   good=0

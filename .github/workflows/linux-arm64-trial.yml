@@ -103,7 +103,11 @@ jobs:
           name: linux-arm64-trial
       - run: tar -xzf built.tar.gz
       - name: Run the programs (this machine's page size is printed first)
-        run: sh run.sh built 3
+        # A test that fills a stack as large as the machine's memory takes long.
+        # The kernel writes a core dump to a pipe whatever `ulimit -c 0` says, and that takes minutes for such a stack.
+        run: |
+          sudo sysctl -w kernel.core_pattern=core
+          PROGRAM_SECONDS=300 sh run.sh built 3
 
   # The tests that have to do with pages, under kernels with other page sizes, in QEMU on the runner: 16 KiB is
   # Raspberry Pi 5's own kernel (but not its hardware), 64 KiB is Ubuntu's kernel for it. One boot each.
@@ -157,7 +161,7 @@ jobs:
           sudo chmod a+r image
           ls -l image
       - name: Boot it and run the programs
-        run: bash boot.sh kernel/image ${{ matrix.cpu }}
+        run: bash boot.sh kernel/image ${{ matrix.cpu }} kernel/root
 
   # The compiler as an arm64 program compiles the standard library and itself, and every object and both programs have to
   # be the bytes that the x86-64 compiler wrote.
