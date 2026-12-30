@@ -36,7 +36,7 @@ pub fn link_windows(
         Err(name) => return Err(BuildError::Link(link::Error::Undefined(name))),
     };
     objects.push(adapters);
-    link_with(objects, before_main, main_crate, limits, config, &lists, pool)
+    link_with(imports::without_unused(objects), before_main, main_crate, limits, config, &lists, pool)
 }
 
 fn link_with(

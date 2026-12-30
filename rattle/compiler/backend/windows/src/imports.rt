@@ -117,6 +117,46 @@ pub(crate) fn adapters(
     Ok((Object::new(definitions, Vec::new()), lists))
 }
 
+/// The objects without their declarations of foreign functions that no code refers to. An object lists all that it
+/// declares, the raw Windows functions too, and the link wants a definition for each declaration. (The rule is that of
+/// rattle-foundation/rattle's `foreign_functions` and `without_declared`.)
+#[partial]
+pub(crate) fn without_unused(objects: Vec<Object>) -> Vec<Object> {
+    let mut used = HashSet::new();
+    for object in &objects {
+        for batch in object.batches() {
+            for definition in batch.definitions() {
+                if let Symbol::Function(id) = definition.symbol() {
+                    used.insert(id);
+                }
+                for relocation in definition.contents().relocations() {
+                    if let Symbol::Function(id) = relocation.target() {
+                        used.insert(id);
+                    }
+                }
+                for pointer in definition.contents().pointers() {
+                    if let Symbol::Function(id) = pointer.target() {
+                        used.insert(id);
+                    }
+                }
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for object in objects {
+        let mut kept = Vec::new();
+        for declaration in object.imports() {
+            let is_unused = declaration.is_foreign()
+                && matches!(declaration.symbol(), Symbol::Function(id) if !used.contains(&id));
+            if !is_unused {
+                kept.push(declaration.clone());
+            }
+        }
+        all.push(Object::from_batches(object.into_batches(), kept));
+    }
+    all
+}
+
 fn dll_of(function: &str) -> Option<&'static str> {
     if routines::IMPORTS.contains(&function) {
         return Some(routines::DLL);
