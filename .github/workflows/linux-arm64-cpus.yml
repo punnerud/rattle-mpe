@@ -72,12 +72,12 @@ jobs:
             good=0; illegal=0; other=0; count=0; first=
             for status in built/*.status; do
               program=${status%.status}
-              # Only programs that need nothing but themselves: no words, input, signal or limits, and that should end with 0.
+              # Only programs that need nothing but themselves and a folder: no input, variables or signal, and that should end with 0.
               [ "$(cat "$status")" = 0 ] || continue
-              if cat "$program.args" "$program.signal" "$program.limits" "$program.in" "$program.env" 2> /dev/null | grep -q '[^[:space:]]'; then continue; fi
+              if cat "$program.args" "$program.signal" "$program.in" "$program.env" 2> /dev/null | grep -v "^@scratch$" | grep -q '[^[:space:]]'; then continue; fi
               count=$((count + 1)); [ $((count % 4)) = 0 ] || continue
               chmod +x "$program"; code=0
-              timeout 60 "${as[@]}" "$program" > output 2> errors < /dev/null || code=$?
+              rm -rf scratch; mkdir scratch; timeout 60 "${as[@]}" "$PWD/$program" "$PWD/scratch" > output 2> errors < /dev/null || code=$?
               if [ $code = 0 ] && cmp -s output "$program.out"; then good=$((good + 1))
               elif [ $code = 132 ]; then illegal=$((illegal + 1)); first=${first:-${program##*/}}
               else other=$((other + 1)); fi
