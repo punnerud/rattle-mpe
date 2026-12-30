@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """tests.py --rattle R --linker L --lib DIR --out OUT [--level baseline|quick|o3] [--jobs N] [--list FILE]: builds the original's program tests of the standard
-library (tests/library) for x86_64-windows, as their BUILD.bazel files name them, with the baseline generator, or
+library (tests/library) for x86_64-windows, as their BUILD.bazel files name them (crates.py reads them), with the baseline generator, or
 as levels.sh asks: `quick` is a dev build, `o3` the fastest code; DIR then has the libraries built at O3.
 
 EXPERIMENTAL: nothing about Windows is verified. DIR has the library's interfaces, layouts and objects for that
@@ -9,8 +9,10 @@ target, as build.sh leaves them. OUT gets the programs, the files that they are 
 run-tests.py reads on Windows. A test that is skipped is listed there with why. No expected value is changed."""
 import argparse, builtins, concurrent.futures, glob, json, os, pathlib, re, shutil, subprocess, sys
 
+sys.dont_write_bytecode = True
+import crates
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-LIBRARIES = ["core", "os", "access", "global", "alloc", "heap", "std"]
 # A shell reports 132 for a program that dies of SIGILL (a panic) and 133 for SIGTRAP (a stack overflow). The same
 # two ends on Windows give these codes.
 STATUS = {132: 0xC000001D, 133: 0xC00000FD}
@@ -55,6 +57,7 @@ C = "calls C's library, or code that cargo builds, which this script does not li
 TOO_LARGE = "over 2 GiB of code or statics, which no Windows executable can have (the loader refuses such an image)"
 TOO_DEEP = "asks for a stack above what this build for Windows allows (its stacks are committed whole, at most 1 GiB)"
 SKIPPED = {
+    "tests/dialect/conditions:conditions": NOT_WINDOWS + " (a module's file is missing there, on purpose)",
     "tests/dialect/conditions/modules:modules": NOT_WINDOWS,
     "tests/dialect/module_paths:module_paths": NOT_WINDOWS + " (a module's file is missing there, on purpose)",
     "tests/language/macros/corners:corners": NOT_WINDOWS,
@@ -130,19 +133,19 @@ def stack_limit(attributes):
     return int(found[1]) * 1024 if found else None
 
 
-def why_skipped(folder, attributes):
-    """Why a test says nothing about Windows, or why this script cannot build it; None if it is built."""
-    if attributes.get("signal"):
-        return "sends a Unix signal"
-    if stack_limit(attributes) is None:
-        return "sets limits of the Unix shell (ulimit)"
+# What is particular to Windows in building a crate is `refuses`, with why_skipped for a test as a whole.
+def refuses(attributes, files):
+    """Why a crate with these files can't be built for Windows; None if it can."""
     if attributes.get("cc_deps"):
         return "links C that is built for Linux"
-    deps = [d for d in attributes.get("deps", []) if d not in ("//library/std", "//library/core")]
-    if deps:
-        return "has a library of its own, which this script does not build yet"
-    for source in attributes.get("srcs", []):
-        text = (folder / source).read_text() if (folder / source).is_file() else ""
+    if attributes.get("rust_deps"):
+        return "links code that cargo builds, which this script does not link"
+    # An empty list says that its `extern` blocks are of C's library.
+    libc = "cc_deps" in attributes or "rust_deps" in attributes
+    for file in files:
+        text = file.read_text() if file.is_file() else ""
+        if libc and re.search(r'\bextern\s*(?:"C"\s*)?\{', text):
+            return "calls C's library, which this script does not link"
         if re.search(r"std::os::(unix|linux)\b|os::\{[^}]*\b(unix|linux)\b", text):
             return "uses std::os::unix or std::os::linux"
         if re.search(r'\bextern\s+"C"\s*\{', text):
@@ -150,6 +153,15 @@ def why_skipped(folder, attributes):
         if re.search(r"\basm!\s*\(", text):
             return "has inline assembly (Linux system calls)"
     return None
+
+
+def why_skipped(folder, attributes):
+    """Why a test says nothing about Windows, or why this script cannot build it; None if it is built."""
+    if attributes.get("signal"):
+        return "sends a Unix signal"
+    if stack_limit(attributes) is None:
+        return "sets limits of the Unix shell (ulimit)"
+    return refuses(attributes, [folder / source for source in attributes.get("srcs", [])])
 
 
 def main():
@@ -164,6 +176,41 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
+    def run(step):
+        try:
+            done = subprocess.run([str(word) for word in step], cwd=ROOT, capture_output=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            raise crates.NotBuilt("the compiler did not end in ten minutes")
+        if done.returncode:
+            errors = done.stderr.decode(errors="replace")
+            raise crates.NotBuilt(next((line for line in errors.splitlines() if line.startswith("error")), errors[:300]))
+
+    def library_names(crate):
+        return ",".join([*crates.STANDARD, *(it.name for it in [*crate.below, crate]
+                                             if it.library and it.name not in crates.STANDARD)])
+
+    def compile_crate(crate, stem):
+        """The interface and the object of a crate, at `args.level`, in work/STEM."""
+        work = args.out / "work" / stem
+        work.mkdir(parents=True, exist_ok=True)
+        crate.files = {kind: work / f"it.{kind}" for kind in ("interface", "rtc", "object", "rtg", "rtb")}
+        named = ["--library-crates", library_names(crate), "--crate-name", crate.name, "--target", "x86_64-windows",
+                 "--threads", str(args.threads)]
+        common = [*named, *crate.words]
+        for below in crate.below:
+            common += ["--interface", below.files["interface"], "--codegen-interface", below.files["rtc"]]
+        run([args.rattle, "interface", *common, "--output", crate.files["interface"], "--codegen-output",
+             crate.files["rtc"], crate.root])
+        if args.level == "baseline":
+            return run([args.rattle, "object", *common, "--baseline", "--output", crate.files["object"], crate.root])
+        # `bodies`, then `object`: a dev build takes the bodies that the crates below export, and O3 all of theirs.
+        run([args.rattle, "bodies", *common, "--export-output", crate.files["rtg"], "--output", crate.files["rtb"], crate.root])
+        read = "rtg" if args.level == "quick" else "rtb"
+        run([args.rattle, "object", *named, "--output", crate.files["object"], *crate.words,
+             *(["-O3"] if args.level == "o3" else []), crate.files["rtb"], *[below.files[read] for below in crate.below]])
+
+    made = crates.Crates(ROOT, args.lib, refuses, compile_crate)
+
     def build(target):
         name, folder, attributes = target
         entry = {"name": name}
@@ -176,64 +223,39 @@ def main():
             attributes = attributes | {"root": twins[0].name, "srcs": [twins[0].name]}
             folder = twins[0].parent
         stem = re.sub(r"\W", "_", name.removeprefix("tests/library/"))
-        work = args.out / "work" / stem
-        work.mkdir(parents=True, exist_ok=True)
-        core_only = "//library/std" not in attributes.get("deps", [])
-        libraries = ["core"] if core_only else LIBRARIES
-        common = ["--library-crates", ",".join(LIBRARIES), "--crate-name", name.split(":")[1].replace(".", "_"), "--target", "x86_64-windows", "--threads", str(args.threads)]
-        edition = ["--edition", f"{common[3]}/{attributes['crate_edition']}"] if "crate_edition" in attributes else []
-        common += edition
-        # What `env!` finds, as the crate's `crate_env` says (bazel/proofs.bzl).
-        variables = [word for variable, value in attributes.get("crate_env", {}).items()
-                     for word in ("--env", f"{common[3]}/{variable}={value}")]
-        common += variables
-        for library in libraries:
-            common += ["--interface", str(args.lib / f"{library}.interface"),
-                       "--codegen-interface", str(args.lib / f"{library}.rtc")]
+        crate_name = name.split(":")[1].replace(".", "_")
         # The root as Bazel names it, from the repository's folder: a program may print it.
-        stems = [attributes["root"]] if "root" in attributes else ["src/main.rt", "src/main.rs"]
-        roots = [folder / s for s in stems if (folder / s).is_file()]
-        if not roots:
+        package = folder.relative_to(ROOT).as_posix()
+        root = crates.root_of(ROOT, package, attributes, "src/main")
+        if root is None:
             return entry | {"not_built": "no root file"}
-        root = roots[0].relative_to(ROOT).as_posix()
-        interface = [args.rattle, "interface", *common, "--output", work / "app.interface",
-                     "--codegen-output", work / "app.rtc", root]
-        if args.level == "baseline":
-            code = [[args.rattle, "object", *common, "--baseline", "--output", work / "app.object", root]]
-        else:
-            # `bodies`, then `object`: a dev build takes the bodies that the crates below export, and O3 all of theirs.
-            own = work / "app.rtb"
-            words = ["--library-crates", ",".join(LIBRARIES), "--crate-name", common[3], "--target", "x86_64-windows",
-                     "--threads", str(args.threads), "--output", work / "app.object", *edition, *variables]
-            below = [args.lib / f"{library}.{'rtg' if args.level == 'quick' else 'rtb'}" for library in libraries]
-            code = [[args.rattle, "bodies", *common, "--export-output", work / "app.rtg", "--output", own, root],
-                    [args.rattle, "object", *words, *(["-O3"] if args.level == "o3" else []), own, *below]]
-        steps = [
-            interface,
-            *code,
-            [args.linker, "link", "--library-crates", ",".join(LIBRARIES), "--crate-name", common[3], "--unproved",
-             "--target", "x86_64-windows", "--stack-size", str(stack_limit(attributes) or 8 << 20),
-             *(["--table-space", str(attributes["table_space"])] if attributes.get("table_space") else []),
-             "--output", args.out / f"{stem}.exe",
-             *[args.lib / f"{library}.object" for library in sorted(libraries, key=lambda l: l + ".object")],
-             work / "app.object"],
-        ]
-        for step in steps:
-            try:
-                done = subprocess.run([str(word) for word in step], cwd=ROOT, capture_output=True, timeout=600)
-            except subprocess.TimeoutExpired:
-                return entry | {"not_built": "the compiler did not end in ten minutes"}
-            if done.returncode:
-                errors = done.stderr.decode(errors="replace")
-                first = next((line for line in errors.splitlines() if line.startswith("error")), errors[:300])
-                return entry | {"not_built": first[:300]}
+        try:
+            # A probe or a test that names no `deps` has `core` alone.
+            below = made.below(package, attributes.get("deps", []))
+            program = crates.Crate(crate_name, root, crates.words(crate_name, attributes), below)
+            compile_crate(program, stem)
+            standard = sorted((it for it in below if it.name in crates.STANDARD), key=lambda it: it.name + ".object")
+            others = [it for it in below if it.name not in crates.STANDARD]
+            run([args.linker, "link", "--library-crates", library_names(program), "--crate-name", crate_name,
+                 "--unproved", "--target", "x86_64-windows", "--stack-size", str(stack_limit(attributes) or 8 << 20),
+                 *(["--table-space", str(attributes["table_space"])] if attributes.get("table_space") else []),
+                 "--output", args.out / f"{stem}.exe",
+                 *[it.files["object"] for it in [*standard, *others, program]]])
+        except crates.Skipped as error:
+            return entry | {"skipped": str(error)}
+        except crates.NotBuilt as error:
+            return entry | {"not_built": str(error)[:300]}
         entry |= {"exe": f"{stem}.exe", "status": STATUS.get(attributes.get("status", 0), attributes.get("status", 0)),
                   "arguments": attributes.get("arguments", []), "variables": attributes.get("variables", {})}
         if reason:
             attributes = attributes | {"output": f"{twins[0].stem}.windows.out"}
         for key in ("input", "output"):
             if attributes.get(key):
-                shutil.copy(folder / attributes[key], args.out / f"{stem}.{key}")
+                try:
+                    file = crates.data_file(ROOT, folder.relative_to(ROOT).as_posix(), attributes[key], args.out / "work" / stem)
+                except crates.Skipped as error:
+                    return {"name": name, "skipped": str(error)}
+                shutil.copy(file, args.out / f"{stem}.{key}")
                 entry[key] = f"{stem}.{key}"
         if name.startswith("probes:"):
             (args.out / f"{stem}.reference.rs").write_text((ROOT / root).read_text())
