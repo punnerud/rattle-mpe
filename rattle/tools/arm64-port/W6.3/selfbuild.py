@@ -75,8 +75,11 @@ def folder_hash(folder):
     a Mac's std as such links), and the hash, and so the library bundle's keys, mustn't depend on that."""
     h = hashlib.sha256()
     entries = []
-    for dirpath, dirnames, filenames in os.walk(folder):
-        dirnames.sort()
+    # A linked folder is read through as the compiler reads it, unless it leads to a folder that it is in.
+    for dirpath, dirnames, filenames in os.walk(folder, followlinks=True):
+        real = os.path.realpath(dirpath)
+        dirnames[:] = sorted(d for d in dirnames if not (os.path.islink(os.path.join(dirpath, d)) and
+            (real + os.sep).startswith(os.path.realpath(os.path.join(dirpath, d)).rstrip(os.sep) + os.sep)))
         for name in filenames:
             entries.append(os.path.relpath(os.path.join(dirpath, name), folder))
     for rel in sorted(entries):
