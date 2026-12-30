@@ -1,5 +1,5 @@
-# EXPERIMENTAL: runs programs that were built on a Mac for x86_64-windows. It tests that these .exe files do what
-# their sources beside them say. Nothing about Windows is verified.
+# EXPERIMENTAL: builds the trial programs for x86_64-windows from this commit's sources on Linux, and runs them on
+# Windows. It tests that these programs do what their sources say. Nothing about Windows is verified, and no proof runs.
 name: windows-trial
 
 on:
@@ -10,24 +10,44 @@ on:
 permissions:
   contents: read
 
+env:
+  # As linux-deb.yml's and ci-proofs.yml's.
+  SEED_RELEASE: stage2-x86_64-linux-2026-12-19
+  SEED: rattle-stage2-x86_64-linux
+  SEED_SHA256: 94eab04dea98b954ae70ff6ef045d3c500146c768eff7264323b5bdd5325187b
+
 jobs:
-  # Git on Windows can't check this tree out: antt has files named con.rs, a reserved name there.
-  take:
+  # On Linux: Git on Windows can't check this tree out (antt has files named con.rs, a reserved name there), and the
+  # compiler that builds the programs is built here.
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: rattle/tools/windows-trial
+      - name: Rust, as antt/rust-toolchain.toml names it
+        run: |
+          cd antt
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build the compiler, the linker for Windows and the programs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$SEED_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$SEED" --dir "$RUNNER_TEMP"
+          echo "$SEED_SHA256  $RUNNER_TEMP/$SEED" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/$SEED"
+          rattle/tools/windows-trial/build.sh "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/exe"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-trial
-          path: rattle/tools/windows-trial
+          path: ${{ runner.temp }}/exe
           if-no-files-found: error
   run:
     name: trial programs on windows-latest (experimental)
-    needs: take
+    needs: build
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
