@@ -6,6 +6,10 @@
 -- those words read no X18 and no byte of the changed code is `followed`'s premise, and isn't proved here.
 -- The model is the arm64 backend's (`../../arm64/model`). Nothing here is used by another crate.
 
+pub mod Poke
+pub mod Reach
+pub mod Image
+
 from Arm64.Decode use branch, decode, decode_more
 from Arm64.Richer use decode_richer, logical_constant, repeated
 from Arm64.Execute use Machine, execute, next_pc, signed, wrap
@@ -17,18 +21,18 @@ from std.Option use none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- One word, as the processor runs it.
-pub step : (word : ℕ) → Machine → Machine
+unfoldable pub step : (word : ℕ) → Machine → Machine
 step word m = elim (decode word) [ none ↦ m | some i ↦ execute i m ]
 
 -- `cfinv`
-pub one : Machine → Machine
+unfoldable pub one : Machine → Machine
 one m = step 0xD500401F m
 
 -- `mrs x18, nzcv; eor x18, x18, #1 << 29; msr nzcv, x18`, the linker's `CARRY_INVERTED`.
-pub three : Machine → Machine
+unfoldable pub three : Machine → Machine
 three m = step 0xD51B4212 (step 0xD2630252 (step 0xD53B4212 m))
 
-pub start : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ) → Machine
+unfoldable pub start : (x : ℕ → ℕ) (sp pc : ℕ) (n z c v : Bool) (q bytes : ℕ → ℕ) → Machine
 start x sp pc n z c v q bytes = record {
   registers = record { x = x; sp = sp; pc = pc; n = n; z = z; c = c; v = v; q = q };
   bytes = bytes;
@@ -231,11 +235,11 @@ branch_moves_only distance m = refl
 
 -- ## The whole of it, from memory
 
-pub word_at : (bytes : ℕ → ℕ) (at : ℕ) → ℕ
+unfoldable pub word_at : (bytes : ℕ → ℕ) (at : ℕ) → ℕ
 word_at bytes at = bytes at + bytes (at + 1) * 256 + bytes (at + 2) * 65536 + bytes (at + 3) * 16777216
 
 -- The word at the pc, run.
-pub next : Machine → Machine
+unfoldable pub next : Machine → Machine
 next m = step (word_at m.bytes m.registers.pc) m
 
 -- `b`, `distance` words on.
@@ -296,7 +300,7 @@ early at k fits = grind_qf only fits
 
 -- ## One step of the old program, as steps of the new
 
-pub runs : (count : ℕ) → Machine → Machine
+unfoldable pub runs : (count : ℕ) → Machine → Machine
 runs zero m = m
 runs (suc count) m = next (runs count m)
 
@@ -313,7 +317,7 @@ pub record Same (differs : ℕ → Bool) (old new : Machine) : Type 0 where
   pub same_bytes : (address : ℕ) → differs address ≡ false → old.bytes address ≡ new.bytes address
 
 -- What the five steps lead to.
-pub moved : (new : Machine) (at k : ℕ) → new.registers.pc ≡ at → IsReplaced new.bytes at k → Machine
+unfoldable pub moved : (new : Machine) (at k : ℕ) → new.registers.pc ≡ at → IsReplaced new.bytes at k → Machine
 moved new at k is_at replaced =
     execute (branch (2 ^ 26 - (k + 2)))
       (three (start new.registers.x new.registers.sp (at + 4 * k) new.registers.n new.registers.z
@@ -445,3 +449,15 @@ followed differs old new same each (suc count) =
       count = before.count + after.count;
       same = subst (Same differs (runs (suc count) old)) (added before.count after.count new) after.same;
     }
+
+-- Neither changes memory.
+pub one_keeps : (m : Machine) → (one m).bytes ≡ m.bytes
+unfolding one step decode decode_more
+one_keeps m = refl
+
+pub moved_keeps : (new : Machine) (at k : ℕ) (is_at : new.registers.pc ≡ at) (replaced : IsReplaced new.bytes at k)
+    → (moved new at k is_at replaced).bytes ≡ new.bytes
+unfolding moved one start step decode decode_more
+moved_keeps new at k is_at replaced =
+    same_bytes new.registers.x new.registers.sp (at + 4 * k) new.registers.n new.registers.z new.registers.c
+      new.registers.v new.registers.q new.bytes

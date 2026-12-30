@@ -1,0 +1,244 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A run of an image with CFINVs is matched by a run of the image with their replacements, if each word that the run
+-- reaches passes a check or lies in a piece for which the same is shown by itself.
+--
+-- `code` says which addresses are the text, `differs` which of them the link changed. The check of a plain word: the
+-- same word in both images, it names no X18, what it loads isn't a changed byte (so data in the text is read only
+-- where nothing was changed), and it stores nothing in the text. A store there faults where the loader maps the text
+-- R+X, and the model has no fault: that the mapping is so is the premise about stores.
+
+from LinuxArm64 use
+    IsReplaced, Same, added, detoured, is_stepped, moved_keeps, next, one_keeps, replaced_step, runs, step, word_at
+from LinuxArm64.Poke use names_18, poke, poked, unnamed
+from LinuxArm64.Reach use
+    Agrees, Alike, Both, Misses, Nothing, Span, loaded_same, loads_of, stored_alike, stores_of, untouched
+from Arm64.Decode use Instr, decode, decode_more
+from Arm64.Execute use Machine, execute, next_pc, set_bytes, set_registers
+from Arm64.State use Registers, with_pc
+from native.Bool use eqb-eq-true_iff
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌<◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- The four bytes of a word are text.
+pub record IsText (code : ℕ → Bool) (at : ℕ) : Type 0 where
+  pub first : code at ≡ true
+  pub second : code (at + 1) ≡ true
+  pub third : code (at + 2) ≡ true
+  pub fourth : code (at + 3) ≡ true
+
+-- The text in memory is the image's.
+unfoldable pub Holds : (code : ℕ → Bool) (image bytes : ℕ → ℕ) → Type 0
+Holds code image bytes = (x : ℕ) → code x ≡ true → bytes x ≡ image x
+
+pub record Related (code differs : ℕ → Bool) (before after : ℕ → ℕ) (old new : Machine) : Type 0 where
+  pub same : Same differs old new
+  pub old_text : Holds code before old.bytes
+  pub new_text : Holds code after new.bytes
+
+pub record IsMatched (code differs : ℕ → Bool) (before after : ℕ → ℕ) (old new : Machine) : Type 0 where
+  pub count : ℕ
+  pub related : Related code differs before after old (runs count new)
+
+unfoldable pub Clear : (differs : ℕ → Bool) → List Span → Type 0
+Clear differs [] = Nothing
+Clear differs (it ∷ rest) =
+    Both ((j : ℕ) → j < it.count → differs (it.at + j) ≡ false) (Clear differs rest)
+
+pub agree : (differs : ℕ → Bool) (old new : Machine) → Same differs old new → (spans : List Span)
+    → Clear differs spans → Agrees old.bytes new.bytes spans
+unfolding Clear Agrees Alike
+agree differs old new same [] clear = record {}
+agree differs old new same (it ∷ rest) clear = record {
+  here = λ j inside. same.same_bytes (it.at + j) (clear.here j inside);
+  there = agree differs old new same rest clear.there;
+}
+
+pub same_word : (code : ℕ → Bool) (image bytes : ℕ → ℕ) → Holds code image bytes → (at : ℕ) → IsText code at
+    → word_at bytes at ≡ word_at image at
+unfolding word_at Holds
+same_word code image bytes holds at text =
+    ap (λ v. v + bytes (at + 1) * 256 + bytes (at + 2) * 65536 + bytes (at + 3) * 16777216) (holds at text.first)
+    ∙ ap (λ v. image at + v * 256 + bytes (at + 2) * 65536 + bytes (at + 3) * 16777216)
+        (holds (at + 1) text.second)
+    ∙ ap (λ v. image at + image (at + 1) * 256 + v * 65536 + bytes (at + 3) * 16777216)
+        (holds (at + 2) text.third)
+    ∙ ap (λ v. image at + image (at + 1) * 256 + image (at + 2) * 65536 + v * 16777216)
+        (holds (at + 3) text.fourth)
+
+pub is_next : (m : Machine) (word : ℕ) (i : Instr) → word_at m.bytes m.registers.pc ≡ word
+    → decode word ≡ some i → next m ≡ execute i m
+unfolding next step
+is_next m word i there known =
+    ap (λ o. elim o [ none ↦ m | some j ↦ execute j m ])
+      (ap decode there ∙ known)
+
+-- ## A plain word
+
+pub record IsPlain (code differs : ℕ → Bool) (before after : ℕ → ℕ) (now : Machine) : Type 0 where
+  pub instr : Instr
+  pub text : IsText code now.registers.pc
+  pub kept : word_at after now.registers.pc ≡ word_at before now.registers.pc
+  pub known : decode (word_at before now.registers.pc) ≡ some instr
+  pub unnamed_18 : names_18 instr ≡ false
+  pub loads : Clear differs (loads_of instr now.registers)
+  pub stores : (x : ℕ) → code x ≡ true → Misses x (stores_of instr now.registers)
+
+pub pick : (t : Bool) (i : ℕ) → eqb i 18 ≡ t → (ours theirs : ℕ → ℕ)
+    → ((j : ℕ) → eqb j 18 ≡ false → theirs j ≡ ours j) → ours i ≡ cond t (ours 18) (theirs i)
+pick false i known ours theirs alike = sym (alike i known)
+pick true i known ours theirs alike = ap ours ((eqb-eq-true_iff i 18).0 known)
+
+pub same_registers : (a b : Registers) → a.x ≡ b.x → a.sp ≡ b.sp → a.pc ≡ b.pc → a.n ≡ b.n → a.z ≡ b.z
+    → a.c ≡ b.c → a.v ≡ b.v → a.q ≡ b.q → a ≡ b
+same_registers a b hx hsp hpc hn hz hc hv hq =
+    ap (λ t. record a { x = t }) hx
+    ∙ ap (λ t. record a { x = b.x; sp = t }) hsp
+    ∙ ap (λ t. record a { x = b.x; sp = b.sp; pc = t }) hpc
+    ∙ ap (λ t. record a { x = b.x; sp = b.sp; pc = b.pc; n = t }) hn
+    ∙ ap (λ t. record a { x = b.x; sp = b.sp; pc = b.pc; n = b.n; z = t }) hz
+    ∙ ap (λ t. record a { x = b.x; sp = b.sp; pc = b.pc; n = b.n; z = b.z; c = t }) hc
+    ∙ ap (λ t. record a { x = b.x; sp = b.sp; pc = b.pc; n = b.n; z = b.z; c = b.c; v = t }) hv
+    ∙ ap (λ t. record a { x = b.x; sp = b.sp; pc = b.pc; n = b.n; z = b.z; c = b.c; v = b.v; q = t }) hq
+
+-- The new machine is the old one's registers with its own memory, and something in X18.
+pub as_poked : (differs : ℕ → Bool) (old new : Machine) → Same differs old new
+    → new ≡ poked (new.registers.x 18) (record { registers = old.registers; bytes = new.bytes })
+unfolding poked poke
+as_poked differs old new same =
+    ap (λ registers. record { registers = registers; bytes = new.bytes })
+      (same_registers new.registers (poke (new.registers.x 18) old.registers)
+         (fun_ext λ i. pick (eqb i 18) i refl new.registers.x old.registers.x same.same_x)
+         (sym same.same_sp) (sym same.same_pc) (sym same.same_n) (sym same.same_z) (sym same.same_c)
+         (sym same.same_v) (sym same.same_q))
+
+pub plain_step : (code differs : ℕ → Bool) (before after : ℕ → ℕ) (old new : Machine)
+    → Related code differs before after old new → IsPlain code differs before after old
+    → Related code differs before after (next old) (next new)
+unfolding poked poke execute Holds
+plain_step code differs before after old new related plain =
+    let i = plain.instr in
+    let same = related.same in
+    let at = old.registers.pc in
+    let w = new.registers.x 18 in
+    let mid : Machine = record { registers = old.registers; bytes = new.bytes } in
+    let agrees = agree differs old new same (loads_of i old.registers) plain.loads in
+    let loaded = loaded_same old.bytes new.bytes old.registers i agrees in
+    let first : next old ≡ execute i old =
+          is_next old (word_at before at) i (same_word code before old.bytes related.old_text at plain.text)
+            plain.known in
+    let there : word_at new.bytes new.registers.pc ≡ word_at before at =
+          ap (word_at new.bytes) (sym same.same_pc)
+          ∙ same_word code after new.bytes related.new_text at plain.text ∙ plain.kept in
+    let second : next new ≡ poked w (execute i mid) =
+          is_next new (word_at before at) i there plain.known
+          ∙ ap (execute i) (as_poked differs old new same)
+          ∙ unnamed w i mid plain.unnamed_18 in
+    let out : Related code differs before after (execute i old) (poked w (execute i mid)) =
+          record {
+            same = record {
+              same_x = λ j other.
+                ap (λ r. r.x j) loaded ∙ sym (ap (λ t. cond t w ((set_registers i new.bytes old.registers).x j)) other);
+              same_sp = ap (λ r. r.sp) loaded;
+              same_pc = refl;
+              same_n = ap (λ r. r.n) loaded;
+              same_z = ap (λ r. r.z) loaded;
+              same_c = ap (λ r. r.c) loaded;
+              same_v = ap (λ r. r.v) loaded;
+              same_q = ap (λ r. r.q) loaded;
+              same_bytes = λ address alike.
+                stored_alike old.bytes new.bytes old.registers address i agrees (same.same_bytes address alike);
+            };
+            old_text = λ x text.
+              untouched old.bytes old.registers x i (plain.stores x text) ∙ related.old_text x text;
+            new_text = λ x text.
+              untouched new.bytes old.registers x i (plain.stores x text) ∙ related.new_text x text;
+          } in
+    subst⁻¹ (λ a. Related code differs before after a (next new)) first
+      (subst⁻¹ (Related code differs before after (execute i old)) second out)
+
+-- ## A replaced CFINV
+
+pub record IsAtCfinv (code : ℕ → Bool) (before after : ℕ → ℕ) (now : Machine) : Type 0 where
+  pub at : ℕ
+  pub k : ℕ
+  pub is_at : now.registers.pc ≡ at
+  pub cfinv : word_at before at ≡ 0xD500401F
+  pub replaced : IsReplaced after at k
+  pub text : IsText code at
+  pub reads : IsText code (at + 4 * k)
+  pub flips : IsText code (at + 4 * k + 4)
+  pub writes : IsText code (at + 4 * k + 4 + 4)
+  pub back : IsText code (at + 4 * k + 4 + 4 + 4)
+
+pub replaced_word : (code differs : ℕ → Bool) (before after : ℕ → ℕ) (old new : Machine)
+    → Related code differs before after old new → IsAtCfinv code before after old
+    → Related code differs before after (next old) (runs 5 new)
+unfolding Holds
+replaced_word code differs before after old new related it =
+    let at = it.at in
+    let k = it.k in
+    let same = related.same in
+    let old_word = same_word code before old.bytes related.old_text at it.text ∙ it.cfinv in
+    let word = same_word code after new.bytes related.new_text in
+    let replaced : IsReplaced new.bytes at k = record {
+          reaches = it.replaced.reaches;
+          fits = it.replaced.fits;
+          there = word at it.text ∙ it.replaced.there;
+          reads = word (at + 4 * k) it.reads ∙ it.replaced.reads;
+          flips = word (at + 4 * k + 4) it.flips ∙ it.replaced.flips;
+          writes = word (at + 4 * k + 4 + 4) it.writes ∙ it.replaced.writes;
+          back = word (at + 4 * k + 4 + 4 + 4) it.back ∙ it.replaced.back;
+        } in
+    let is_at = sym same.same_pc ∙ it.is_at in
+    let alike = replaced_step differs old new at k it.is_at old_word replaced same in
+    let kept_old : (next old).bytes ≡ old.bytes =
+          ap (λ m. m.bytes) (is_stepped old at it.is_at old_word) ∙ one_keeps old in
+    let kept_new : (runs 5 new).bytes ≡ new.bytes =
+          ap (λ m. m.bytes) (detoured new at k is_at replaced) ∙ moved_keeps new at k is_at replaced in
+    record {
+      same = alike;
+      old_text = λ x text. ap (λ bytes. bytes x) kept_old ∙ related.old_text x text;
+      new_text = λ x text. ap (λ bytes. bytes x) kept_new ∙ related.new_text x text;
+    }
+
+-- ## A run
+
+-- What stands where the old program is. A piece (the words of a locked instruction, the `clone` shim) has its own
+-- proof that the new program matches one step of it.
+pub data Kind (code differs : ℕ → Bool) (before after : ℕ → ℕ) (now : Machine) : Type 0 where
+  plain : IsPlain code differs before after now → Kind code differs before after now
+  cfinv_word : IsAtCfinv code before after now → Kind code differs before after now
+  piece : ((new : Machine) → Related code differs before after now new
+             → IsMatched code differs before after (next now) new)
+      → Kind code differs before after now
+
+pub matched : (code differs : ℕ → Bool) (before after : ℕ → ℕ) (old new : Machine)
+    → Kind code differs before after old → Related code differs before after old new
+    → IsMatched code differs before after (next old) new
+unfolding runs next
+matched code differs before after old new (plain it) related =
+    record { count = 1; related = plain_step code differs before after old new related it }
+matched code differs before after old new (cfinv_word it) related =
+    record { count = 5; related = replaced_word code differs before after old new related it }
+matched code differs before after old new (piece proof) related = proof new related
+
+pub run_matched : (code differs : ℕ → Bool) (before after : ℕ → ℕ) (old new : Machine)
+    → Related code differs before after old new
+    → ((i : ℕ) → Kind code differs before after (runs i old))
+    → (count : ℕ) → IsMatched code differs before after (runs count old) new
+unfolding runs
+run_matched code differs before after old new related each zero = record { count = 0; related = related }
+run_matched code differs before after old new related each (suc count) =
+    let sofar = run_matched code differs before after old new related each count in
+    let step_on = matched code differs before after (runs count old) (runs sofar.count new) (each count)
+          sofar.related in
+    record {
+      count = sofar.count + step_on.count;
+      related = subst (Related code differs before after (runs (suc count) old))
+        (added sofar.count step_on.count new) step_on.related;
+    }

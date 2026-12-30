@@ -1,0 +1,1195 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What each instruction loads and stores. Its registers depend on memory only through what it loads, a byte that it
+-- stores depends only on that byte and on what it loads, and what it doesn't store stays. Written out by families.
+
+from Arm64.Decode use
+    Instr, Logic, ShiftBy, Sum, adr, adcs, add, adds, and, ands, arithmetic, asrv, bfm, br, branch, branch_if,
+    branch_nonzero, casal, ccmp, cfinv, clz, cmeq_2d, cnt_8b, addv_8b, sub_immediate, add_stack, csel, csinc, dup_2d,
+    eor, extr, fcmp, fcvt, fcvtzs, fmadd, fmov_to_d, fmov_from_d, fmov_from_s, hint, ldaddal, ldr, ldrsw_literal,
+    ldur_q, logic, lslv, lsrv, madd, movk, movz, mrs_nzcv, msr_nzcv, msub, orr, post, pre, rbit, richer, rorv, sbcs,
+    sbfm, scvtf, sdiv, shift_by, single, str, stur_q, sub, subs, sum, swpal, ubfm, udiv, umov_d, umulh, unscaled
+use Arm64.Richer as R
+from Arm64.Richer use Place, Richer, after_moving, ahead, before_moving, indexed
+from Arm64.Execute use
+    access_address, byte_count, indexed_base, load, set_bytes, set_registers, signed, stored, wrap
+use Arm64.RicherRuns as Runs
+from Arm64.RicherRuns use address_of, load_bytes, loaded, moves_base
+from Arm64.State use Registers, base, reg, vector, with_reg, with_vector
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+
+pub record Span : Type 0 where
+  pub at : ℕ
+  pub count : ℕ
+
+unfoldable pub span : (at count : ℕ) → Span
+span at count = record { at = at; count = count }
+
+-- The two memories hold the same in the span.
+unfoldable pub Alike : (bytes others : ℕ → ℕ) → Span → Type 0
+Alike bytes others it = (j : ℕ) → j < it.count → bytes (it.at + j) ≡ others (it.at + j)
+
+-- The address is not in the span.
+pub Apart : (address : ℕ) → Span → Type 0
+Apart address it = (j : ℕ) → j < it.count → eqb address (it.at + j) ≡ false
+
+pub record Both (first second : Type 0) : Type 0 where
+  pub here : first
+  pub there : second
+
+pub record Nothing : Type 0 where
+
+unfoldable pub Agrees : (bytes others : ℕ → ℕ) → List Span → Type 0
+Agrees bytes others [] = Nothing
+Agrees bytes others (it ∷ rest) = Both (Alike bytes others it) (Agrees bytes others rest)
+
+unfoldable pub Misses : (address : ℕ) → List Span → Type 0
+Misses address [] = Nothing
+Misses address (it ∷ rest) = Both (Apart address it) (Misses address rest)
+
+pub at_zero : (a : ℕ) → a + 0 ≡ a
+at_zero a = omega
+
+pub shifted_by : (a j : ℕ) → a + 1 + j ≡ a + suc j
+shifted_by a j = omega
+
+pub first_of : (n : ℕ) → 0 < suc n
+first_of n = omega
+
+pub next_of : (j n : ℕ) → j < n → suc j < suc n
+next_of j n h = omega
+
+pub tail : (bytes others : ℕ → ℕ) (a n : ℕ) → Alike bytes others (span a (suc n))
+    → Alike bytes others (span (a + 1) n)
+unfolding Alike span
+tail bytes others a n h = λ j inside.
+    ap bytes (shifted_by a j) ∙ h (suc j) (next_of j n inside) ∙ ap others (sym (shifted_by a j))
+
+pub head : (bytes others : ℕ → ℕ) (a n : ℕ) → Alike bytes others (span a (suc n)) → bytes a ≡ others a
+unfolding Alike span
+head bytes others a n h = ap bytes (sym (at_zero a)) ∙ h 0 (first_of n) ∙ ap others (at_zero a)
+
+pub rest_apart : (x a n : ℕ) → Apart x (span a (suc n)) → Apart x (span (a + 1) n)
+unfolding Apart span
+rest_apart x a n h = λ j inside. ap (eqb x) (shifted_by a j) ∙ h (suc j) (next_of j n inside)
+
+pub not_first : (x a n : ℕ) → Apart x (span a (suc n)) → eqb x a ≡ false
+unfolding Apart span
+not_first x a n h = ap (eqb x) (sym (at_zero a)) ∙ h 0 (first_of n)
+
+pub load_same : (n a : ℕ) (bytes others : ℕ → ℕ) → Alike bytes others (span a n)
+    → load n a bytes ≡ load n a others
+unfolding load
+load_same zero a bytes others h = refl
+load_same (suc n) a bytes others h =
+    ap (λ v. v % 256 + 256 * load n (a + 1) bytes) (head bytes others a n h)
+    ∙ ap (λ v. others a % 256 + 256 * v) (load_same n (a + 1) bytes others (tail bytes others a n h))
+
+pub stored_same : (n a word : ℕ) (bytes others : ℕ → ℕ) (x : ℕ) → bytes x ≡ others x
+    → stored n a word bytes x ≡ stored n a word others x
+unfolding stored
+stored_same zero a word bytes others x h = h
+stored_same (suc n) a word bytes others x h =
+    ap (λ v. cond (eqb x a) (word % 256) v) (stored_same n (a + 1) (word / 256) bytes others x h)
+
+pub stored_apart : (n a word : ℕ) (bytes : ℕ → ℕ) (x : ℕ) → Apart x (span a n)
+    → stored n a word bytes x ≡ bytes x
+unfolding stored
+stored_apart zero a word bytes x h = refl
+stored_apart (suc n) a word bytes x h =
+    ap (λ t. cond t (word % 256) (stored n (a + 1) (word / 256) bytes x)) (not_first x a n h)
+    ∙ stored_apart n (a + 1) (word / 256) bytes x (rest_apart x a n h)
+
+pub load_same_r : (n a : ℕ) (bytes others : ℕ → ℕ) → Alike bytes others (span a n)
+    → load_bytes n a bytes ≡ load_bytes n a others
+unfolding load_bytes
+load_same_r zero a bytes others h = refl
+load_same_r (suc n) a bytes others h =
+    ap (λ v. v % 256 + 256 * load_bytes n (a + 1) bytes) (head bytes others a n h)
+    ∙ ap (λ v. others a % 256 + 256 * v) (load_same_r n (a + 1) bytes others (tail bytes others a n h))
+
+pub stored_same_r : (n a word : ℕ) (bytes others : ℕ → ℕ) (x : ℕ) → bytes x ≡ others x
+    → Runs.stored n a word bytes x ≡ Runs.stored n a word others x
+unfolding Runs.stored
+stored_same_r zero a word bytes others x h = h
+stored_same_r (suc n) a word bytes others x h =
+    ap (λ v. cond (eqb x a) (word % 256) v) (stored_same_r n (a + 1) (word / 256) bytes others x h)
+
+pub stored_apart_r : (n a word : ℕ) (bytes : ℕ → ℕ) (x : ℕ) → Apart x (span a n)
+    → Runs.stored n a word bytes x ≡ bytes x
+unfolding Runs.stored
+stored_apart_r zero a word bytes x h = refl
+stored_apart_r (suc n) a word bytes x h =
+    ap (λ t. cond t (word % 256) (Runs.stored n (a + 1) (word / 256) bytes x)) (not_first x a n h)
+    ∙ stored_apart_r n (a + 1) (word / 256) bytes x (rest_apart x a n h)
+
+pub casal_apart : (t : Bool) (n a word : ℕ) (bytes : ℕ → ℕ) (x : ℕ) → Apart x (span a n)
+    → cond t (stored n a word bytes) bytes x ≡ bytes x
+casal_apart false n a word bytes x h = refl
+casal_apart true n a word bytes x h = stored_apart n a word bytes x h
+
+pub casal_same : (t : Bool) (n a word : ℕ) (bytes others : ℕ → ℕ) (x : ℕ) → bytes x ≡ others x
+    → cond t (stored n a word bytes) bytes x ≡ cond t (stored n a word others) others x
+casal_same false n a word bytes others x h = h
+casal_same true n a word bytes others x h = stored_same n a word bytes others x h
+
+
+pub loads_of : Instr → Registers → List Span
+loads_of (logic and d n m) s = []
+loads_of (logic orr d n m) s = []
+loads_of (logic eor d n m) s = []
+loads_of (logic ands d n m) s = []
+loads_of (sum add d n m) s = []
+loads_of (sum sub d n m) s = []
+loads_of (sum adds d n m) s = []
+loads_of (sum subs d n m) s = []
+loads_of (sum adcs d n m) s = []
+loads_of (sum sbcs d n m) s = []
+loads_of (shift_by lslv d n m) s = []
+loads_of (shift_by lsrv d n m) s = []
+loads_of (shift_by asrv d n m) s = []
+loads_of (shift_by rorv d n m) s = []
+loads_of (madd d n m a) s = []
+loads_of (msub d n m a) s = []
+loads_of (umulh d n m) s = []
+loads_of (sdiv d n m) s = []
+loads_of (udiv d n m) s = []
+loads_of (csel d n m condition) s = []
+loads_of (csinc d n m condition) s = []
+loads_of (clz d n) s = []
+loads_of (rbit d n) s = []
+loads_of (extr d n m low) s = []
+loads_of (movz d imm16 part) s = []
+loads_of (movk d imm16 part) s = []
+loads_of (ubfm d n imms) s = []
+loads_of (sbfm d n imms) s = []
+loads_of (bfm d n imms) s = []
+loads_of (ldr size unscaled t n imm9) s = [ span (access_address unscaled n imm9 s) (byte_count size) ]
+loads_of (ldr size post t n imm9) s = [ span (access_address post n imm9 s) (byte_count size) ]
+loads_of (ldr size pre t n imm9) s = [ span (access_address pre n imm9 s) (byte_count size) ]
+loads_of (str size unscaled t n imm9) s = []
+loads_of (str size post t n imm9) s = []
+loads_of (str size pre t n imm9) s = []
+loads_of (ldrsw_literal t imm19) s = [ span (wrap (s.pc + signed 21 (4 * imm19))) 4 ]
+loads_of (adr d imm21) s = []
+loads_of (branch imm26) s = []
+loads_of (branch_if condition imm19) s = []
+loads_of (br n) s = []
+loads_of (branch_nonzero t imm19) s = []
+loads_of (sub_immediate d n imm12) s = []
+loads_of (ccmp n m condition nzcv) s = []
+loads_of (cfinv) s = []
+loads_of (swpal size own t n) s = [ span (base s n) (byte_count size) ]
+loads_of (ldaddal size own t n) s = [ span (base s n) (byte_count size) ]
+loads_of (casal size own t n) s = [ span (base s n) (byte_count size) ]
+loads_of (hint) s = []
+loads_of (ldur_q t n imm9) s = [ span (access_address unscaled n imm9 s) 16 ]
+loads_of (stur_q t n imm9) s = []
+loads_of (cmeq_2d d n m) s = []
+loads_of (dup_2d d n) s = []
+loads_of (cnt_8b d n) s = []
+loads_of (addv_8b d n) s = []
+loads_of (arithmetic op f d n m) s = []
+loads_of (single op f d n) s = []
+loads_of (fmadd f d n m a) s = []
+loads_of (fcmp f n m) s = []
+loads_of (fcvt to d n) s = []
+loads_of (umov_d d n half) s = []
+loads_of (scvtf f d n) s = []
+loads_of (fcvtzs f d n) s = []
+loads_of (mrs_nzcv t) s = []
+loads_of (msr_nzcv t) s = []
+loads_of (fmov_to_d d n) s = []
+loads_of (fmov_from_d d n) s = []
+loads_of (fmov_from_s d n) s = []
+loads_of (add_stack d n imm12) s = []
+loads_of (richer (R.bitwise wide R.Bitwise.and flips kind amount d n m)) s = []
+loads_of (richer (R.bitwise_constant wide R.Bitwise.and value d n)) s = []
+loads_of (richer (R.bitwise wide R.Bitwise.orr flips kind amount d n m)) s = []
+loads_of (richer (R.bitwise_constant wide R.Bitwise.orr value d n)) s = []
+loads_of (richer (R.bitwise wide R.Bitwise.eor flips kind amount d n m)) s = []
+loads_of (richer (R.bitwise_constant wide R.Bitwise.eor value d n)) s = []
+loads_of (richer (R.bitwise wide R.Bitwise.ands flips kind amount d n m)) s = []
+loads_of (richer (R.bitwise_constant wide R.Bitwise.ands value d n)) s = []
+loads_of (richer (R.sum wide subtracts false kind amount d n m)) s = []
+loads_of (richer (R.sum_of_half wide subtracts false signed d n m)) s = []
+loads_of (richer (R.sum_constant wide subtracts false value d n)) s = []
+loads_of (richer (R.sum_carry wide subtracts false d n m)) s = []
+loads_of (richer (R.sum wide subtracts true kind amount d n m)) s = []
+loads_of (richer (R.sum_of_half wide subtracts true signed d n m)) s = []
+loads_of (richer (R.sum_constant wide subtracts true value d n)) s = []
+loads_of (richer (R.sum_carry wide subtracts true d n m)) s = []
+loads_of (richer (R.move_wide wide R.MoveWide.movk value part d)) s = []
+loads_of (richer (R.move_wide wide R.MoveWide.movz value part d)) s = []
+loads_of (richer (R.move_wide wide R.MoveWide.movn value part d)) s = []
+loads_of (richer (R.field wide R.Field.bfm immr imms d n)) s = []
+loads_of (richer (R.field wide R.Field.ubfm immr imms d n)) s = []
+loads_of (richer (R.field wide R.Field.sbfm immr imms d n)) s = []
+loads_of (richer (R.extract wide low d n m)) s = []
+loads_of (richer (R.shift_by wide op d n m)) s = []
+loads_of (richer (R.product wide subtracts d n m a)) s = []
+loads_of (richer (R.long_product signed d n m a)) s = []
+loads_of (richer (R.high_product signed d n m)) s = []
+loads_of (richer (R.quotient wide signed d n m)) s = []
+loads_of (richer (R.turn wide op d n)) s = []
+loads_of (richer (R.select wide flips increments condition d n m)) s = []
+loads_of (richer (R.compare_constant wide value condition nzcv n)) s = []
+loads_of (richer (R.set_flags shift mask n)) s = []
+loads_of (richer (R.page_address imm21 d)) s = []
+loads_of (richer (R.call imm26)) s = []
+loads_of (richer (R.call_register n)) s = []
+loads_of (richer (R.return n)) s = []
+loads_of (richer (R.branch_zero wide imm19 t)) s = []
+loads_of (richer (R.branch_bit is_set place imm14 t)) s = []
+loads_of (richer (R.prefetch)) s = []
+loads_of (richer (R.moves R.Transfer.store log (ahead n offset) t)) s = []
+loads_of (richer (R.moves R.Transfer.load log (ahead n offset) t)) s = [ span (address_of (ahead n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves R.Transfer.load_signed log (ahead n offset) t)) s = [ span (address_of (ahead n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves R.Transfer.load_signed_32 log (ahead n offset) t)) s = [ span (address_of (ahead n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves_vector true log (ahead n offset) t)) s = [ span (address_of (ahead n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves_vector false log (ahead n offset) t)) s = []
+loads_of (richer (R.pair true (ahead n offset) t u)) s = [ span (address_of (ahead n offset) s) 8, span ((address_of (ahead n offset) s + 8) % 2 ^ 64) 8 ]
+loads_of (richer (R.pair false (ahead n offset) t u)) s = []
+loads_of (richer (R.pair_vector true (ahead n offset) t u)) s = [ span (address_of (ahead n offset) s) 16, span ((address_of (ahead n offset) s + 16) % 2 ^ 64) 16 ]
+loads_of (richer (R.pair_vector false (ahead n offset) t u)) s = []
+loads_of (richer (R.moves R.Transfer.store log (before_moving n offset) t)) s = []
+loads_of (richer (R.moves R.Transfer.load log (before_moving n offset) t)) s = [ span (address_of (before_moving n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves R.Transfer.load_signed log (before_moving n offset) t)) s = [ span (address_of (before_moving n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves R.Transfer.load_signed_32 log (before_moving n offset) t)) s = [ span (address_of (before_moving n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves_vector true log (before_moving n offset) t)) s = [ span (address_of (before_moving n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves_vector false log (before_moving n offset) t)) s = []
+loads_of (richer (R.pair true (before_moving n offset) t u)) s = [ span (address_of (before_moving n offset) s) 8, span ((address_of (before_moving n offset) s + 8) % 2 ^ 64) 8 ]
+loads_of (richer (R.pair false (before_moving n offset) t u)) s = []
+loads_of (richer (R.pair_vector true (before_moving n offset) t u)) s = [ span (address_of (before_moving n offset) s) 16, span ((address_of (before_moving n offset) s + 16) % 2 ^ 64) 16 ]
+loads_of (richer (R.pair_vector false (before_moving n offset) t u)) s = []
+loads_of (richer (R.moves R.Transfer.store log (after_moving n offset) t)) s = []
+loads_of (richer (R.moves R.Transfer.load log (after_moving n offset) t)) s = [ span (address_of (after_moving n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves R.Transfer.load_signed log (after_moving n offset) t)) s = [ span (address_of (after_moving n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves R.Transfer.load_signed_32 log (after_moving n offset) t)) s = [ span (address_of (after_moving n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves_vector true log (after_moving n offset) t)) s = [ span (address_of (after_moving n offset) s) (2 ^ log) ]
+loads_of (richer (R.moves_vector false log (after_moving n offset) t)) s = []
+loads_of (richer (R.pair true (after_moving n offset) t u)) s = [ span (address_of (after_moving n offset) s) 8, span ((address_of (after_moving n offset) s + 8) % 2 ^ 64) 8 ]
+loads_of (richer (R.pair false (after_moving n offset) t u)) s = []
+loads_of (richer (R.pair_vector true (after_moving n offset) t u)) s = [ span (address_of (after_moving n offset) s) 16, span ((address_of (after_moving n offset) s + 16) % 2 ^ 64) 16 ]
+loads_of (richer (R.pair_vector false (after_moving n offset) t u)) s = []
+loads_of (richer (R.moves R.Transfer.store log (indexed n m shift) t)) s = []
+loads_of (richer (R.moves R.Transfer.load log (indexed n m shift) t)) s = [ span (address_of (indexed n m shift) s) (2 ^ log) ]
+loads_of (richer (R.moves R.Transfer.load_signed log (indexed n m shift) t)) s = [ span (address_of (indexed n m shift) s) (2 ^ log) ]
+loads_of (richer (R.moves R.Transfer.load_signed_32 log (indexed n m shift) t)) s = [ span (address_of (indexed n m shift) s) (2 ^ log) ]
+loads_of (richer (R.moves_vector true log (indexed n m shift) t)) s = [ span (address_of (indexed n m shift) s) (2 ^ log) ]
+loads_of (richer (R.moves_vector false log (indexed n m shift) t)) s = []
+loads_of (richer (R.pair true (indexed n m shift) t u)) s = [ span (address_of (indexed n m shift) s) 8, span ((address_of (indexed n m shift) s + 8) % 2 ^ 64) 8 ]
+loads_of (richer (R.pair false (indexed n m shift) t u)) s = []
+loads_of (richer (R.pair_vector true (indexed n m shift) t u)) s = [ span (address_of (indexed n m shift) s) 16, span ((address_of (indexed n m shift) s + 16) % 2 ^ 64) 16 ]
+loads_of (richer (R.pair_vector false (indexed n m shift) t u)) s = []
+loads_of (richer (R.load_acquire log t n)) s = [ span (base s n) (2 ^ log) ]
+loads_of (richer (R.store_release log t n)) s = []
+loads_of (richer (R.compare_floats_if f condition nzcv n m)) s = []
+loads_of (richer (R.float_of_int wide f d n)) s = []
+loads_of (richer (R.int_of_float wide f d n)) s = []
+loads_of (richer (R.float_of_word d n)) s = []
+loads_of (richer (R.lanewise all op log d n m)) s = []
+loads_of (richer (R.add_pairs d n m)) s = []
+loads_of (richer (R.shuffle_table d n m)) s = []
+loads_of (richer (R.add_long_pairs log d n)) s = []
+loads_of (richer (R.shuffle op log d n m)) s = []
+loads_of (richer (R.whole_not d n)) s = []
+loads_of (richer (R.reverse_words d n)) s = []
+loads_of (richer (R.cut upper op log d n)) s = []
+loads_of (richer (R.long upper signed log d n m)) s = []
+loads_of (richer (R.grow upper signed log d n)) s = []
+loads_of (richer (R.shift_left log amount d n)) s = []
+loads_of (richer (R.shift_right log amount d n)) s = []
+loads_of (richer (R.shift_right_signed log amount d n)) s = []
+loads_of (richer (R.repeat log from d n)) s = []
+loads_of (richer (R.put_lane log to from d n)) s = []
+loads_of (richer (R.join_at skip d n m)) s = []
+loads_of (richer (R.fill all log value d)) s = []
+loads_of (richer (R.sum_halves d n)) s = []
+loads_of (richer (R.floats op f d n m)) s = []
+loads_of (richer (R.fused_floats f d n m)) s = []
+loads_of (richer (R.float_alone op f d n)) s = []
+loads_of (richer (R.widen_floats d n)) s = []
+loads_of (richer (R.narrow_floats d n)) s = []
+loads_of (richer (R.barrier)) s = []
+loads_of (richer (R.flags_of_floats)) s = []
+loads_of (richer (R.equal_floats f d n m)) s = []
+loads_of (richer (R.whole all R.Whole.and d n m)) s = []
+loads_of (richer (R.whole all R.Whole.orr d n m)) s = []
+loads_of (richer (R.whole all R.Whole.eor d n m)) s = []
+loads_of (richer (R.whole all R.Whole.bic d n m)) s = []
+loads_of (richer (R.whole all R.Whole.bsl d n m)) s = []
+loads_of (richer (R.alone R.Alone.abs log d n)) s = []
+loads_of (richer (R.alone R.Alone.neg log d n)) s = []
+loads_of (richer (R.repeat_word d n)) s = []
+loads_of (richer (R.take_half d n)) s = []
+loads_of (richer (R.sum_constant_at subtracts false value d n)) s = []
+loads_of (richer (R.sum_constant_at subtracts true value d n)) s = []
+loads_of (richer (R.sum_extended subtracts false extension amount d n m)) s = []
+loads_of (richer (R.sum_extended subtracts true extension amount d n m)) s = []
+
+pub stores_of : Instr → Registers → List Span
+stores_of (logic and d n m) s = []
+stores_of (logic orr d n m) s = []
+stores_of (logic eor d n m) s = []
+stores_of (logic ands d n m) s = []
+stores_of (sum add d n m) s = []
+stores_of (sum sub d n m) s = []
+stores_of (sum adds d n m) s = []
+stores_of (sum subs d n m) s = []
+stores_of (sum adcs d n m) s = []
+stores_of (sum sbcs d n m) s = []
+stores_of (shift_by lslv d n m) s = []
+stores_of (shift_by lsrv d n m) s = []
+stores_of (shift_by asrv d n m) s = []
+stores_of (shift_by rorv d n m) s = []
+stores_of (madd d n m a) s = []
+stores_of (msub d n m a) s = []
+stores_of (umulh d n m) s = []
+stores_of (sdiv d n m) s = []
+stores_of (udiv d n m) s = []
+stores_of (csel d n m condition) s = []
+stores_of (csinc d n m condition) s = []
+stores_of (clz d n) s = []
+stores_of (rbit d n) s = []
+stores_of (extr d n m low) s = []
+stores_of (movz d imm16 part) s = []
+stores_of (movk d imm16 part) s = []
+stores_of (ubfm d n imms) s = []
+stores_of (sbfm d n imms) s = []
+stores_of (bfm d n imms) s = []
+stores_of (ldr size unscaled t n imm9) s = []
+stores_of (ldr size post t n imm9) s = []
+stores_of (ldr size pre t n imm9) s = []
+stores_of (str size unscaled t n imm9) s = [ span (access_address unscaled n imm9 s) (byte_count size) ]
+stores_of (str size post t n imm9) s = [ span (access_address post n imm9 s) (byte_count size) ]
+stores_of (str size pre t n imm9) s = [ span (access_address pre n imm9 s) (byte_count size) ]
+stores_of (ldrsw_literal t imm19) s = []
+stores_of (adr d imm21) s = []
+stores_of (branch imm26) s = []
+stores_of (branch_if condition imm19) s = []
+stores_of (br n) s = []
+stores_of (branch_nonzero t imm19) s = []
+stores_of (sub_immediate d n imm12) s = []
+stores_of (ccmp n m condition nzcv) s = []
+stores_of (cfinv) s = []
+stores_of (swpal size own t n) s = [ span (base s n) (byte_count size) ]
+stores_of (ldaddal size own t n) s = [ span (base s n) (byte_count size) ]
+stores_of (casal size own t n) s = [ span (base s n) (byte_count size) ]
+stores_of (hint) s = []
+stores_of (ldur_q t n imm9) s = []
+stores_of (stur_q t n imm9) s = [ span (access_address unscaled n imm9 s) 16 ]
+stores_of (cmeq_2d d n m) s = []
+stores_of (dup_2d d n) s = []
+stores_of (cnt_8b d n) s = []
+stores_of (addv_8b d n) s = []
+stores_of (arithmetic op f d n m) s = []
+stores_of (single op f d n) s = []
+stores_of (fmadd f d n m a) s = []
+stores_of (fcmp f n m) s = []
+stores_of (fcvt to d n) s = []
+stores_of (umov_d d n half) s = []
+stores_of (scvtf f d n) s = []
+stores_of (fcvtzs f d n) s = []
+stores_of (mrs_nzcv t) s = []
+stores_of (msr_nzcv t) s = []
+stores_of (fmov_to_d d n) s = []
+stores_of (fmov_from_d d n) s = []
+stores_of (fmov_from_s d n) s = []
+stores_of (add_stack d n imm12) s = []
+stores_of (richer (R.bitwise wide R.Bitwise.and flips kind amount d n m)) s = []
+stores_of (richer (R.bitwise_constant wide R.Bitwise.and value d n)) s = []
+stores_of (richer (R.bitwise wide R.Bitwise.orr flips kind amount d n m)) s = []
+stores_of (richer (R.bitwise_constant wide R.Bitwise.orr value d n)) s = []
+stores_of (richer (R.bitwise wide R.Bitwise.eor flips kind amount d n m)) s = []
+stores_of (richer (R.bitwise_constant wide R.Bitwise.eor value d n)) s = []
+stores_of (richer (R.bitwise wide R.Bitwise.ands flips kind amount d n m)) s = []
+stores_of (richer (R.bitwise_constant wide R.Bitwise.ands value d n)) s = []
+stores_of (richer (R.sum wide subtracts false kind amount d n m)) s = []
+stores_of (richer (R.sum_of_half wide subtracts false signed d n m)) s = []
+stores_of (richer (R.sum_constant wide subtracts false value d n)) s = []
+stores_of (richer (R.sum_carry wide subtracts false d n m)) s = []
+stores_of (richer (R.sum wide subtracts true kind amount d n m)) s = []
+stores_of (richer (R.sum_of_half wide subtracts true signed d n m)) s = []
+stores_of (richer (R.sum_constant wide subtracts true value d n)) s = []
+stores_of (richer (R.sum_carry wide subtracts true d n m)) s = []
+stores_of (richer (R.move_wide wide R.MoveWide.movk value part d)) s = []
+stores_of (richer (R.move_wide wide R.MoveWide.movz value part d)) s = []
+stores_of (richer (R.move_wide wide R.MoveWide.movn value part d)) s = []
+stores_of (richer (R.field wide R.Field.bfm immr imms d n)) s = []
+stores_of (richer (R.field wide R.Field.ubfm immr imms d n)) s = []
+stores_of (richer (R.field wide R.Field.sbfm immr imms d n)) s = []
+stores_of (richer (R.extract wide low d n m)) s = []
+stores_of (richer (R.shift_by wide op d n m)) s = []
+stores_of (richer (R.product wide subtracts d n m a)) s = []
+stores_of (richer (R.long_product signed d n m a)) s = []
+stores_of (richer (R.high_product signed d n m)) s = []
+stores_of (richer (R.quotient wide signed d n m)) s = []
+stores_of (richer (R.turn wide op d n)) s = []
+stores_of (richer (R.select wide flips increments condition d n m)) s = []
+stores_of (richer (R.compare_constant wide value condition nzcv n)) s = []
+stores_of (richer (R.set_flags shift mask n)) s = []
+stores_of (richer (R.page_address imm21 d)) s = []
+stores_of (richer (R.call imm26)) s = []
+stores_of (richer (R.call_register n)) s = []
+stores_of (richer (R.return n)) s = []
+stores_of (richer (R.branch_zero wide imm19 t)) s = []
+stores_of (richer (R.branch_bit is_set place imm14 t)) s = []
+stores_of (richer (R.prefetch)) s = []
+stores_of (richer (R.moves R.Transfer.store log (ahead n offset) t)) s = [ span (address_of (ahead n offset) s) (2 ^ log) ]
+stores_of (richer (R.moves R.Transfer.load log (ahead n offset) t)) s = []
+stores_of (richer (R.moves R.Transfer.load_signed log (ahead n offset) t)) s = []
+stores_of (richer (R.moves R.Transfer.load_signed_32 log (ahead n offset) t)) s = []
+stores_of (richer (R.moves_vector true log (ahead n offset) t)) s = []
+stores_of (richer (R.moves_vector false log (ahead n offset) t)) s = [ span (address_of (ahead n offset) s) (2 ^ log) ]
+stores_of (richer (R.pair true (ahead n offset) t u)) s = []
+stores_of (richer (R.pair false (ahead n offset) t u)) s = [ span (address_of (ahead n offset) s) 8, span ((address_of (ahead n offset) s + 8) % 2 ^ 64) 8 ]
+stores_of (richer (R.pair_vector true (ahead n offset) t u)) s = []
+stores_of (richer (R.pair_vector false (ahead n offset) t u)) s = [ span (address_of (ahead n offset) s) 16, span ((address_of (ahead n offset) s + 16) % 2 ^ 64) 16 ]
+stores_of (richer (R.moves R.Transfer.store log (before_moving n offset) t)) s = [ span (address_of (before_moving n offset) s) (2 ^ log) ]
+stores_of (richer (R.moves R.Transfer.load log (before_moving n offset) t)) s = []
+stores_of (richer (R.moves R.Transfer.load_signed log (before_moving n offset) t)) s = []
+stores_of (richer (R.moves R.Transfer.load_signed_32 log (before_moving n offset) t)) s = []
+stores_of (richer (R.moves_vector true log (before_moving n offset) t)) s = []
+stores_of (richer (R.moves_vector false log (before_moving n offset) t)) s = [ span (address_of (before_moving n offset) s) (2 ^ log) ]
+stores_of (richer (R.pair true (before_moving n offset) t u)) s = []
+stores_of (richer (R.pair false (before_moving n offset) t u)) s = [ span (address_of (before_moving n offset) s) 8, span ((address_of (before_moving n offset) s + 8) % 2 ^ 64) 8 ]
+stores_of (richer (R.pair_vector true (before_moving n offset) t u)) s = []
+stores_of (richer (R.pair_vector false (before_moving n offset) t u)) s = [ span (address_of (before_moving n offset) s) 16, span ((address_of (before_moving n offset) s + 16) % 2 ^ 64) 16 ]
+stores_of (richer (R.moves R.Transfer.store log (after_moving n offset) t)) s = [ span (address_of (after_moving n offset) s) (2 ^ log) ]
+stores_of (richer (R.moves R.Transfer.load log (after_moving n offset) t)) s = []
+stores_of (richer (R.moves R.Transfer.load_signed log (after_moving n offset) t)) s = []
+stores_of (richer (R.moves R.Transfer.load_signed_32 log (after_moving n offset) t)) s = []
+stores_of (richer (R.moves_vector true log (after_moving n offset) t)) s = []
+stores_of (richer (R.moves_vector false log (after_moving n offset) t)) s = [ span (address_of (after_moving n offset) s) (2 ^ log) ]
+stores_of (richer (R.pair true (after_moving n offset) t u)) s = []
+stores_of (richer (R.pair false (after_moving n offset) t u)) s = [ span (address_of (after_moving n offset) s) 8, span ((address_of (after_moving n offset) s + 8) % 2 ^ 64) 8 ]
+stores_of (richer (R.pair_vector true (after_moving n offset) t u)) s = []
+stores_of (richer (R.pair_vector false (after_moving n offset) t u)) s = [ span (address_of (after_moving n offset) s) 16, span ((address_of (after_moving n offset) s + 16) % 2 ^ 64) 16 ]
+stores_of (richer (R.moves R.Transfer.store log (indexed n m shift) t)) s = [ span (address_of (indexed n m shift) s) (2 ^ log) ]
+stores_of (richer (R.moves R.Transfer.load log (indexed n m shift) t)) s = []
+stores_of (richer (R.moves R.Transfer.load_signed log (indexed n m shift) t)) s = []
+stores_of (richer (R.moves R.Transfer.load_signed_32 log (indexed n m shift) t)) s = []
+stores_of (richer (R.moves_vector true log (indexed n m shift) t)) s = []
+stores_of (richer (R.moves_vector false log (indexed n m shift) t)) s = [ span (address_of (indexed n m shift) s) (2 ^ log) ]
+stores_of (richer (R.pair true (indexed n m shift) t u)) s = []
+stores_of (richer (R.pair false (indexed n m shift) t u)) s = [ span (address_of (indexed n m shift) s) 8, span ((address_of (indexed n m shift) s + 8) % 2 ^ 64) 8 ]
+stores_of (richer (R.pair_vector true (indexed n m shift) t u)) s = []
+stores_of (richer (R.pair_vector false (indexed n m shift) t u)) s = [ span (address_of (indexed n m shift) s) 16, span ((address_of (indexed n m shift) s + 16) % 2 ^ 64) 16 ]
+stores_of (richer (R.load_acquire log t n)) s = []
+stores_of (richer (R.store_release log t n)) s = [ span (base s n) (2 ^ log) ]
+stores_of (richer (R.compare_floats_if f condition nzcv n m)) s = []
+stores_of (richer (R.float_of_int wide f d n)) s = []
+stores_of (richer (R.int_of_float wide f d n)) s = []
+stores_of (richer (R.float_of_word d n)) s = []
+stores_of (richer (R.lanewise all op log d n m)) s = []
+stores_of (richer (R.add_pairs d n m)) s = []
+stores_of (richer (R.shuffle_table d n m)) s = []
+stores_of (richer (R.add_long_pairs log d n)) s = []
+stores_of (richer (R.shuffle op log d n m)) s = []
+stores_of (richer (R.whole_not d n)) s = []
+stores_of (richer (R.reverse_words d n)) s = []
+stores_of (richer (R.cut upper op log d n)) s = []
+stores_of (richer (R.long upper signed log d n m)) s = []
+stores_of (richer (R.grow upper signed log d n)) s = []
+stores_of (richer (R.shift_left log amount d n)) s = []
+stores_of (richer (R.shift_right log amount d n)) s = []
+stores_of (richer (R.shift_right_signed log amount d n)) s = []
+stores_of (richer (R.repeat log from d n)) s = []
+stores_of (richer (R.put_lane log to from d n)) s = []
+stores_of (richer (R.join_at skip d n m)) s = []
+stores_of (richer (R.fill all log value d)) s = []
+stores_of (richer (R.sum_halves d n)) s = []
+stores_of (richer (R.floats op f d n m)) s = []
+stores_of (richer (R.fused_floats f d n m)) s = []
+stores_of (richer (R.float_alone op f d n)) s = []
+stores_of (richer (R.widen_floats d n)) s = []
+stores_of (richer (R.narrow_floats d n)) s = []
+stores_of (richer (R.barrier)) s = []
+stores_of (richer (R.flags_of_floats)) s = []
+stores_of (richer (R.equal_floats f d n m)) s = []
+stores_of (richer (R.whole all R.Whole.and d n m)) s = []
+stores_of (richer (R.whole all R.Whole.orr d n m)) s = []
+stores_of (richer (R.whole all R.Whole.eor d n m)) s = []
+stores_of (richer (R.whole all R.Whole.bic d n m)) s = []
+stores_of (richer (R.whole all R.Whole.bsl d n m)) s = []
+stores_of (richer (R.alone R.Alone.abs log d n)) s = []
+stores_of (richer (R.alone R.Alone.neg log d n)) s = []
+stores_of (richer (R.repeat_word d n)) s = []
+stores_of (richer (R.take_half d n)) s = []
+stores_of (richer (R.sum_constant_at subtracts false value d n)) s = []
+stores_of (richer (R.sum_constant_at subtracts true value d n)) s = []
+stores_of (richer (R.sum_extended subtracts false extension amount d n m)) s = []
+stores_of (richer (R.sum_extended subtracts true extension amount d n m)) s = []
+
+pub loaded_same : (bytes others : ℕ → ℕ) (s : Registers) (i : Instr) → Agrees bytes others (loads_of i s)
+    → set_registers i bytes s ≡ set_registers i others s
+unfolding loads_of Agrees span
+loaded_same bytes others s (logic and d n m) h = refl
+loaded_same bytes others s (logic orr d n m) h = refl
+loaded_same bytes others s (logic eor d n m) h = refl
+loaded_same bytes others s (logic ands d n m) h = refl
+loaded_same bytes others s (sum add d n m) h = refl
+loaded_same bytes others s (sum sub d n m) h = refl
+loaded_same bytes others s (sum adds d n m) h = refl
+loaded_same bytes others s (sum subs d n m) h = refl
+loaded_same bytes others s (sum adcs d n m) h = refl
+loaded_same bytes others s (sum sbcs d n m) h = refl
+loaded_same bytes others s (shift_by lslv d n m) h = refl
+loaded_same bytes others s (shift_by lsrv d n m) h = refl
+loaded_same bytes others s (shift_by asrv d n m) h = refl
+loaded_same bytes others s (shift_by rorv d n m) h = refl
+loaded_same bytes others s (madd d n m a) h = refl
+loaded_same bytes others s (msub d n m a) h = refl
+loaded_same bytes others s (umulh d n m) h = refl
+loaded_same bytes others s (sdiv d n m) h = refl
+loaded_same bytes others s (udiv d n m) h = refl
+loaded_same bytes others s (csel d n m condition) h = refl
+loaded_same bytes others s (csinc d n m condition) h = refl
+loaded_same bytes others s (clz d n) h = refl
+loaded_same bytes others s (rbit d n) h = refl
+loaded_same bytes others s (extr d n m low) h = refl
+loaded_same bytes others s (movz d imm16 part) h = refl
+loaded_same bytes others s (movk d imm16 part) h = refl
+loaded_same bytes others s (ubfm d n imms) h = refl
+loaded_same bytes others s (sbfm d n imms) h = refl
+loaded_same bytes others s (bfm d n imms) h = refl
+loaded_same bytes others s (ldr size unscaled t n imm9) h =
+    ap (λ v. with_reg t v (indexed_base unscaled n imm9 s)) (load_same (byte_count size) (access_address unscaled n imm9 s) bytes others h.here)
+loaded_same bytes others s (ldr size post t n imm9) h =
+    ap (λ v. with_reg t v (indexed_base post n imm9 s)) (load_same (byte_count size) (access_address post n imm9 s) bytes others h.here)
+loaded_same bytes others s (ldr size pre t n imm9) h =
+    ap (λ v. with_reg t v (indexed_base pre n imm9 s)) (load_same (byte_count size) (access_address pre n imm9 s) bytes others h.here)
+loaded_same bytes others s (str size unscaled t n imm9) h = refl
+loaded_same bytes others s (str size post t n imm9) h = refl
+loaded_same bytes others s (str size pre t n imm9) h = refl
+loaded_same bytes others s (ldrsw_literal t imm19) h =
+    ap (λ v. with_reg t (signed 32 v) s) (load_same 4 (wrap (s.pc + signed 21 (4 * imm19))) bytes others h.here)
+loaded_same bytes others s (adr d imm21) h = refl
+loaded_same bytes others s (branch imm26) h = refl
+loaded_same bytes others s (branch_if condition imm19) h = refl
+loaded_same bytes others s (br n) h = refl
+loaded_same bytes others s (branch_nonzero t imm19) h = refl
+loaded_same bytes others s (sub_immediate d n imm12) h = refl
+loaded_same bytes others s (ccmp n m condition nzcv) h = refl
+loaded_same bytes others s (cfinv) h = refl
+loaded_same bytes others s (swpal size own t n) h =
+    ap (λ v. with_reg t v s) (load_same (byte_count size) (base s n) bytes others h.here)
+loaded_same bytes others s (ldaddal size own t n) h =
+    ap (λ v. with_reg t v s) (load_same (byte_count size) (base s n) bytes others h.here)
+loaded_same bytes others s (casal size own t n) h =
+    ap (λ v. with_reg own v s) (load_same (byte_count size) (base s n) bytes others h.here)
+loaded_same bytes others s (hint) h = refl
+loaded_same bytes others s (ldur_q t n imm9) h =
+    ap (λ v. with_vector t v s) (load_same 16 (access_address unscaled n imm9 s) bytes others h.here)
+loaded_same bytes others s (stur_q t n imm9) h = refl
+loaded_same bytes others s (cmeq_2d d n m) h = refl
+loaded_same bytes others s (dup_2d d n) h = refl
+loaded_same bytes others s (cnt_8b d n) h = refl
+loaded_same bytes others s (addv_8b d n) h = refl
+loaded_same bytes others s (arithmetic op f d n m) h = refl
+loaded_same bytes others s (single op f d n) h = refl
+loaded_same bytes others s (fmadd f d n m a) h = refl
+loaded_same bytes others s (fcmp f n m) h = refl
+loaded_same bytes others s (fcvt to d n) h = refl
+loaded_same bytes others s (umov_d d n half) h = refl
+loaded_same bytes others s (scvtf f d n) h = refl
+loaded_same bytes others s (fcvtzs f d n) h = refl
+loaded_same bytes others s (mrs_nzcv t) h = refl
+loaded_same bytes others s (msr_nzcv t) h = refl
+loaded_same bytes others s (fmov_to_d d n) h = refl
+loaded_same bytes others s (fmov_from_d d n) h = refl
+loaded_same bytes others s (fmov_from_s d n) h = refl
+loaded_same bytes others s (add_stack d n imm12) h = refl
+loaded_same bytes others s (richer (R.bitwise wide R.Bitwise.and flips kind amount d n m)) h = refl
+loaded_same bytes others s (richer (R.bitwise_constant wide R.Bitwise.and value d n)) h = refl
+loaded_same bytes others s (richer (R.bitwise wide R.Bitwise.orr flips kind amount d n m)) h = refl
+loaded_same bytes others s (richer (R.bitwise_constant wide R.Bitwise.orr value d n)) h = refl
+loaded_same bytes others s (richer (R.bitwise wide R.Bitwise.eor flips kind amount d n m)) h = refl
+loaded_same bytes others s (richer (R.bitwise_constant wide R.Bitwise.eor value d n)) h = refl
+loaded_same bytes others s (richer (R.bitwise wide R.Bitwise.ands flips kind amount d n m)) h = refl
+loaded_same bytes others s (richer (R.bitwise_constant wide R.Bitwise.ands value d n)) h = refl
+loaded_same bytes others s (richer (R.sum wide subtracts false kind amount d n m)) h = refl
+loaded_same bytes others s (richer (R.sum_of_half wide subtracts false signed d n m)) h = refl
+loaded_same bytes others s (richer (R.sum_constant wide subtracts false value d n)) h = refl
+loaded_same bytes others s (richer (R.sum_carry wide subtracts false d n m)) h = refl
+loaded_same bytes others s (richer (R.sum wide subtracts true kind amount d n m)) h = refl
+loaded_same bytes others s (richer (R.sum_of_half wide subtracts true signed d n m)) h = refl
+loaded_same bytes others s (richer (R.sum_constant wide subtracts true value d n)) h = refl
+loaded_same bytes others s (richer (R.sum_carry wide subtracts true d n m)) h = refl
+loaded_same bytes others s (richer (R.move_wide wide R.MoveWide.movk value part d)) h = refl
+loaded_same bytes others s (richer (R.move_wide wide R.MoveWide.movz value part d)) h = refl
+loaded_same bytes others s (richer (R.move_wide wide R.MoveWide.movn value part d)) h = refl
+loaded_same bytes others s (richer (R.field wide R.Field.bfm immr imms d n)) h = refl
+loaded_same bytes others s (richer (R.field wide R.Field.ubfm immr imms d n)) h = refl
+loaded_same bytes others s (richer (R.field wide R.Field.sbfm immr imms d n)) h = refl
+loaded_same bytes others s (richer (R.extract wide low d n m)) h = refl
+loaded_same bytes others s (richer (R.shift_by wide op d n m)) h = refl
+loaded_same bytes others s (richer (R.product wide subtracts d n m a)) h = refl
+loaded_same bytes others s (richer (R.long_product signed d n m a)) h = refl
+loaded_same bytes others s (richer (R.high_product signed d n m)) h = refl
+loaded_same bytes others s (richer (R.quotient wide signed d n m)) h = refl
+loaded_same bytes others s (richer (R.turn wide op d n)) h = refl
+loaded_same bytes others s (richer (R.select wide flips increments condition d n m)) h = refl
+loaded_same bytes others s (richer (R.compare_constant wide value condition nzcv n)) h = refl
+loaded_same bytes others s (richer (R.set_flags shift mask n)) h = refl
+loaded_same bytes others s (richer (R.page_address imm21 d)) h = refl
+loaded_same bytes others s (richer (R.call imm26)) h = refl
+loaded_same bytes others s (richer (R.call_register n)) h = refl
+loaded_same bytes others s (richer (R.return n)) h = refl
+loaded_same bytes others s (richer (R.branch_zero wide imm19 t)) h = refl
+loaded_same bytes others s (richer (R.branch_bit is_set place imm14 t)) h = refl
+loaded_same bytes others s (richer (R.prefetch)) h = refl
+loaded_same bytes others s (richer (R.moves R.Transfer.store log (ahead n offset) t)) h = refl
+loaded_same bytes others s (richer (R.moves R.Transfer.load log (ahead n offset) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load log v) (moves_base (ahead n offset) s)) (load_same_r (2 ^ log) (address_of (ahead n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves R.Transfer.load_signed log (ahead n offset) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load_signed log v) (moves_base (ahead n offset) s)) (load_same_r (2 ^ log) (address_of (ahead n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves R.Transfer.load_signed_32 log (ahead n offset) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load_signed_32 log v) (moves_base (ahead n offset) s)) (load_same_r (2 ^ log) (address_of (ahead n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves_vector true log (ahead n offset) t)) h =
+    ap (λ v. with_vector t v (moves_base (ahead n offset) s)) (load_same_r (2 ^ log) (address_of (ahead n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves_vector false log (ahead n offset) t)) h = refl
+loaded_same bytes others s (richer (R.pair true (ahead n offset) t u)) h =
+    ap (λ v. with_reg u (load_bytes 8 ((address_of (ahead n offset) s + 8) % 2 ^ 64) bytes) (with_reg t v (moves_base (ahead n offset) s))) (load_same_r 8 (address_of (ahead n offset) s) bytes others h.here)
+    ∙ ap (λ v2. with_reg u v2 (with_reg t (load_bytes 8 (address_of (ahead n offset) s) others) (moves_base (ahead n offset) s))) (load_same_r 8 ((address_of (ahead n offset) s + 8) % 2 ^ 64) bytes others h.there.here)
+loaded_same bytes others s (richer (R.pair false (ahead n offset) t u)) h = refl
+loaded_same bytes others s (richer (R.pair_vector true (ahead n offset) t u)) h =
+    ap (λ v. with_vector u (load_bytes 16 ((address_of (ahead n offset) s + 16) % 2 ^ 64) bytes) (with_vector t v (moves_base (ahead n offset) s))) (load_same_r 16 (address_of (ahead n offset) s) bytes others h.here)
+    ∙ ap (λ v2. with_vector u v2 (with_vector t (load_bytes 16 (address_of (ahead n offset) s) others) (moves_base (ahead n offset) s))) (load_same_r 16 ((address_of (ahead n offset) s + 16) % 2 ^ 64) bytes others h.there.here)
+loaded_same bytes others s (richer (R.pair_vector false (ahead n offset) t u)) h = refl
+loaded_same bytes others s (richer (R.moves R.Transfer.store log (before_moving n offset) t)) h = refl
+loaded_same bytes others s (richer (R.moves R.Transfer.load log (before_moving n offset) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load log v) (moves_base (before_moving n offset) s)) (load_same_r (2 ^ log) (address_of (before_moving n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves R.Transfer.load_signed log (before_moving n offset) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load_signed log v) (moves_base (before_moving n offset) s)) (load_same_r (2 ^ log) (address_of (before_moving n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves R.Transfer.load_signed_32 log (before_moving n offset) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load_signed_32 log v) (moves_base (before_moving n offset) s)) (load_same_r (2 ^ log) (address_of (before_moving n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves_vector true log (before_moving n offset) t)) h =
+    ap (λ v. with_vector t v (moves_base (before_moving n offset) s)) (load_same_r (2 ^ log) (address_of (before_moving n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves_vector false log (before_moving n offset) t)) h = refl
+loaded_same bytes others s (richer (R.pair true (before_moving n offset) t u)) h =
+    ap (λ v. with_reg u (load_bytes 8 ((address_of (before_moving n offset) s + 8) % 2 ^ 64) bytes) (with_reg t v (moves_base (before_moving n offset) s))) (load_same_r 8 (address_of (before_moving n offset) s) bytes others h.here)
+    ∙ ap (λ v2. with_reg u v2 (with_reg t (load_bytes 8 (address_of (before_moving n offset) s) others) (moves_base (before_moving n offset) s))) (load_same_r 8 ((address_of (before_moving n offset) s + 8) % 2 ^ 64) bytes others h.there.here)
+loaded_same bytes others s (richer (R.pair false (before_moving n offset) t u)) h = refl
+loaded_same bytes others s (richer (R.pair_vector true (before_moving n offset) t u)) h =
+    ap (λ v. with_vector u (load_bytes 16 ((address_of (before_moving n offset) s + 16) % 2 ^ 64) bytes) (with_vector t v (moves_base (before_moving n offset) s))) (load_same_r 16 (address_of (before_moving n offset) s) bytes others h.here)
+    ∙ ap (λ v2. with_vector u v2 (with_vector t (load_bytes 16 (address_of (before_moving n offset) s) others) (moves_base (before_moving n offset) s))) (load_same_r 16 ((address_of (before_moving n offset) s + 16) % 2 ^ 64) bytes others h.there.here)
+loaded_same bytes others s (richer (R.pair_vector false (before_moving n offset) t u)) h = refl
+loaded_same bytes others s (richer (R.moves R.Transfer.store log (after_moving n offset) t)) h = refl
+loaded_same bytes others s (richer (R.moves R.Transfer.load log (after_moving n offset) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load log v) (moves_base (after_moving n offset) s)) (load_same_r (2 ^ log) (address_of (after_moving n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves R.Transfer.load_signed log (after_moving n offset) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load_signed log v) (moves_base (after_moving n offset) s)) (load_same_r (2 ^ log) (address_of (after_moving n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves R.Transfer.load_signed_32 log (after_moving n offset) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load_signed_32 log v) (moves_base (after_moving n offset) s)) (load_same_r (2 ^ log) (address_of (after_moving n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves_vector true log (after_moving n offset) t)) h =
+    ap (λ v. with_vector t v (moves_base (after_moving n offset) s)) (load_same_r (2 ^ log) (address_of (after_moving n offset) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves_vector false log (after_moving n offset) t)) h = refl
+loaded_same bytes others s (richer (R.pair true (after_moving n offset) t u)) h =
+    ap (λ v. with_reg u (load_bytes 8 ((address_of (after_moving n offset) s + 8) % 2 ^ 64) bytes) (with_reg t v (moves_base (after_moving n offset) s))) (load_same_r 8 (address_of (after_moving n offset) s) bytes others h.here)
+    ∙ ap (λ v2. with_reg u v2 (with_reg t (load_bytes 8 (address_of (after_moving n offset) s) others) (moves_base (after_moving n offset) s))) (load_same_r 8 ((address_of (after_moving n offset) s + 8) % 2 ^ 64) bytes others h.there.here)
+loaded_same bytes others s (richer (R.pair false (after_moving n offset) t u)) h = refl
+loaded_same bytes others s (richer (R.pair_vector true (after_moving n offset) t u)) h =
+    ap (λ v. with_vector u (load_bytes 16 ((address_of (after_moving n offset) s + 16) % 2 ^ 64) bytes) (with_vector t v (moves_base (after_moving n offset) s))) (load_same_r 16 (address_of (after_moving n offset) s) bytes others h.here)
+    ∙ ap (λ v2. with_vector u v2 (with_vector t (load_bytes 16 (address_of (after_moving n offset) s) others) (moves_base (after_moving n offset) s))) (load_same_r 16 ((address_of (after_moving n offset) s + 16) % 2 ^ 64) bytes others h.there.here)
+loaded_same bytes others s (richer (R.pair_vector false (after_moving n offset) t u)) h = refl
+loaded_same bytes others s (richer (R.moves R.Transfer.store log (indexed n m shift) t)) h = refl
+loaded_same bytes others s (richer (R.moves R.Transfer.load log (indexed n m shift) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load log v) (moves_base (indexed n m shift) s)) (load_same_r (2 ^ log) (address_of (indexed n m shift) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves R.Transfer.load_signed log (indexed n m shift) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load_signed log v) (moves_base (indexed n m shift) s)) (load_same_r (2 ^ log) (address_of (indexed n m shift) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves R.Transfer.load_signed_32 log (indexed n m shift) t)) h =
+    ap (λ v. with_reg t (loaded R.Transfer.load_signed_32 log v) (moves_base (indexed n m shift) s)) (load_same_r (2 ^ log) (address_of (indexed n m shift) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves_vector true log (indexed n m shift) t)) h =
+    ap (λ v. with_vector t v (moves_base (indexed n m shift) s)) (load_same_r (2 ^ log) (address_of (indexed n m shift) s) bytes others h.here)
+loaded_same bytes others s (richer (R.moves_vector false log (indexed n m shift) t)) h = refl
+loaded_same bytes others s (richer (R.pair true (indexed n m shift) t u)) h =
+    ap (λ v. with_reg u (load_bytes 8 ((address_of (indexed n m shift) s + 8) % 2 ^ 64) bytes) (with_reg t v (moves_base (indexed n m shift) s))) (load_same_r 8 (address_of (indexed n m shift) s) bytes others h.here)
+    ∙ ap (λ v2. with_reg u v2 (with_reg t (load_bytes 8 (address_of (indexed n m shift) s) others) (moves_base (indexed n m shift) s))) (load_same_r 8 ((address_of (indexed n m shift) s + 8) % 2 ^ 64) bytes others h.there.here)
+loaded_same bytes others s (richer (R.pair false (indexed n m shift) t u)) h = refl
+loaded_same bytes others s (richer (R.pair_vector true (indexed n m shift) t u)) h =
+    ap (λ v. with_vector u (load_bytes 16 ((address_of (indexed n m shift) s + 16) % 2 ^ 64) bytes) (with_vector t v (moves_base (indexed n m shift) s))) (load_same_r 16 (address_of (indexed n m shift) s) bytes others h.here)
+    ∙ ap (λ v2. with_vector u v2 (with_vector t (load_bytes 16 (address_of (indexed n m shift) s) others) (moves_base (indexed n m shift) s))) (load_same_r 16 ((address_of (indexed n m shift) s + 16) % 2 ^ 64) bytes others h.there.here)
+loaded_same bytes others s (richer (R.pair_vector false (indexed n m shift) t u)) h = refl
+loaded_same bytes others s (richer (R.load_acquire log t n)) h =
+    ap (λ v. with_reg t v s) (load_same_r (2 ^ log) (base s n) bytes others h.here)
+loaded_same bytes others s (richer (R.store_release log t n)) h = refl
+loaded_same bytes others s (richer (R.compare_floats_if f condition nzcv n m)) h = refl
+loaded_same bytes others s (richer (R.float_of_int wide f d n)) h = refl
+loaded_same bytes others s (richer (R.int_of_float wide f d n)) h = refl
+loaded_same bytes others s (richer (R.float_of_word d n)) h = refl
+loaded_same bytes others s (richer (R.lanewise all op log d n m)) h = refl
+loaded_same bytes others s (richer (R.add_pairs d n m)) h = refl
+loaded_same bytes others s (richer (R.shuffle_table d n m)) h = refl
+loaded_same bytes others s (richer (R.add_long_pairs log d n)) h = refl
+loaded_same bytes others s (richer (R.shuffle op log d n m)) h = refl
+loaded_same bytes others s (richer (R.whole_not d n)) h = refl
+loaded_same bytes others s (richer (R.reverse_words d n)) h = refl
+loaded_same bytes others s (richer (R.cut upper op log d n)) h = refl
+loaded_same bytes others s (richer (R.long upper signed log d n m)) h = refl
+loaded_same bytes others s (richer (R.grow upper signed log d n)) h = refl
+loaded_same bytes others s (richer (R.shift_left log amount d n)) h = refl
+loaded_same bytes others s (richer (R.shift_right log amount d n)) h = refl
+loaded_same bytes others s (richer (R.shift_right_signed log amount d n)) h = refl
+loaded_same bytes others s (richer (R.repeat log from d n)) h = refl
+loaded_same bytes others s (richer (R.put_lane log to from d n)) h = refl
+loaded_same bytes others s (richer (R.join_at skip d n m)) h = refl
+loaded_same bytes others s (richer (R.fill all log value d)) h = refl
+loaded_same bytes others s (richer (R.sum_halves d n)) h = refl
+loaded_same bytes others s (richer (R.floats op f d n m)) h = refl
+loaded_same bytes others s (richer (R.fused_floats f d n m)) h = refl
+loaded_same bytes others s (richer (R.float_alone op f d n)) h = refl
+loaded_same bytes others s (richer (R.widen_floats d n)) h = refl
+loaded_same bytes others s (richer (R.narrow_floats d n)) h = refl
+loaded_same bytes others s (richer (R.barrier)) h = refl
+loaded_same bytes others s (richer (R.flags_of_floats)) h = refl
+loaded_same bytes others s (richer (R.equal_floats f d n m)) h = refl
+loaded_same bytes others s (richer (R.whole all R.Whole.and d n m)) h = refl
+loaded_same bytes others s (richer (R.whole all R.Whole.orr d n m)) h = refl
+loaded_same bytes others s (richer (R.whole all R.Whole.eor d n m)) h = refl
+loaded_same bytes others s (richer (R.whole all R.Whole.bic d n m)) h = refl
+loaded_same bytes others s (richer (R.whole all R.Whole.bsl d n m)) h = refl
+loaded_same bytes others s (richer (R.alone R.Alone.abs log d n)) h = refl
+loaded_same bytes others s (richer (R.alone R.Alone.neg log d n)) h = refl
+loaded_same bytes others s (richer (R.repeat_word d n)) h = refl
+loaded_same bytes others s (richer (R.take_half d n)) h = refl
+loaded_same bytes others s (richer (R.sum_constant_at subtracts false value d n)) h = refl
+loaded_same bytes others s (richer (R.sum_constant_at subtracts true value d n)) h = refl
+loaded_same bytes others s (richer (R.sum_extended subtracts false extension amount d n m)) h = refl
+loaded_same bytes others s (richer (R.sum_extended subtracts true extension amount d n m)) h = refl
+
+pub stored_alike : (bytes others : ℕ → ℕ) (s : Registers) (x : ℕ) (i : Instr)
+    → Agrees bytes others (loads_of i s) → bytes x ≡ others x
+    → set_bytes i s bytes x ≡ set_bytes i s others x
+unfolding loads_of Agrees span
+stored_alike bytes others s x (logic and d n m) h same = same
+stored_alike bytes others s x (logic orr d n m) h same = same
+stored_alike bytes others s x (logic eor d n m) h same = same
+stored_alike bytes others s x (logic ands d n m) h same = same
+stored_alike bytes others s x (sum add d n m) h same = same
+stored_alike bytes others s x (sum sub d n m) h same = same
+stored_alike bytes others s x (sum adds d n m) h same = same
+stored_alike bytes others s x (sum subs d n m) h same = same
+stored_alike bytes others s x (sum adcs d n m) h same = same
+stored_alike bytes others s x (sum sbcs d n m) h same = same
+stored_alike bytes others s x (shift_by lslv d n m) h same = same
+stored_alike bytes others s x (shift_by lsrv d n m) h same = same
+stored_alike bytes others s x (shift_by asrv d n m) h same = same
+stored_alike bytes others s x (shift_by rorv d n m) h same = same
+stored_alike bytes others s x (madd d n m a) h same = same
+stored_alike bytes others s x (msub d n m a) h same = same
+stored_alike bytes others s x (umulh d n m) h same = same
+stored_alike bytes others s x (sdiv d n m) h same = same
+stored_alike bytes others s x (udiv d n m) h same = same
+stored_alike bytes others s x (csel d n m condition) h same = same
+stored_alike bytes others s x (csinc d n m condition) h same = same
+stored_alike bytes others s x (clz d n) h same = same
+stored_alike bytes others s x (rbit d n) h same = same
+stored_alike bytes others s x (extr d n m low) h same = same
+stored_alike bytes others s x (movz d imm16 part) h same = same
+stored_alike bytes others s x (movk d imm16 part) h same = same
+stored_alike bytes others s x (ubfm d n imms) h same = same
+stored_alike bytes others s x (sbfm d n imms) h same = same
+stored_alike bytes others s x (bfm d n imms) h same = same
+stored_alike bytes others s x (ldr size unscaled t n imm9) h same = same
+stored_alike bytes others s x (ldr size post t n imm9) h same = same
+stored_alike bytes others s x (ldr size pre t n imm9) h same = same
+stored_alike bytes others s x (str size unscaled t n imm9) h same = stored_same (byte_count size) (access_address unscaled n imm9 s) (reg s t) bytes others x same
+stored_alike bytes others s x (str size post t n imm9) h same = stored_same (byte_count size) (access_address post n imm9 s) (reg s t) bytes others x same
+stored_alike bytes others s x (str size pre t n imm9) h same = stored_same (byte_count size) (access_address pre n imm9 s) (reg s t) bytes others x same
+stored_alike bytes others s x (ldrsw_literal t imm19) h same = same
+stored_alike bytes others s x (adr d imm21) h same = same
+stored_alike bytes others s x (branch imm26) h same = same
+stored_alike bytes others s x (branch_if condition imm19) h same = same
+stored_alike bytes others s x (br n) h same = same
+stored_alike bytes others s x (branch_nonzero t imm19) h same = same
+stored_alike bytes others s x (sub_immediate d n imm12) h same = same
+stored_alike bytes others s x (ccmp n m condition nzcv) h same = same
+stored_alike bytes others s x (cfinv) h same = same
+stored_alike bytes others s x (swpal size own t n) h same = stored_same (byte_count size) (base s n) (reg s own) bytes others x same
+stored_alike bytes others s x (ldaddal size own t n) h same =
+    ap (λ v. stored (byte_count size) (base s n) (v + reg s own) bytes x) (load_same (byte_count size) (base s n) bytes others h.here)
+    ∙ stored_same (byte_count size) (base s n) _ bytes others x same
+stored_alike bytes others s x (casal size own t n) h same =
+    ap (λ v. cond (eqb v (reg s own % 256 ^ byte_count size)) (stored (byte_count size) (base s n) (reg s t) bytes) bytes x)
+      (load_same (byte_count size) (base s n) bytes others h.here)
+    ∙ casal_same _ (byte_count size) (base s n) (reg s t) bytes others x same
+stored_alike bytes others s x (hint) h same = same
+stored_alike bytes others s x (ldur_q t n imm9) h same = same
+stored_alike bytes others s x (stur_q t n imm9) h same = stored_same 16 (access_address unscaled n imm9 s) (vector s t) bytes others x same
+stored_alike bytes others s x (cmeq_2d d n m) h same = same
+stored_alike bytes others s x (dup_2d d n) h same = same
+stored_alike bytes others s x (cnt_8b d n) h same = same
+stored_alike bytes others s x (addv_8b d n) h same = same
+stored_alike bytes others s x (arithmetic op f d n m) h same = same
+stored_alike bytes others s x (single op f d n) h same = same
+stored_alike bytes others s x (fmadd f d n m a) h same = same
+stored_alike bytes others s x (fcmp f n m) h same = same
+stored_alike bytes others s x (fcvt to d n) h same = same
+stored_alike bytes others s x (umov_d d n half) h same = same
+stored_alike bytes others s x (scvtf f d n) h same = same
+stored_alike bytes others s x (fcvtzs f d n) h same = same
+stored_alike bytes others s x (mrs_nzcv t) h same = same
+stored_alike bytes others s x (msr_nzcv t) h same = same
+stored_alike bytes others s x (fmov_to_d d n) h same = same
+stored_alike bytes others s x (fmov_from_d d n) h same = same
+stored_alike bytes others s x (fmov_from_s d n) h same = same
+stored_alike bytes others s x (add_stack d n imm12) h same = same
+stored_alike bytes others s x (richer (R.bitwise wide R.Bitwise.and flips kind amount d n m)) h same = same
+stored_alike bytes others s x (richer (R.bitwise_constant wide R.Bitwise.and value d n)) h same = same
+stored_alike bytes others s x (richer (R.bitwise wide R.Bitwise.orr flips kind amount d n m)) h same = same
+stored_alike bytes others s x (richer (R.bitwise_constant wide R.Bitwise.orr value d n)) h same = same
+stored_alike bytes others s x (richer (R.bitwise wide R.Bitwise.eor flips kind amount d n m)) h same = same
+stored_alike bytes others s x (richer (R.bitwise_constant wide R.Bitwise.eor value d n)) h same = same
+stored_alike bytes others s x (richer (R.bitwise wide R.Bitwise.ands flips kind amount d n m)) h same = same
+stored_alike bytes others s x (richer (R.bitwise_constant wide R.Bitwise.ands value d n)) h same = same
+stored_alike bytes others s x (richer (R.sum wide subtracts false kind amount d n m)) h same = same
+stored_alike bytes others s x (richer (R.sum_of_half wide subtracts false signed d n m)) h same = same
+stored_alike bytes others s x (richer (R.sum_constant wide subtracts false value d n)) h same = same
+stored_alike bytes others s x (richer (R.sum_carry wide subtracts false d n m)) h same = same
+stored_alike bytes others s x (richer (R.sum wide subtracts true kind amount d n m)) h same = same
+stored_alike bytes others s x (richer (R.sum_of_half wide subtracts true signed d n m)) h same = same
+stored_alike bytes others s x (richer (R.sum_constant wide subtracts true value d n)) h same = same
+stored_alike bytes others s x (richer (R.sum_carry wide subtracts true d n m)) h same = same
+stored_alike bytes others s x (richer (R.move_wide wide R.MoveWide.movk value part d)) h same = same
+stored_alike bytes others s x (richer (R.move_wide wide R.MoveWide.movz value part d)) h same = same
+stored_alike bytes others s x (richer (R.move_wide wide R.MoveWide.movn value part d)) h same = same
+stored_alike bytes others s x (richer (R.field wide R.Field.bfm immr imms d n)) h same = same
+stored_alike bytes others s x (richer (R.field wide R.Field.ubfm immr imms d n)) h same = same
+stored_alike bytes others s x (richer (R.field wide R.Field.sbfm immr imms d n)) h same = same
+stored_alike bytes others s x (richer (R.extract wide low d n m)) h same = same
+stored_alike bytes others s x (richer (R.shift_by wide op d n m)) h same = same
+stored_alike bytes others s x (richer (R.product wide subtracts d n m a)) h same = same
+stored_alike bytes others s x (richer (R.long_product signed d n m a)) h same = same
+stored_alike bytes others s x (richer (R.high_product signed d n m)) h same = same
+stored_alike bytes others s x (richer (R.quotient wide signed d n m)) h same = same
+stored_alike bytes others s x (richer (R.turn wide op d n)) h same = same
+stored_alike bytes others s x (richer (R.select wide flips increments condition d n m)) h same = same
+stored_alike bytes others s x (richer (R.compare_constant wide value condition nzcv n)) h same = same
+stored_alike bytes others s x (richer (R.set_flags shift mask n)) h same = same
+stored_alike bytes others s x (richer (R.page_address imm21 d)) h same = same
+stored_alike bytes others s x (richer (R.call imm26)) h same = same
+stored_alike bytes others s x (richer (R.call_register n)) h same = same
+stored_alike bytes others s x (richer (R.return n)) h same = same
+stored_alike bytes others s x (richer (R.branch_zero wide imm19 t)) h same = same
+stored_alike bytes others s x (richer (R.branch_bit is_set place imm14 t)) h same = same
+stored_alike bytes others s x (richer (R.prefetch)) h same = same
+stored_alike bytes others s x (richer (R.moves R.Transfer.store log (ahead n offset) t)) h same = stored_same_r (2 ^ log) (address_of (ahead n offset) s) (reg s t) bytes others x same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load log (ahead n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load_signed log (ahead n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load_signed_32 log (ahead n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves_vector true log (ahead n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves_vector false log (ahead n offset) t)) h same = stored_same_r (2 ^ log) (address_of (ahead n offset) s) (vector s t) bytes others x same
+stored_alike bytes others s x (richer (R.pair true (ahead n offset) t u)) h same = same
+stored_alike bytes others s x (richer (R.pair false (ahead n offset) t u)) h same =
+    stored_same_r 8 ((address_of (ahead n offset) s + 8) % 2 ^ 64) (reg s u) (Runs.stored 8 (address_of (ahead n offset) s) (reg s t) bytes) (Runs.stored 8 (address_of (ahead n offset) s) (reg s t) others) x
+      (stored_same_r 8 (address_of (ahead n offset) s) (reg s t) bytes others x same)
+stored_alike bytes others s x (richer (R.pair_vector true (ahead n offset) t u)) h same = same
+stored_alike bytes others s x (richer (R.pair_vector false (ahead n offset) t u)) h same =
+    stored_same_r 16 ((address_of (ahead n offset) s + 16) % 2 ^ 64) (vector s u) (Runs.stored 16 (address_of (ahead n offset) s) (vector s t) bytes) (Runs.stored 16 (address_of (ahead n offset) s) (vector s t) others) x
+      (stored_same_r 16 (address_of (ahead n offset) s) (vector s t) bytes others x same)
+stored_alike bytes others s x (richer (R.moves R.Transfer.store log (before_moving n offset) t)) h same = stored_same_r (2 ^ log) (address_of (before_moving n offset) s) (reg s t) bytes others x same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load log (before_moving n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load_signed log (before_moving n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load_signed_32 log (before_moving n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves_vector true log (before_moving n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves_vector false log (before_moving n offset) t)) h same = stored_same_r (2 ^ log) (address_of (before_moving n offset) s) (vector s t) bytes others x same
+stored_alike bytes others s x (richer (R.pair true (before_moving n offset) t u)) h same = same
+stored_alike bytes others s x (richer (R.pair false (before_moving n offset) t u)) h same =
+    stored_same_r 8 ((address_of (before_moving n offset) s + 8) % 2 ^ 64) (reg s u) (Runs.stored 8 (address_of (before_moving n offset) s) (reg s t) bytes) (Runs.stored 8 (address_of (before_moving n offset) s) (reg s t) others) x
+      (stored_same_r 8 (address_of (before_moving n offset) s) (reg s t) bytes others x same)
+stored_alike bytes others s x (richer (R.pair_vector true (before_moving n offset) t u)) h same = same
+stored_alike bytes others s x (richer (R.pair_vector false (before_moving n offset) t u)) h same =
+    stored_same_r 16 ((address_of (before_moving n offset) s + 16) % 2 ^ 64) (vector s u) (Runs.stored 16 (address_of (before_moving n offset) s) (vector s t) bytes) (Runs.stored 16 (address_of (before_moving n offset) s) (vector s t) others) x
+      (stored_same_r 16 (address_of (before_moving n offset) s) (vector s t) bytes others x same)
+stored_alike bytes others s x (richer (R.moves R.Transfer.store log (after_moving n offset) t)) h same = stored_same_r (2 ^ log) (address_of (after_moving n offset) s) (reg s t) bytes others x same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load log (after_moving n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load_signed log (after_moving n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load_signed_32 log (after_moving n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves_vector true log (after_moving n offset) t)) h same = same
+stored_alike bytes others s x (richer (R.moves_vector false log (after_moving n offset) t)) h same = stored_same_r (2 ^ log) (address_of (after_moving n offset) s) (vector s t) bytes others x same
+stored_alike bytes others s x (richer (R.pair true (after_moving n offset) t u)) h same = same
+stored_alike bytes others s x (richer (R.pair false (after_moving n offset) t u)) h same =
+    stored_same_r 8 ((address_of (after_moving n offset) s + 8) % 2 ^ 64) (reg s u) (Runs.stored 8 (address_of (after_moving n offset) s) (reg s t) bytes) (Runs.stored 8 (address_of (after_moving n offset) s) (reg s t) others) x
+      (stored_same_r 8 (address_of (after_moving n offset) s) (reg s t) bytes others x same)
+stored_alike bytes others s x (richer (R.pair_vector true (after_moving n offset) t u)) h same = same
+stored_alike bytes others s x (richer (R.pair_vector false (after_moving n offset) t u)) h same =
+    stored_same_r 16 ((address_of (after_moving n offset) s + 16) % 2 ^ 64) (vector s u) (Runs.stored 16 (address_of (after_moving n offset) s) (vector s t) bytes) (Runs.stored 16 (address_of (after_moving n offset) s) (vector s t) others) x
+      (stored_same_r 16 (address_of (after_moving n offset) s) (vector s t) bytes others x same)
+stored_alike bytes others s x (richer (R.moves R.Transfer.store log (indexed n m shift) t)) h same = stored_same_r (2 ^ log) (address_of (indexed n m shift) s) (reg s t) bytes others x same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load log (indexed n m shift) t)) h same = same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load_signed log (indexed n m shift) t)) h same = same
+stored_alike bytes others s x (richer (R.moves R.Transfer.load_signed_32 log (indexed n m shift) t)) h same = same
+stored_alike bytes others s x (richer (R.moves_vector true log (indexed n m shift) t)) h same = same
+stored_alike bytes others s x (richer (R.moves_vector false log (indexed n m shift) t)) h same = stored_same_r (2 ^ log) (address_of (indexed n m shift) s) (vector s t) bytes others x same
+stored_alike bytes others s x (richer (R.pair true (indexed n m shift) t u)) h same = same
+stored_alike bytes others s x (richer (R.pair false (indexed n m shift) t u)) h same =
+    stored_same_r 8 ((address_of (indexed n m shift) s + 8) % 2 ^ 64) (reg s u) (Runs.stored 8 (address_of (indexed n m shift) s) (reg s t) bytes) (Runs.stored 8 (address_of (indexed n m shift) s) (reg s t) others) x
+      (stored_same_r 8 (address_of (indexed n m shift) s) (reg s t) bytes others x same)
+stored_alike bytes others s x (richer (R.pair_vector true (indexed n m shift) t u)) h same = same
+stored_alike bytes others s x (richer (R.pair_vector false (indexed n m shift) t u)) h same =
+    stored_same_r 16 ((address_of (indexed n m shift) s + 16) % 2 ^ 64) (vector s u) (Runs.stored 16 (address_of (indexed n m shift) s) (vector s t) bytes) (Runs.stored 16 (address_of (indexed n m shift) s) (vector s t) others) x
+      (stored_same_r 16 (address_of (indexed n m shift) s) (vector s t) bytes others x same)
+stored_alike bytes others s x (richer (R.load_acquire log t n)) h same = same
+stored_alike bytes others s x (richer (R.store_release log t n)) h same = stored_same_r (2 ^ log) (base s n) (reg s t) bytes others x same
+stored_alike bytes others s x (richer (R.compare_floats_if f condition nzcv n m)) h same = same
+stored_alike bytes others s x (richer (R.float_of_int wide f d n)) h same = same
+stored_alike bytes others s x (richer (R.int_of_float wide f d n)) h same = same
+stored_alike bytes others s x (richer (R.float_of_word d n)) h same = same
+stored_alike bytes others s x (richer (R.lanewise all op log d n m)) h same = same
+stored_alike bytes others s x (richer (R.add_pairs d n m)) h same = same
+stored_alike bytes others s x (richer (R.shuffle_table d n m)) h same = same
+stored_alike bytes others s x (richer (R.add_long_pairs log d n)) h same = same
+stored_alike bytes others s x (richer (R.shuffle op log d n m)) h same = same
+stored_alike bytes others s x (richer (R.whole_not d n)) h same = same
+stored_alike bytes others s x (richer (R.reverse_words d n)) h same = same
+stored_alike bytes others s x (richer (R.cut upper op log d n)) h same = same
+stored_alike bytes others s x (richer (R.long upper signed log d n m)) h same = same
+stored_alike bytes others s x (richer (R.grow upper signed log d n)) h same = same
+stored_alike bytes others s x (richer (R.shift_left log amount d n)) h same = same
+stored_alike bytes others s x (richer (R.shift_right log amount d n)) h same = same
+stored_alike bytes others s x (richer (R.shift_right_signed log amount d n)) h same = same
+stored_alike bytes others s x (richer (R.repeat log from d n)) h same = same
+stored_alike bytes others s x (richer (R.put_lane log to from d n)) h same = same
+stored_alike bytes others s x (richer (R.join_at skip d n m)) h same = same
+stored_alike bytes others s x (richer (R.fill all log value d)) h same = same
+stored_alike bytes others s x (richer (R.sum_halves d n)) h same = same
+stored_alike bytes others s x (richer (R.floats op f d n m)) h same = same
+stored_alike bytes others s x (richer (R.fused_floats f d n m)) h same = same
+stored_alike bytes others s x (richer (R.float_alone op f d n)) h same = same
+stored_alike bytes others s x (richer (R.widen_floats d n)) h same = same
+stored_alike bytes others s x (richer (R.narrow_floats d n)) h same = same
+stored_alike bytes others s x (richer (R.barrier)) h same = same
+stored_alike bytes others s x (richer (R.flags_of_floats)) h same = same
+stored_alike bytes others s x (richer (R.equal_floats f d n m)) h same = same
+stored_alike bytes others s x (richer (R.whole all R.Whole.and d n m)) h same = same
+stored_alike bytes others s x (richer (R.whole all R.Whole.orr d n m)) h same = same
+stored_alike bytes others s x (richer (R.whole all R.Whole.eor d n m)) h same = same
+stored_alike bytes others s x (richer (R.whole all R.Whole.bic d n m)) h same = same
+stored_alike bytes others s x (richer (R.whole all R.Whole.bsl d n m)) h same = same
+stored_alike bytes others s x (richer (R.alone R.Alone.abs log d n)) h same = same
+stored_alike bytes others s x (richer (R.alone R.Alone.neg log d n)) h same = same
+stored_alike bytes others s x (richer (R.repeat_word d n)) h same = same
+stored_alike bytes others s x (richer (R.take_half d n)) h same = same
+stored_alike bytes others s x (richer (R.sum_constant_at subtracts false value d n)) h same = same
+stored_alike bytes others s x (richer (R.sum_constant_at subtracts true value d n)) h same = same
+stored_alike bytes others s x (richer (R.sum_extended subtracts false extension amount d n m)) h same = same
+stored_alike bytes others s x (richer (R.sum_extended subtracts true extension amount d n m)) h same = same
+
+pub untouched : (bytes : ℕ → ℕ) (s : Registers) (x : ℕ) (i : Instr) → Misses x (stores_of i s)
+    → set_bytes i s bytes x ≡ bytes x
+unfolding stores_of Misses span
+untouched bytes s x (logic and d n m) h = refl
+untouched bytes s x (logic orr d n m) h = refl
+untouched bytes s x (logic eor d n m) h = refl
+untouched bytes s x (logic ands d n m) h = refl
+untouched bytes s x (sum add d n m) h = refl
+untouched bytes s x (sum sub d n m) h = refl
+untouched bytes s x (sum adds d n m) h = refl
+untouched bytes s x (sum subs d n m) h = refl
+untouched bytes s x (sum adcs d n m) h = refl
+untouched bytes s x (sum sbcs d n m) h = refl
+untouched bytes s x (shift_by lslv d n m) h = refl
+untouched bytes s x (shift_by lsrv d n m) h = refl
+untouched bytes s x (shift_by asrv d n m) h = refl
+untouched bytes s x (shift_by rorv d n m) h = refl
+untouched bytes s x (madd d n m a) h = refl
+untouched bytes s x (msub d n m a) h = refl
+untouched bytes s x (umulh d n m) h = refl
+untouched bytes s x (sdiv d n m) h = refl
+untouched bytes s x (udiv d n m) h = refl
+untouched bytes s x (csel d n m condition) h = refl
+untouched bytes s x (csinc d n m condition) h = refl
+untouched bytes s x (clz d n) h = refl
+untouched bytes s x (rbit d n) h = refl
+untouched bytes s x (extr d n m low) h = refl
+untouched bytes s x (movz d imm16 part) h = refl
+untouched bytes s x (movk d imm16 part) h = refl
+untouched bytes s x (ubfm d n imms) h = refl
+untouched bytes s x (sbfm d n imms) h = refl
+untouched bytes s x (bfm d n imms) h = refl
+untouched bytes s x (ldr size unscaled t n imm9) h = refl
+untouched bytes s x (ldr size post t n imm9) h = refl
+untouched bytes s x (ldr size pre t n imm9) h = refl
+untouched bytes s x (str size unscaled t n imm9) h = stored_apart (byte_count size) (access_address unscaled n imm9 s) (reg s t) bytes x h.here
+untouched bytes s x (str size post t n imm9) h = stored_apart (byte_count size) (access_address post n imm9 s) (reg s t) bytes x h.here
+untouched bytes s x (str size pre t n imm9) h = stored_apart (byte_count size) (access_address pre n imm9 s) (reg s t) bytes x h.here
+untouched bytes s x (ldrsw_literal t imm19) h = refl
+untouched bytes s x (adr d imm21) h = refl
+untouched bytes s x (branch imm26) h = refl
+untouched bytes s x (branch_if condition imm19) h = refl
+untouched bytes s x (br n) h = refl
+untouched bytes s x (branch_nonzero t imm19) h = refl
+untouched bytes s x (sub_immediate d n imm12) h = refl
+untouched bytes s x (ccmp n m condition nzcv) h = refl
+untouched bytes s x (cfinv) h = refl
+untouched bytes s x (swpal size own t n) h = stored_apart (byte_count size) (base s n) (reg s own) bytes x h.here
+untouched bytes s x (ldaddal size own t n) h = stored_apart (byte_count size) (base s n) _ bytes x h.here
+untouched bytes s x (casal size own t n) h = casal_apart _ (byte_count size) (base s n) (reg s t) bytes x h.here
+untouched bytes s x (hint) h = refl
+untouched bytes s x (ldur_q t n imm9) h = refl
+untouched bytes s x (stur_q t n imm9) h = stored_apart 16 (access_address unscaled n imm9 s) (vector s t) bytes x h.here
+untouched bytes s x (cmeq_2d d n m) h = refl
+untouched bytes s x (dup_2d d n) h = refl
+untouched bytes s x (cnt_8b d n) h = refl
+untouched bytes s x (addv_8b d n) h = refl
+untouched bytes s x (arithmetic op f d n m) h = refl
+untouched bytes s x (single op f d n) h = refl
+untouched bytes s x (fmadd f d n m a) h = refl
+untouched bytes s x (fcmp f n m) h = refl
+untouched bytes s x (fcvt to d n) h = refl
+untouched bytes s x (umov_d d n half) h = refl
+untouched bytes s x (scvtf f d n) h = refl
+untouched bytes s x (fcvtzs f d n) h = refl
+untouched bytes s x (mrs_nzcv t) h = refl
+untouched bytes s x (msr_nzcv t) h = refl
+untouched bytes s x (fmov_to_d d n) h = refl
+untouched bytes s x (fmov_from_d d n) h = refl
+untouched bytes s x (fmov_from_s d n) h = refl
+untouched bytes s x (add_stack d n imm12) h = refl
+untouched bytes s x (richer (R.bitwise wide R.Bitwise.and flips kind amount d n m)) h = refl
+untouched bytes s x (richer (R.bitwise_constant wide R.Bitwise.and value d n)) h = refl
+untouched bytes s x (richer (R.bitwise wide R.Bitwise.orr flips kind amount d n m)) h = refl
+untouched bytes s x (richer (R.bitwise_constant wide R.Bitwise.orr value d n)) h = refl
+untouched bytes s x (richer (R.bitwise wide R.Bitwise.eor flips kind amount d n m)) h = refl
+untouched bytes s x (richer (R.bitwise_constant wide R.Bitwise.eor value d n)) h = refl
+untouched bytes s x (richer (R.bitwise wide R.Bitwise.ands flips kind amount d n m)) h = refl
+untouched bytes s x (richer (R.bitwise_constant wide R.Bitwise.ands value d n)) h = refl
+untouched bytes s x (richer (R.sum wide subtracts false kind amount d n m)) h = refl
+untouched bytes s x (richer (R.sum_of_half wide subtracts false signed d n m)) h = refl
+untouched bytes s x (richer (R.sum_constant wide subtracts false value d n)) h = refl
+untouched bytes s x (richer (R.sum_carry wide subtracts false d n m)) h = refl
+untouched bytes s x (richer (R.sum wide subtracts true kind amount d n m)) h = refl
+untouched bytes s x (richer (R.sum_of_half wide subtracts true signed d n m)) h = refl
+untouched bytes s x (richer (R.sum_constant wide subtracts true value d n)) h = refl
+untouched bytes s x (richer (R.sum_carry wide subtracts true d n m)) h = refl
+untouched bytes s x (richer (R.move_wide wide R.MoveWide.movk value part d)) h = refl
+untouched bytes s x (richer (R.move_wide wide R.MoveWide.movz value part d)) h = refl
+untouched bytes s x (richer (R.move_wide wide R.MoveWide.movn value part d)) h = refl
+untouched bytes s x (richer (R.field wide R.Field.bfm immr imms d n)) h = refl
+untouched bytes s x (richer (R.field wide R.Field.ubfm immr imms d n)) h = refl
+untouched bytes s x (richer (R.field wide R.Field.sbfm immr imms d n)) h = refl
+untouched bytes s x (richer (R.extract wide low d n m)) h = refl
+untouched bytes s x (richer (R.shift_by wide op d n m)) h = refl
+untouched bytes s x (richer (R.product wide subtracts d n m a)) h = refl
+untouched bytes s x (richer (R.long_product signed d n m a)) h = refl
+untouched bytes s x (richer (R.high_product signed d n m)) h = refl
+untouched bytes s x (richer (R.quotient wide signed d n m)) h = refl
+untouched bytes s x (richer (R.turn wide op d n)) h = refl
+untouched bytes s x (richer (R.select wide flips increments condition d n m)) h = refl
+untouched bytes s x (richer (R.compare_constant wide value condition nzcv n)) h = refl
+untouched bytes s x (richer (R.set_flags shift mask n)) h = refl
+untouched bytes s x (richer (R.page_address imm21 d)) h = refl
+untouched bytes s x (richer (R.call imm26)) h = refl
+untouched bytes s x (richer (R.call_register n)) h = refl
+untouched bytes s x (richer (R.return n)) h = refl
+untouched bytes s x (richer (R.branch_zero wide imm19 t)) h = refl
+untouched bytes s x (richer (R.branch_bit is_set place imm14 t)) h = refl
+untouched bytes s x (richer (R.prefetch)) h = refl
+untouched bytes s x (richer (R.moves R.Transfer.store log (ahead n offset) t)) h = stored_apart_r (2 ^ log) (address_of (ahead n offset) s) (reg s t) bytes x h.here
+untouched bytes s x (richer (R.moves R.Transfer.load log (ahead n offset) t)) h = refl
+untouched bytes s x (richer (R.moves R.Transfer.load_signed log (ahead n offset) t)) h = refl
+untouched bytes s x (richer (R.moves R.Transfer.load_signed_32 log (ahead n offset) t)) h = refl
+untouched bytes s x (richer (R.moves_vector true log (ahead n offset) t)) h = refl
+untouched bytes s x (richer (R.moves_vector false log (ahead n offset) t)) h = stored_apart_r (2 ^ log) (address_of (ahead n offset) s) (vector s t) bytes x h.here
+untouched bytes s x (richer (R.pair true (ahead n offset) t u)) h = refl
+untouched bytes s x (richer (R.pair false (ahead n offset) t u)) h =
+    stored_apart_r 8 ((address_of (ahead n offset) s + 8) % 2 ^ 64) (reg s u) (Runs.stored 8 (address_of (ahead n offset) s) (reg s t) bytes) x h.there.here
+    ∙ stored_apart_r 8 (address_of (ahead n offset) s) (reg s t) bytes x h.here
+untouched bytes s x (richer (R.pair_vector true (ahead n offset) t u)) h = refl
+untouched bytes s x (richer (R.pair_vector false (ahead n offset) t u)) h =
+    stored_apart_r 16 ((address_of (ahead n offset) s + 16) % 2 ^ 64) (vector s u) (Runs.stored 16 (address_of (ahead n offset) s) (vector s t) bytes) x h.there.here
+    ∙ stored_apart_r 16 (address_of (ahead n offset) s) (vector s t) bytes x h.here
+untouched bytes s x (richer (R.moves R.Transfer.store log (before_moving n offset) t)) h = stored_apart_r (2 ^ log) (address_of (before_moving n offset) s) (reg s t) bytes x h.here
+untouched bytes s x (richer (R.moves R.Transfer.load log (before_moving n offset) t)) h = refl
+untouched bytes s x (richer (R.moves R.Transfer.load_signed log (before_moving n offset) t)) h = refl
+untouched bytes s x (richer (R.moves R.Transfer.load_signed_32 log (before_moving n offset) t)) h = refl
+untouched bytes s x (richer (R.moves_vector true log (before_moving n offset) t)) h = refl
+untouched bytes s x (richer (R.moves_vector false log (before_moving n offset) t)) h = stored_apart_r (2 ^ log) (address_of (before_moving n offset) s) (vector s t) bytes x h.here
+untouched bytes s x (richer (R.pair true (before_moving n offset) t u)) h = refl
+untouched bytes s x (richer (R.pair false (before_moving n offset) t u)) h =
+    stored_apart_r 8 ((address_of (before_moving n offset) s + 8) % 2 ^ 64) (reg s u) (Runs.stored 8 (address_of (before_moving n offset) s) (reg s t) bytes) x h.there.here
+    ∙ stored_apart_r 8 (address_of (before_moving n offset) s) (reg s t) bytes x h.here
+untouched bytes s x (richer (R.pair_vector true (before_moving n offset) t u)) h = refl
+untouched bytes s x (richer (R.pair_vector false (before_moving n offset) t u)) h =
+    stored_apart_r 16 ((address_of (before_moving n offset) s + 16) % 2 ^ 64) (vector s u) (Runs.stored 16 (address_of (before_moving n offset) s) (vector s t) bytes) x h.there.here
+    ∙ stored_apart_r 16 (address_of (before_moving n offset) s) (vector s t) bytes x h.here
+untouched bytes s x (richer (R.moves R.Transfer.store log (after_moving n offset) t)) h = stored_apart_r (2 ^ log) (address_of (after_moving n offset) s) (reg s t) bytes x h.here
+untouched bytes s x (richer (R.moves R.Transfer.load log (after_moving n offset) t)) h = refl
+untouched bytes s x (richer (R.moves R.Transfer.load_signed log (after_moving n offset) t)) h = refl
+untouched bytes s x (richer (R.moves R.Transfer.load_signed_32 log (after_moving n offset) t)) h = refl
+untouched bytes s x (richer (R.moves_vector true log (after_moving n offset) t)) h = refl
+untouched bytes s x (richer (R.moves_vector false log (after_moving n offset) t)) h = stored_apart_r (2 ^ log) (address_of (after_moving n offset) s) (vector s t) bytes x h.here
+untouched bytes s x (richer (R.pair true (after_moving n offset) t u)) h = refl
+untouched bytes s x (richer (R.pair false (after_moving n offset) t u)) h =
+    stored_apart_r 8 ((address_of (after_moving n offset) s + 8) % 2 ^ 64) (reg s u) (Runs.stored 8 (address_of (after_moving n offset) s) (reg s t) bytes) x h.there.here
+    ∙ stored_apart_r 8 (address_of (after_moving n offset) s) (reg s t) bytes x h.here
+untouched bytes s x (richer (R.pair_vector true (after_moving n offset) t u)) h = refl
+untouched bytes s x (richer (R.pair_vector false (after_moving n offset) t u)) h =
+    stored_apart_r 16 ((address_of (after_moving n offset) s + 16) % 2 ^ 64) (vector s u) (Runs.stored 16 (address_of (after_moving n offset) s) (vector s t) bytes) x h.there.here
+    ∙ stored_apart_r 16 (address_of (after_moving n offset) s) (vector s t) bytes x h.here
+untouched bytes s x (richer (R.moves R.Transfer.store log (indexed n m shift) t)) h = stored_apart_r (2 ^ log) (address_of (indexed n m shift) s) (reg s t) bytes x h.here
+untouched bytes s x (richer (R.moves R.Transfer.load log (indexed n m shift) t)) h = refl
+untouched bytes s x (richer (R.moves R.Transfer.load_signed log (indexed n m shift) t)) h = refl
+untouched bytes s x (richer (R.moves R.Transfer.load_signed_32 log (indexed n m shift) t)) h = refl
+untouched bytes s x (richer (R.moves_vector true log (indexed n m shift) t)) h = refl
+untouched bytes s x (richer (R.moves_vector false log (indexed n m shift) t)) h = stored_apart_r (2 ^ log) (address_of (indexed n m shift) s) (vector s t) bytes x h.here
+untouched bytes s x (richer (R.pair true (indexed n m shift) t u)) h = refl
+untouched bytes s x (richer (R.pair false (indexed n m shift) t u)) h =
+    stored_apart_r 8 ((address_of (indexed n m shift) s + 8) % 2 ^ 64) (reg s u) (Runs.stored 8 (address_of (indexed n m shift) s) (reg s t) bytes) x h.there.here
+    ∙ stored_apart_r 8 (address_of (indexed n m shift) s) (reg s t) bytes x h.here
+untouched bytes s x (richer (R.pair_vector true (indexed n m shift) t u)) h = refl
+untouched bytes s x (richer (R.pair_vector false (indexed n m shift) t u)) h =
+    stored_apart_r 16 ((address_of (indexed n m shift) s + 16) % 2 ^ 64) (vector s u) (Runs.stored 16 (address_of (indexed n m shift) s) (vector s t) bytes) x h.there.here
+    ∙ stored_apart_r 16 (address_of (indexed n m shift) s) (vector s t) bytes x h.here
+untouched bytes s x (richer (R.load_acquire log t n)) h = refl
+untouched bytes s x (richer (R.store_release log t n)) h = stored_apart_r (2 ^ log) (base s n) (reg s t) bytes x h.here
+untouched bytes s x (richer (R.compare_floats_if f condition nzcv n m)) h = refl
+untouched bytes s x (richer (R.float_of_int wide f d n)) h = refl
+untouched bytes s x (richer (R.int_of_float wide f d n)) h = refl
+untouched bytes s x (richer (R.float_of_word d n)) h = refl
+untouched bytes s x (richer (R.lanewise all op log d n m)) h = refl
+untouched bytes s x (richer (R.add_pairs d n m)) h = refl
+untouched bytes s x (richer (R.shuffle_table d n m)) h = refl
+untouched bytes s x (richer (R.add_long_pairs log d n)) h = refl
+untouched bytes s x (richer (R.shuffle op log d n m)) h = refl
+untouched bytes s x (richer (R.whole_not d n)) h = refl
+untouched bytes s x (richer (R.reverse_words d n)) h = refl
+untouched bytes s x (richer (R.cut upper op log d n)) h = refl
+untouched bytes s x (richer (R.long upper signed log d n m)) h = refl
+untouched bytes s x (richer (R.grow upper signed log d n)) h = refl
+untouched bytes s x (richer (R.shift_left log amount d n)) h = refl
+untouched bytes s x (richer (R.shift_right log amount d n)) h = refl
+untouched bytes s x (richer (R.shift_right_signed log amount d n)) h = refl
+untouched bytes s x (richer (R.repeat log from d n)) h = refl
+untouched bytes s x (richer (R.put_lane log to from d n)) h = refl
+untouched bytes s x (richer (R.join_at skip d n m)) h = refl
+untouched bytes s x (richer (R.fill all log value d)) h = refl
+untouched bytes s x (richer (R.sum_halves d n)) h = refl
+untouched bytes s x (richer (R.floats op f d n m)) h = refl
+untouched bytes s x (richer (R.fused_floats f d n m)) h = refl
+untouched bytes s x (richer (R.float_alone op f d n)) h = refl
+untouched bytes s x (richer (R.widen_floats d n)) h = refl
+untouched bytes s x (richer (R.narrow_floats d n)) h = refl
+untouched bytes s x (richer (R.barrier)) h = refl
+untouched bytes s x (richer (R.flags_of_floats)) h = refl
+untouched bytes s x (richer (R.equal_floats f d n m)) h = refl
+untouched bytes s x (richer (R.whole all R.Whole.and d n m)) h = refl
+untouched bytes s x (richer (R.whole all R.Whole.orr d n m)) h = refl
+untouched bytes s x (richer (R.whole all R.Whole.eor d n m)) h = refl
+untouched bytes s x (richer (R.whole all R.Whole.bic d n m)) h = refl
+untouched bytes s x (richer (R.whole all R.Whole.bsl d n m)) h = refl
+untouched bytes s x (richer (R.alone R.Alone.abs log d n)) h = refl
+untouched bytes s x (richer (R.alone R.Alone.neg log d n)) h = refl
+untouched bytes s x (richer (R.repeat_word d n)) h = refl
+untouched bytes s x (richer (R.take_half d n)) h = refl
+untouched bytes s x (richer (R.sum_constant_at subtracts false value d n)) h = refl
+untouched bytes s x (richer (R.sum_constant_at subtracts true value d n)) h = refl
+untouched bytes s x (richer (R.sum_extended subtracts false extension amount d n m)) h = refl
+untouched bytes s x (richer (R.sum_extended subtracts true extension amount d n m)) h = refl

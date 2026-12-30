@@ -1,0 +1,1957 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- An instruction that names X18 in no role does the same whatever X18 holds, and leaves it as it was. It is said of
+-- the decoded instruction, not of the encoder's words. Written out by the instruction's families.
+
+from Arm64.Decode use
+    Instr, Logic, ShiftBy, Sum, Index, Size, adr, adcs, add, adds, and, ands, arithmetic, asrv, bfm, br, branch, branch_if,
+    branch_nonzero, casal, ccmp, cfinv, clz, cmeq_2d, cnt_8b, addv_8b, sub_immediate, add_stack, csel, csinc, dup_2d,
+    eor, extr, fcmp, fcvt, fcvtzs, fmadd, fmov_to_d, fmov_from_d, fmov_from_s, hint, ldaddal, ldr, ldrsw_literal,
+    ldur_q, logic, lslv, lsrv, madd, movk, movz, mrs_nzcv, msr_nzcv, msub, orr, post, pre, rbit, richer, rorv, sbcs,
+    sbfm, scvtf, sdiv, shift_by, single, str, stur_q, sub, subs, sum, swpal, ubfm, udiv, umov_d, umulh, unscaled
+use Arm64.Decode as Plain
+use Arm64.Richer as R
+from Arm64.Richer use Place, Richer, after_moving, ahead, before_moving, indexed
+from Arm64.Execute use Machine, execute, next_pc, set_bytes, set_registers
+from Arm64.State use Registers, with_base, with_pc, with_reg, with_vector
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.Path use ap, fun_ext, refl, ◌∙◌, ◌≡◌
+
+
+-- `s` with `w` in X18.
+unfoldable pub poke : (w : ℕ) → Registers → Registers
+poke w s = record s { x = λ other. cond (eqb other 18) w (s.x other) }
+
+pub left : (a b : Bool) → (a || b) ≡ false → a ≡ false
+left false b h = refl
+left true b h = h
+
+pub right : (a b : Bool) → (a || b) ≡ false → b ≡ false
+right false b h = h
+right true b h = grind_qf only h
+
+pub sets : (w d v y other : ℕ) → eqb d 18 ≡ false
+    → cond (eqb other d) v (cond (eqb other 18) w y) ≡ cond (eqb other 18) w (cond (eqb other d) v y)
+sets w d v y other hd = grind_qf only hd
+
+-- A write of another register goes past the change of X18, also with new flags or a new stack pointer.
+pub past : (w d v : ℕ) (s : Registers) → eqb d 18 ≡ false
+    → with_reg d v (poke w s) ≡ poke w (with_reg d v s)
+unfolding poke with_reg
+past w d v s hd =
+    ap (λ x. record s { x = x }) (fun_ext λ other. sets w d v (s.x other) other hd)
+
+pub past_base : (w d v : ℕ) (s : Registers) → eqb d 18 ≡ false
+    → with_base d v (poke w s) ≡ poke w (with_base d v s)
+unfolding poke with_base
+past_base w d v s hd =
+    ap (λ x. record s { x = x; sp = cond (eqb d 31) v s.sp }) (fun_ext λ other. sets w d v (s.x other) other hd)
+
+pub past_flags : (w d v : ℕ) (n z c o : Bool) (s : Registers) → eqb d 18 ≡ false
+    → record (with_reg d v (poke w s)) { n = n; z = z; c = c; v = o }
+      ≡ poke w (record (with_reg d v s) { n = n; z = z; c = c; v = o })
+unfolding poke with_reg
+past_flags w d v n z c o s hd =
+    ap (λ x. record s { x = x; n = n; z = z; c = c; v = o })
+      (fun_ext λ other. sets w d v (s.x other) other hd)
+
+-- A choice of flags goes past it too.
+pub past_choice : (w : ℕ) (t n z c o n2 z2 c2 o2 : Bool) (s : Registers)
+    → cond t (record (poke w s) { n = n; z = z; c = c; v = o }) (record (poke w s) { n = n2; z = z2; c = c2; v = o2 })
+      ≡ poke w (cond t (record s { n = n; z = z; c = c; v = o }) (record s { n = n2; z = z2; c = c2; v = o2 }))
+unfolding poke
+past_choice w false n z c o n2 z2 c2 o2 s = refl
+past_choice w true n z c o n2 z2 c2 o2 s = refl
+
+-- Vector registers written after a base that moved.
+pub past_one : (w d v t a : ℕ) (s : Registers) → eqb d 18 ≡ false
+    → with_vector t a (with_base d v (poke w s)) ≡ poke w (with_vector t a (with_base d v s))
+unfolding poke
+past_one w d v t a s hd = ap (λ r. with_vector t a r) (past_base w d v s hd)
+
+pub past_two : (w d v t a u b : ℕ) (s : Registers) → eqb d 18 ≡ false
+    → with_vector u b (with_vector t a (with_base d v (poke w s)))
+      ≡ poke w (with_vector u b (with_vector t a (with_base d v s)))
+unfolding poke
+past_two w d v t a u b s hd = ap (λ r. with_vector u b (with_vector t a r)) (past_base w d v s hd)
+
+pub past_pair : (w d v t a u b : ℕ) (s : Registers) → eqb d 18 ≡ false → eqb t 18 ≡ false → eqb u 18 ≡ false
+    → with_reg u b (with_reg t a (with_base d v (poke w s))) ≡ poke w (with_reg u b (with_reg t a (with_base d v s)))
+past_pair w d v t a u b s hd ht hu =
+    ap (λ r. with_reg u b (with_reg t a r)) (past_base w d v s hd)
+    ∙ ap (with_reg u b) (past w t a _ ht)
+    ∙ past w u b _ hu
+
+
+-- Whether it names X18: reads or writes it, as data or as part of an address.
+pub names_18 : Instr → Bool
+names_18 (logic and d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (logic orr d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (logic eor d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (logic ands d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (sum add d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (sum sub d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (sum adds d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (sum subs d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (sum adcs d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (sum sbcs d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (shift_by lslv d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (shift_by lsrv d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (shift_by asrv d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (shift_by rorv d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (madd d n m a) = eqb d 18 || (eqb n 18 || (eqb m 18 || (eqb a 18)))
+names_18 (msub d n m a) = eqb d 18 || (eqb n 18 || (eqb m 18 || (eqb a 18)))
+names_18 (umulh d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (sdiv d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (udiv d n m) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (csel d n m condition) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (csinc d n m condition) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (clz d n) = eqb d 18 || (eqb n 18)
+names_18 (rbit d n) = eqb d 18 || (eqb n 18)
+names_18 (extr d n m low) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (movz d imm16 part) = eqb d 18
+names_18 (movk d imm16 part) = eqb d 18
+names_18 (ubfm d n imms) = eqb d 18 || (eqb n 18)
+names_18 (sbfm d n imms) = eqb d 18 || (eqb n 18)
+names_18 (bfm d n imms) = eqb d 18 || (eqb n 18)
+names_18 (ldr size unscaled t n imm9) = eqb t 18 || (eqb n 18)
+names_18 (ldr size post t n imm9) = eqb t 18 || (eqb n 18)
+names_18 (ldr size pre t n imm9) = eqb t 18 || (eqb n 18)
+names_18 (str size unscaled t n imm9) = eqb t 18 || (eqb n 18)
+names_18 (str size post t n imm9) = eqb t 18 || (eqb n 18)
+names_18 (str size pre t n imm9) = eqb t 18 || (eqb n 18)
+names_18 (ldrsw_literal t imm19) = eqb t 18
+names_18 (adr d imm21) = eqb d 18
+names_18 (branch imm26) = false
+names_18 (branch_if condition imm19) = false
+names_18 (br n) = eqb n 18
+names_18 (branch_nonzero t imm19) = eqb t 18
+names_18 (sub_immediate d n imm12) = eqb d 18 || (eqb n 18)
+names_18 (ccmp n m condition nzcv) = eqb n 18 || (eqb m 18)
+names_18 (cfinv) = false
+names_18 (swpal size own t n) = eqb own 18 || (eqb t 18 || (eqb n 18))
+names_18 (ldaddal size own t n) = eqb own 18 || (eqb t 18 || (eqb n 18))
+names_18 (casal size own t n) = eqb own 18 || (eqb t 18 || (eqb n 18))
+names_18 (hint) = false
+names_18 (ldur_q t n imm9) = eqb n 18
+names_18 (stur_q t n imm9) = eqb n 18
+names_18 (cmeq_2d d n m) = false
+names_18 (dup_2d d n) = false
+names_18 (cnt_8b d n) = false
+names_18 (addv_8b d n) = false
+names_18 (arithmetic op f d n m) = false
+names_18 (single op f d n) = false
+names_18 (fmadd f d n m a) = false
+names_18 (fcmp f n m) = false
+names_18 (fcvt to d n) = false
+names_18 (umov_d d n half) = eqb d 18
+names_18 (scvtf f d n) = eqb n 18
+names_18 (fcvtzs f d n) = eqb d 18
+names_18 (mrs_nzcv t) = eqb t 18
+names_18 (msr_nzcv t) = eqb t 18
+names_18 (fmov_to_d d n) = eqb n 18
+names_18 (fmov_from_d d n) = eqb d 18
+names_18 (fmov_from_s d n) = eqb d 18
+names_18 (add_stack d n imm12) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.bitwise wide R.Bitwise.and flips kind amount d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.bitwise_constant wide R.Bitwise.and value d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.bitwise wide R.Bitwise.orr flips kind amount d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.bitwise_constant wide R.Bitwise.orr value d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.bitwise wide R.Bitwise.eor flips kind amount d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.bitwise_constant wide R.Bitwise.eor value d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.bitwise wide R.Bitwise.ands flips kind amount d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.bitwise_constant wide R.Bitwise.ands value d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.sum wide subtracts false kind amount d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.sum_of_half wide subtracts false signed d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.sum_constant wide subtracts false value d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.sum_carry wide subtracts false d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.sum wide subtracts true kind amount d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.sum_of_half wide subtracts true signed d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.sum_constant wide subtracts true value d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.sum_carry wide subtracts true d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.move_wide wide R.MoveWide.movk value part d)) = eqb d 18
+names_18 (richer (R.move_wide wide R.MoveWide.movz value part d)) = eqb d 18
+names_18 (richer (R.move_wide wide R.MoveWide.movn value part d)) = eqb d 18
+names_18 (richer (R.field wide R.Field.bfm immr imms d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.field wide R.Field.ubfm immr imms d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.field wide R.Field.sbfm immr imms d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.extract wide low d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.shift_by wide op d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.product wide subtracts d n m a)) = eqb d 18 || (eqb n 18 || (eqb m 18 || (eqb a 18)))
+names_18 (richer (R.long_product signed d n m a)) = eqb d 18 || (eqb n 18 || (eqb m 18 || (eqb a 18)))
+names_18 (richer (R.high_product signed d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.quotient wide signed d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.turn wide op d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.select wide flips increments condition d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.compare_constant wide value condition nzcv n)) = eqb n 18
+names_18 (richer (R.set_flags shift mask n)) = eqb n 18
+names_18 (richer (R.page_address imm21 d)) = eqb d 18
+names_18 (richer (R.call imm26)) = false
+names_18 (richer (R.call_register n)) = eqb n 18
+names_18 (richer (R.return n)) = eqb n 18
+names_18 (richer (R.branch_zero wide imm19 t)) = eqb t 18
+names_18 (richer (R.branch_bit is_set place imm14 t)) = eqb t 18
+names_18 (richer (R.prefetch)) = false
+names_18 (richer (R.moves R.Transfer.store log (ahead n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves R.Transfer.load log (ahead n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves R.Transfer.load_signed log (ahead n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves R.Transfer.load_signed_32 log (ahead n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves_vector true log (ahead n offset) t)) = eqb n 18
+names_18 (richer (R.moves_vector false log (ahead n offset) t)) = eqb n 18
+names_18 (richer (R.pair true (ahead n offset) t u)) = eqb n 18 || (eqb t 18 || (eqb u 18))
+names_18 (richer (R.pair false (ahead n offset) t u)) = eqb n 18 || (eqb t 18 || (eqb u 18))
+names_18 (richer (R.pair_vector true (ahead n offset) t u)) = eqb n 18
+names_18 (richer (R.pair_vector false (ahead n offset) t u)) = eqb n 18
+names_18 (richer (R.moves R.Transfer.store log (before_moving n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves R.Transfer.load log (before_moving n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves R.Transfer.load_signed log (before_moving n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves R.Transfer.load_signed_32 log (before_moving n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves_vector true log (before_moving n offset) t)) = eqb n 18
+names_18 (richer (R.moves_vector false log (before_moving n offset) t)) = eqb n 18
+names_18 (richer (R.pair true (before_moving n offset) t u)) = eqb n 18 || (eqb t 18 || (eqb u 18))
+names_18 (richer (R.pair false (before_moving n offset) t u)) = eqb n 18 || (eqb t 18 || (eqb u 18))
+names_18 (richer (R.pair_vector true (before_moving n offset) t u)) = eqb n 18
+names_18 (richer (R.pair_vector false (before_moving n offset) t u)) = eqb n 18
+names_18 (richer (R.moves R.Transfer.store log (after_moving n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves R.Transfer.load log (after_moving n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves R.Transfer.load_signed log (after_moving n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves R.Transfer.load_signed_32 log (after_moving n offset) t)) = eqb n 18 || (eqb t 18)
+names_18 (richer (R.moves_vector true log (after_moving n offset) t)) = eqb n 18
+names_18 (richer (R.moves_vector false log (after_moving n offset) t)) = eqb n 18
+names_18 (richer (R.pair true (after_moving n offset) t u)) = eqb n 18 || (eqb t 18 || (eqb u 18))
+names_18 (richer (R.pair false (after_moving n offset) t u)) = eqb n 18 || (eqb t 18 || (eqb u 18))
+names_18 (richer (R.pair_vector true (after_moving n offset) t u)) = eqb n 18
+names_18 (richer (R.pair_vector false (after_moving n offset) t u)) = eqb n 18
+names_18 (richer (R.moves R.Transfer.store log (indexed n m shift) t)) = eqb n 18 || (eqb m 18 || (eqb t 18))
+names_18 (richer (R.moves R.Transfer.load log (indexed n m shift) t)) = eqb n 18 || (eqb m 18 || (eqb t 18))
+names_18 (richer (R.moves R.Transfer.load_signed log (indexed n m shift) t)) = eqb n 18 || (eqb m 18 || (eqb t 18))
+names_18 (richer (R.moves R.Transfer.load_signed_32 log (indexed n m shift) t)) = eqb n 18 || (eqb m 18 || (eqb t 18))
+names_18 (richer (R.moves_vector true log (indexed n m shift) t)) = eqb n 18 || (eqb m 18)
+names_18 (richer (R.moves_vector false log (indexed n m shift) t)) = eqb n 18 || (eqb m 18)
+names_18 (richer (R.pair true (indexed n m shift) t u)) = eqb n 18 || (eqb m 18 || (eqb t 18 || (eqb u 18)))
+names_18 (richer (R.pair false (indexed n m shift) t u)) = eqb n 18 || (eqb m 18 || (eqb t 18 || (eqb u 18)))
+names_18 (richer (R.pair_vector true (indexed n m shift) t u)) = eqb n 18 || (eqb m 18)
+names_18 (richer (R.pair_vector false (indexed n m shift) t u)) = eqb n 18 || (eqb m 18)
+names_18 (richer (R.load_acquire log t n)) = eqb t 18 || (eqb n 18)
+names_18 (richer (R.store_release log t n)) = eqb t 18 || (eqb n 18)
+names_18 (richer (R.compare_floats_if f condition nzcv n m)) = false
+names_18 (richer (R.float_of_int wide f d n)) = eqb n 18
+names_18 (richer (R.int_of_float wide f d n)) = eqb d 18
+names_18 (richer (R.float_of_word d n)) = eqb n 18
+names_18 (richer (R.lanewise all op log d n m)) = false
+names_18 (richer (R.add_pairs d n m)) = false
+names_18 (richer (R.shuffle_table d n m)) = false
+names_18 (richer (R.add_long_pairs log d n)) = false
+names_18 (richer (R.shuffle op log d n m)) = false
+names_18 (richer (R.whole_not d n)) = false
+names_18 (richer (R.reverse_words d n)) = false
+names_18 (richer (R.cut upper op log d n)) = false
+names_18 (richer (R.long upper signed log d n m)) = false
+names_18 (richer (R.grow upper signed log d n)) = false
+names_18 (richer (R.shift_left log amount d n)) = false
+names_18 (richer (R.shift_right log amount d n)) = false
+names_18 (richer (R.shift_right_signed log amount d n)) = false
+names_18 (richer (R.repeat log from d n)) = false
+names_18 (richer (R.put_lane log to from d n)) = false
+names_18 (richer (R.join_at skip d n m)) = false
+names_18 (richer (R.fill all log value d)) = false
+names_18 (richer (R.sum_halves d n)) = false
+names_18 (richer (R.floats op f d n m)) = false
+names_18 (richer (R.fused_floats f d n m)) = false
+names_18 (richer (R.float_alone op f d n)) = false
+names_18 (richer (R.widen_floats d n)) = false
+names_18 (richer (R.narrow_floats d n)) = false
+names_18 (richer (R.barrier)) = false
+names_18 (richer (R.flags_of_floats)) = false
+names_18 (richer (R.equal_floats f d n m)) = false
+names_18 (richer (R.whole all R.Whole.and d n m)) = false
+names_18 (richer (R.whole all R.Whole.orr d n m)) = false
+names_18 (richer (R.whole all R.Whole.eor d n m)) = false
+names_18 (richer (R.whole all R.Whole.bic d n m)) = false
+names_18 (richer (R.whole all R.Whole.bsl d n m)) = false
+names_18 (richer (R.alone R.Alone.abs log d n)) = false
+names_18 (richer (R.alone R.Alone.neg log d n)) = false
+names_18 (richer (R.repeat_word d n)) = eqb n 18
+names_18 (richer (R.take_half d n)) = eqb d 18
+names_18 (richer (R.sum_constant_at subtracts false value d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.sum_constant_at subtracts true value d n)) = eqb d 18 || (eqb n 18)
+names_18 (richer (R.sum_extended subtracts false extension amount d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+names_18 (richer (R.sum_extended subtracts true extension amount d n m)) = eqb d 18 || (eqb n 18 || (eqb m 18))
+
+pub registers : (w : ℕ) (bytes : ℕ → ℕ) (s : Registers) (i : Instr) → names_18 i ≡ false
+    → set_registers i bytes (poke w s) ≡ poke w (set_registers i bytes s)
+unfolding names_18 poke
+registers w bytes s (logic and d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (logic orr d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (logic eor d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (logic ands d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (sum add d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (sum sub d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (sum adds d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (sum subs d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (sum adcs d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (sum sbcs d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (shift_by lslv d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (shift_by lsrv d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (shift_by asrv d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (shift_by rorv d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (madd d n m a) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18 || (eqb a 18))) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18 || (eqb a 18))) h in
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb a 18)) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18 || (eqb a 18)) rest_0 in
+    let h_m = left (eqb m 18) (eqb a 18) rest_1 in
+    let rest_2 = right (eqb m 18) (eqb a 18) rest_1 in
+    let h_a = rest_2 in
+    rw (h_n, h_m, h_a) (past w d _ s h_d)
+registers w bytes s (msub d n m a) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18 || (eqb a 18))) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18 || (eqb a 18))) h in
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb a 18)) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18 || (eqb a 18)) rest_0 in
+    let h_m = left (eqb m 18) (eqb a 18) rest_1 in
+    let rest_2 = right (eqb m 18) (eqb a 18) rest_1 in
+    let h_a = rest_2 in
+    rw (h_n, h_m, h_a) (past w d _ s h_d)
+registers w bytes s (umulh d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (sdiv d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (udiv d n m) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (csel d n m condition) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (csinc d n m condition) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (clz d n) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (rbit d n) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (extr d n m low) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (movz d imm16 part) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (movk d imm16 part) h =
+    let h_d = h in
+    rw (h_d) (past w d _ s h_d)
+registers w bytes s (ubfm d n imms) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (sbfm d n imms) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (bfm d n imms) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_d, h_n) (past w d _ s h_d)
+registers w bytes s (ldr size unscaled t n imm9) h =
+    let h_t = left (eqb t 18) (eqb n 18) h in
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w t _ s h_t)
+registers w bytes s (ldr size post t n imm9) h =
+    let h_t = left (eqb t 18) (eqb n 18) h in
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (ap (with_reg t _) (past_base w n _ s h_n) ∙ past w t _ _ h_t)
+registers w bytes s (ldr size pre t n imm9) h =
+    let h_t = left (eqb t 18) (eqb n 18) h in
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (ap (with_reg t _) (past_base w n _ s h_n) ∙ past w t _ _ h_t)
+registers w bytes s (str size unscaled t n imm9) h =
+    refl
+registers w bytes s (str size post t n imm9) h =
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (str size pre t n imm9) h =
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (ldrsw_literal t imm19) h =
+    let h_t = h in
+    past w t _ s h_t
+registers w bytes s (adr d imm21) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (branch imm26) h =
+    refl
+registers w bytes s (branch_if condition imm19) h =
+    refl
+registers w bytes s (br n) h =
+    refl
+registers w bytes s (branch_nonzero t imm19) h =
+    refl
+registers w bytes s (sub_immediate d n imm12) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (ccmp n m condition nzcv) h =
+    let h_n = left (eqb n 18) (eqb m 18) h in
+    let rest_0 = right (eqb n 18) (eqb m 18) h in
+    let h_m = rest_0 in
+    rw (h_n, h_m) (past_choice w _ _ _ _ _ _ _ _ _ s)
+registers w bytes s (cfinv) h =
+    refl
+registers w bytes s (swpal size own t n) h =
+    let rest_0 = right (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let h_t = left (eqb t 18) (eqb n 18) rest_0 in
+    let rest_1 = right (eqb t 18) (eqb n 18) rest_0 in
+    let h_n = rest_1 in
+    rw (h_n) (past w t _ s h_t)
+registers w bytes s (ldaddal size own t n) h =
+    let rest_0 = right (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let h_t = left (eqb t 18) (eqb n 18) rest_0 in
+    let rest_1 = right (eqb t 18) (eqb n 18) rest_0 in
+    let h_n = rest_1 in
+    rw (h_n) (past w t _ s h_t)
+registers w bytes s (casal size own t n) h =
+    let h_own = left (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let rest_0 = right (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let rest_1 = right (eqb t 18) (eqb n 18) rest_0 in
+    let h_n = rest_1 in
+    rw (h_n) (past w own _ s h_own)
+registers w bytes s (hint) h =
+    refl
+registers w bytes s (ldur_q t n imm9) h =
+    let h_n = h in
+    rw (h_n) (refl)
+registers w bytes s (stur_q t n imm9) h =
+    refl
+registers w bytes s (cmeq_2d d n m) h =
+    refl
+registers w bytes s (dup_2d d n) h =
+    refl
+registers w bytes s (cnt_8b d n) h =
+    refl
+registers w bytes s (addv_8b d n) h =
+    refl
+registers w bytes s (arithmetic op f d n m) h =
+    refl
+registers w bytes s (single op f d n) h =
+    refl
+registers w bytes s (fmadd f d n m a) h =
+    refl
+registers w bytes s (fcmp f n m) h =
+    refl
+registers w bytes s (fcvt to d n) h =
+    refl
+registers w bytes s (umov_d d n half) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (scvtf f d n) h =
+    let h_n = h in
+    rw (h_n) (refl)
+registers w bytes s (fcvtzs f d n) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (mrs_nzcv t) h =
+    let h_t = h in
+    past w t _ s h_t
+registers w bytes s (msr_nzcv t) h =
+    let h_t = h in
+    rw (h_t) (refl)
+registers w bytes s (fmov_to_d d n) h =
+    let h_n = h in
+    rw (h_n) (refl)
+registers w bytes s (fmov_from_d d n) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (fmov_from_s d n) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (add_stack d n imm12) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past_base w d _ s h_d)
+registers w bytes s (richer (R.bitwise wide R.Bitwise.and flips kind amount d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.bitwise_constant wide R.Bitwise.and value d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (richer (R.bitwise wide R.Bitwise.orr flips kind amount d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.bitwise_constant wide R.Bitwise.orr value d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (richer (R.bitwise wide R.Bitwise.eor flips kind amount d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.bitwise_constant wide R.Bitwise.eor value d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (richer (R.bitwise wide R.Bitwise.ands flips kind amount d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (richer (R.bitwise_constant wide R.Bitwise.ands value d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (richer (R.sum wide subtracts false kind amount d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.sum_of_half wide subtracts false signed d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.sum_constant wide subtracts false value d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (richer (R.sum_carry wide subtracts false d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.sum wide subtracts true kind amount d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (richer (R.sum_of_half wide subtracts true signed d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (richer (R.sum_constant wide subtracts true value d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (richer (R.sum_carry wide subtracts true d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (richer (R.move_wide wide R.MoveWide.movk value part d)) h =
+    let h_d = h in
+    rw (h_d) (past w d _ s h_d)
+registers w bytes s (richer (R.move_wide wide R.MoveWide.movz value part d)) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (richer (R.move_wide wide R.MoveWide.movn value part d)) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (richer (R.field wide R.Field.bfm immr imms d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_d, h_n) (past w d _ s h_d)
+registers w bytes s (richer (R.field wide R.Field.ubfm immr imms d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (richer (R.field wide R.Field.sbfm immr imms d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (richer (R.extract wide low d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.shift_by wide op d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.product wide subtracts d n m a)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18 || (eqb a 18))) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18 || (eqb a 18))) h in
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb a 18)) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18 || (eqb a 18)) rest_0 in
+    let h_m = left (eqb m 18) (eqb a 18) rest_1 in
+    let rest_2 = right (eqb m 18) (eqb a 18) rest_1 in
+    let h_a = rest_2 in
+    rw (h_n, h_m, h_a) (past w d _ s h_d)
+registers w bytes s (richer (R.long_product signed d n m a)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18 || (eqb a 18))) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18 || (eqb a 18))) h in
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb a 18)) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18 || (eqb a 18)) rest_0 in
+    let h_m = left (eqb m 18) (eqb a 18) rest_1 in
+    let rest_2 = right (eqb m 18) (eqb a 18) rest_1 in
+    let h_a = rest_2 in
+    rw (h_n, h_m, h_a) (past w d _ s h_d)
+registers w bytes s (richer (R.high_product signed d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.quotient wide signed d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.turn wide op d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w d _ s h_d)
+registers w bytes s (richer (R.select wide flips increments condition d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past w d _ s h_d)
+registers w bytes s (richer (R.compare_constant wide value condition nzcv n)) h =
+    let h_n = h in
+    rw (h_n) (past_choice w _ _ _ _ _ _ _ _ _ s)
+registers w bytes s (richer (R.set_flags shift mask n)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+registers w bytes s (richer (R.page_address imm21 d)) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (richer (R.call imm26)) h =
+    past w 30 _ s refl
+registers w bytes s (richer (R.call_register n)) h =
+    past w 30 _ s refl
+registers w bytes s (richer (R.return n)) h =
+    refl
+registers w bytes s (richer (R.branch_zero wide imm19 t)) h =
+    refl
+registers w bytes s (richer (R.branch_bit is_set place imm14 t)) h =
+    refl
+registers w bytes s (richer (R.prefetch)) h =
+    refl
+registers w bytes s (richer (R.moves R.Transfer.store log (ahead n offset) t)) h =
+    refl
+registers w bytes s (richer (R.moves R.Transfer.load log (ahead n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n) (past w t _ s h_t)
+registers w bytes s (richer (R.moves R.Transfer.load_signed log (ahead n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n) (past w t _ s h_t)
+registers w bytes s (richer (R.moves R.Transfer.load_signed_32 log (ahead n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n) (past w t _ s h_t)
+registers w bytes s (richer (R.moves_vector true log (ahead n offset) t)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+registers w bytes s (richer (R.moves_vector false log (ahead n offset) t)) h =
+    refl
+registers w bytes s (richer (R.pair true (ahead n offset) t u)) h =
+    let h_n = left (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let rest_0 = right (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let h_t = left (eqb t 18) (eqb u 18) rest_0 in
+    let rest_1 = right (eqb t 18) (eqb u 18) rest_0 in
+    let h_u = rest_1 in
+    rw (h_n) (ap (with_reg u _) (past w t _ s h_t) ∙ past w u _ _ h_u)
+registers w bytes s (richer (R.pair false (ahead n offset) t u)) h =
+    refl
+registers w bytes s (richer (R.pair_vector true (ahead n offset) t u)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+registers w bytes s (richer (R.pair_vector false (ahead n offset) t u)) h =
+    refl
+registers w bytes s (richer (R.moves R.Transfer.store log (before_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (richer (R.moves R.Transfer.load log (before_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n) (ap (with_reg t _) (past_base w n _ s h_n) ∙ past w t _ _ h_t)
+registers w bytes s (richer (R.moves R.Transfer.load_signed log (before_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n) (ap (with_reg t _) (past_base w n _ s h_n) ∙ past w t _ _ h_t)
+registers w bytes s (richer (R.moves R.Transfer.load_signed_32 log (before_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n) (ap (with_reg t _) (past_base w n _ s h_n) ∙ past w t _ _ h_t)
+registers w bytes s (richer (R.moves_vector true log (before_moving n offset) t)) h =
+    let h_n = h in
+    rw (h_n) (past_one w n _ _ _ s h_n)
+registers w bytes s (richer (R.moves_vector false log (before_moving n offset) t)) h =
+    let h_n = h in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (richer (R.pair true (before_moving n offset) t u)) h =
+    let h_n = left (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let rest_0 = right (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let h_t = left (eqb t 18) (eqb u 18) rest_0 in
+    let rest_1 = right (eqb t 18) (eqb u 18) rest_0 in
+    let h_u = rest_1 in
+    rw (h_n) (past_pair w n _ t _ u _ s h_n h_t h_u)
+registers w bytes s (richer (R.pair false (before_moving n offset) t u)) h =
+    let h_n = left (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (richer (R.pair_vector true (before_moving n offset) t u)) h =
+    let h_n = h in
+    rw (h_n) (past_two w n _ _ _ _ _ s h_n)
+registers w bytes s (richer (R.pair_vector false (before_moving n offset) t u)) h =
+    let h_n = h in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (richer (R.moves R.Transfer.store log (after_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (richer (R.moves R.Transfer.load log (after_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n) (ap (with_reg t _) (past_base w n _ s h_n) ∙ past w t _ _ h_t)
+registers w bytes s (richer (R.moves R.Transfer.load_signed log (after_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n) (ap (with_reg t _) (past_base w n _ s h_n) ∙ past w t _ _ h_t)
+registers w bytes s (richer (R.moves R.Transfer.load_signed_32 log (after_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n) (ap (with_reg t _) (past_base w n _ s h_n) ∙ past w t _ _ h_t)
+registers w bytes s (richer (R.moves_vector true log (after_moving n offset) t)) h =
+    let h_n = h in
+    rw (h_n) (past_one w n _ _ _ s h_n)
+registers w bytes s (richer (R.moves_vector false log (after_moving n offset) t)) h =
+    let h_n = h in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (richer (R.pair true (after_moving n offset) t u)) h =
+    let h_n = left (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let rest_0 = right (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let h_t = left (eqb t 18) (eqb u 18) rest_0 in
+    let rest_1 = right (eqb t 18) (eqb u 18) rest_0 in
+    let h_u = rest_1 in
+    rw (h_n) (past_pair w n _ t _ u _ s h_n h_t h_u)
+registers w bytes s (richer (R.pair false (after_moving n offset) t u)) h =
+    let h_n = left (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (richer (R.pair_vector true (after_moving n offset) t u)) h =
+    let h_n = h in
+    rw (h_n) (past_two w n _ _ _ _ _ s h_n)
+registers w bytes s (richer (R.pair_vector false (after_moving n offset) t u)) h =
+    let h_n = h in
+    rw (h_n) (past_base w n _ s h_n)
+registers w bytes s (richer (R.moves R.Transfer.store log (indexed n m shift) t)) h =
+    refl
+registers w bytes s (richer (R.moves R.Transfer.load log (indexed n m shift) t)) h =
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb t 18)) h in
+    let rest_0 = right (eqb n 18) (eqb m 18 || (eqb t 18)) h in
+    let h_m = left (eqb m 18) (eqb t 18) rest_0 in
+    let rest_1 = right (eqb m 18) (eqb t 18) rest_0 in
+    let h_t = rest_1 in
+    rw (h_n, h_m) (past w t _ s h_t)
+registers w bytes s (richer (R.moves R.Transfer.load_signed log (indexed n m shift) t)) h =
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb t 18)) h in
+    let rest_0 = right (eqb n 18) (eqb m 18 || (eqb t 18)) h in
+    let h_m = left (eqb m 18) (eqb t 18) rest_0 in
+    let rest_1 = right (eqb m 18) (eqb t 18) rest_0 in
+    let h_t = rest_1 in
+    rw (h_n, h_m) (past w t _ s h_t)
+registers w bytes s (richer (R.moves R.Transfer.load_signed_32 log (indexed n m shift) t)) h =
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb t 18)) h in
+    let rest_0 = right (eqb n 18) (eqb m 18 || (eqb t 18)) h in
+    let h_m = left (eqb m 18) (eqb t 18) rest_0 in
+    let rest_1 = right (eqb m 18) (eqb t 18) rest_0 in
+    let h_t = rest_1 in
+    rw (h_n, h_m) (past w t _ s h_t)
+registers w bytes s (richer (R.moves_vector true log (indexed n m shift) t)) h =
+    let h_n = left (eqb n 18) (eqb m 18) h in
+    let rest_0 = right (eqb n 18) (eqb m 18) h in
+    let h_m = rest_0 in
+    rw (h_n, h_m) (refl)
+registers w bytes s (richer (R.moves_vector false log (indexed n m shift) t)) h =
+    refl
+registers w bytes s (richer (R.pair true (indexed n m shift) t u)) h =
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb t 18 || (eqb u 18))) h in
+    let rest_0 = right (eqb n 18) (eqb m 18 || (eqb t 18 || (eqb u 18))) h in
+    let h_m = left (eqb m 18) (eqb t 18 || (eqb u 18)) rest_0 in
+    let rest_1 = right (eqb m 18) (eqb t 18 || (eqb u 18)) rest_0 in
+    let h_t = left (eqb t 18) (eqb u 18) rest_1 in
+    let rest_2 = right (eqb t 18) (eqb u 18) rest_1 in
+    let h_u = rest_2 in
+    rw (h_n, h_m) (ap (with_reg u _) (past w t _ s h_t) ∙ past w u _ _ h_u)
+registers w bytes s (richer (R.pair false (indexed n m shift) t u)) h =
+    refl
+registers w bytes s (richer (R.pair_vector true (indexed n m shift) t u)) h =
+    let h_n = left (eqb n 18) (eqb m 18) h in
+    let rest_0 = right (eqb n 18) (eqb m 18) h in
+    let h_m = rest_0 in
+    rw (h_n, h_m) (refl)
+registers w bytes s (richer (R.pair_vector false (indexed n m shift) t u)) h =
+    refl
+registers w bytes s (richer (R.load_acquire log t n)) h =
+    let h_t = left (eqb t 18) (eqb n 18) h in
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past w t _ s h_t)
+registers w bytes s (richer (R.store_release log t n)) h =
+    refl
+registers w bytes s (richer (R.compare_floats_if f condition nzcv n m)) h =
+    past_choice w _ _ _ _ _ _ _ _ _ s
+registers w bytes s (richer (R.float_of_int wide f d n)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+registers w bytes s (richer (R.int_of_float wide f d n)) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (richer (R.float_of_word d n)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+registers w bytes s (richer (R.lanewise all op log d n m)) h =
+    refl
+registers w bytes s (richer (R.add_pairs d n m)) h =
+    refl
+registers w bytes s (richer (R.shuffle_table d n m)) h =
+    refl
+registers w bytes s (richer (R.add_long_pairs log d n)) h =
+    refl
+registers w bytes s (richer (R.shuffle op log d n m)) h =
+    refl
+registers w bytes s (richer (R.whole_not d n)) h =
+    refl
+registers w bytes s (richer (R.reverse_words d n)) h =
+    refl
+registers w bytes s (richer (R.cut upper op log d n)) h =
+    refl
+registers w bytes s (richer (R.long upper signed log d n m)) h =
+    refl
+registers w bytes s (richer (R.grow upper signed log d n)) h =
+    refl
+registers w bytes s (richer (R.shift_left log amount d n)) h =
+    refl
+registers w bytes s (richer (R.shift_right log amount d n)) h =
+    refl
+registers w bytes s (richer (R.shift_right_signed log amount d n)) h =
+    refl
+registers w bytes s (richer (R.repeat log from d n)) h =
+    refl
+registers w bytes s (richer (R.put_lane log to from d n)) h =
+    refl
+registers w bytes s (richer (R.join_at skip d n m)) h =
+    refl
+registers w bytes s (richer (R.fill all log value d)) h =
+    refl
+registers w bytes s (richer (R.sum_halves d n)) h =
+    refl
+registers w bytes s (richer (R.floats op f d n m)) h =
+    refl
+registers w bytes s (richer (R.fused_floats f d n m)) h =
+    refl
+registers w bytes s (richer (R.float_alone op f d n)) h =
+    refl
+registers w bytes s (richer (R.widen_floats d n)) h =
+    refl
+registers w bytes s (richer (R.narrow_floats d n)) h =
+    refl
+registers w bytes s (richer (R.barrier)) h =
+    refl
+registers w bytes s (richer (R.flags_of_floats)) h =
+    refl
+registers w bytes s (richer (R.equal_floats f d n m)) h =
+    refl
+registers w bytes s (richer (R.whole all R.Whole.and d n m)) h =
+    refl
+registers w bytes s (richer (R.whole all R.Whole.orr d n m)) h =
+    refl
+registers w bytes s (richer (R.whole all R.Whole.eor d n m)) h =
+    refl
+registers w bytes s (richer (R.whole all R.Whole.bic d n m)) h =
+    refl
+registers w bytes s (richer (R.whole all R.Whole.bsl d n m)) h =
+    refl
+registers w bytes s (richer (R.alone R.Alone.abs log d n)) h =
+    refl
+registers w bytes s (richer (R.alone R.Alone.neg log d n)) h =
+    refl
+registers w bytes s (richer (R.repeat_word d n)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+registers w bytes s (richer (R.take_half d n)) h =
+    let h_d = h in
+    past w d _ s h_d
+registers w bytes s (richer (R.sum_constant_at subtracts false value d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past_base w d _ s h_d)
+registers w bytes s (richer (R.sum_constant_at subtracts true value d n)) h =
+    let h_d = left (eqb d 18) (eqb n 18) h in
+    let rest_0 = right (eqb d 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n) (past_flags w d _ _ _ _ _ s h_d)
+registers w bytes s (richer (R.sum_extended subtracts false extension amount d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_base w d _ s h_d)
+registers w bytes s (richer (R.sum_extended subtracts true extension amount d n m)) h =
+    let h_d = left (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let rest_0 = right (eqb d 18) (eqb n 18 || (eqb m 18)) h in
+    let h_n = left (eqb n 18) (eqb m 18) rest_0 in
+    let rest_1 = right (eqb n 18) (eqb m 18) rest_0 in
+    let h_m = rest_1 in
+    rw (h_n, h_m) (past_flags w d _ _ _ _ _ s h_d)
+
+pub goes_on : (w : ℕ) (s : Registers) (i : Instr) → names_18 i ≡ false
+    → next_pc i (poke w s) ≡ next_pc i s
+unfolding names_18 poke
+goes_on w s (logic and d n m) h =
+    refl
+goes_on w s (logic orr d n m) h =
+    refl
+goes_on w s (logic eor d n m) h =
+    refl
+goes_on w s (logic ands d n m) h =
+    refl
+goes_on w s (sum add d n m) h =
+    refl
+goes_on w s (sum sub d n m) h =
+    refl
+goes_on w s (sum adds d n m) h =
+    refl
+goes_on w s (sum subs d n m) h =
+    refl
+goes_on w s (sum adcs d n m) h =
+    refl
+goes_on w s (sum sbcs d n m) h =
+    refl
+goes_on w s (shift_by lslv d n m) h =
+    refl
+goes_on w s (shift_by lsrv d n m) h =
+    refl
+goes_on w s (shift_by asrv d n m) h =
+    refl
+goes_on w s (shift_by rorv d n m) h =
+    refl
+goes_on w s (madd d n m a) h =
+    refl
+goes_on w s (msub d n m a) h =
+    refl
+goes_on w s (umulh d n m) h =
+    refl
+goes_on w s (sdiv d n m) h =
+    refl
+goes_on w s (udiv d n m) h =
+    refl
+goes_on w s (csel d n m condition) h =
+    refl
+goes_on w s (csinc d n m condition) h =
+    refl
+goes_on w s (clz d n) h =
+    refl
+goes_on w s (rbit d n) h =
+    refl
+goes_on w s (extr d n m low) h =
+    refl
+goes_on w s (movz d imm16 part) h =
+    refl
+goes_on w s (movk d imm16 part) h =
+    refl
+goes_on w s (ubfm d n imms) h =
+    refl
+goes_on w s (sbfm d n imms) h =
+    refl
+goes_on w s (bfm d n imms) h =
+    refl
+goes_on w s (ldr size unscaled t n imm9) h =
+    refl
+goes_on w s (ldr size post t n imm9) h =
+    refl
+goes_on w s (ldr size pre t n imm9) h =
+    refl
+goes_on w s (str size unscaled t n imm9) h =
+    refl
+goes_on w s (str size post t n imm9) h =
+    refl
+goes_on w s (str size pre t n imm9) h =
+    refl
+goes_on w s (ldrsw_literal t imm19) h =
+    refl
+goes_on w s (adr d imm21) h =
+    refl
+goes_on w s (branch imm26) h =
+    refl
+goes_on w s (branch_if condition imm19) h =
+    refl
+goes_on w s (br n) h =
+    let h_n = h in
+    rw (h_n) (refl)
+goes_on w s (branch_nonzero t imm19) h =
+    let h_t = h in
+    rw (h_t) (refl)
+goes_on w s (sub_immediate d n imm12) h =
+    refl
+goes_on w s (ccmp n m condition nzcv) h =
+    refl
+goes_on w s (cfinv) h =
+    refl
+goes_on w s (swpal size own t n) h =
+    refl
+goes_on w s (ldaddal size own t n) h =
+    refl
+goes_on w s (casal size own t n) h =
+    refl
+goes_on w s (hint) h =
+    refl
+goes_on w s (ldur_q t n imm9) h =
+    refl
+goes_on w s (stur_q t n imm9) h =
+    refl
+goes_on w s (cmeq_2d d n m) h =
+    refl
+goes_on w s (dup_2d d n) h =
+    refl
+goes_on w s (cnt_8b d n) h =
+    refl
+goes_on w s (addv_8b d n) h =
+    refl
+goes_on w s (arithmetic op f d n m) h =
+    refl
+goes_on w s (single op f d n) h =
+    refl
+goes_on w s (fmadd f d n m a) h =
+    refl
+goes_on w s (fcmp f n m) h =
+    refl
+goes_on w s (fcvt to d n) h =
+    refl
+goes_on w s (umov_d d n half) h =
+    refl
+goes_on w s (scvtf f d n) h =
+    refl
+goes_on w s (fcvtzs f d n) h =
+    refl
+goes_on w s (mrs_nzcv t) h =
+    refl
+goes_on w s (msr_nzcv t) h =
+    refl
+goes_on w s (fmov_to_d d n) h =
+    refl
+goes_on w s (fmov_from_d d n) h =
+    refl
+goes_on w s (fmov_from_s d n) h =
+    refl
+goes_on w s (add_stack d n imm12) h =
+    refl
+goes_on w s (richer (R.bitwise wide R.Bitwise.and flips kind amount d n m)) h =
+    refl
+goes_on w s (richer (R.bitwise_constant wide R.Bitwise.and value d n)) h =
+    refl
+goes_on w s (richer (R.bitwise wide R.Bitwise.orr flips kind amount d n m)) h =
+    refl
+goes_on w s (richer (R.bitwise_constant wide R.Bitwise.orr value d n)) h =
+    refl
+goes_on w s (richer (R.bitwise wide R.Bitwise.eor flips kind amount d n m)) h =
+    refl
+goes_on w s (richer (R.bitwise_constant wide R.Bitwise.eor value d n)) h =
+    refl
+goes_on w s (richer (R.bitwise wide R.Bitwise.ands flips kind amount d n m)) h =
+    refl
+goes_on w s (richer (R.bitwise_constant wide R.Bitwise.ands value d n)) h =
+    refl
+goes_on w s (richer (R.sum wide subtracts false kind amount d n m)) h =
+    refl
+goes_on w s (richer (R.sum_of_half wide subtracts false signed d n m)) h =
+    refl
+goes_on w s (richer (R.sum_constant wide subtracts false value d n)) h =
+    refl
+goes_on w s (richer (R.sum_carry wide subtracts false d n m)) h =
+    refl
+goes_on w s (richer (R.sum wide subtracts true kind amount d n m)) h =
+    refl
+goes_on w s (richer (R.sum_of_half wide subtracts true signed d n m)) h =
+    refl
+goes_on w s (richer (R.sum_constant wide subtracts true value d n)) h =
+    refl
+goes_on w s (richer (R.sum_carry wide subtracts true d n m)) h =
+    refl
+goes_on w s (richer (R.move_wide wide R.MoveWide.movk value part d)) h =
+    refl
+goes_on w s (richer (R.move_wide wide R.MoveWide.movz value part d)) h =
+    refl
+goes_on w s (richer (R.move_wide wide R.MoveWide.movn value part d)) h =
+    refl
+goes_on w s (richer (R.field wide R.Field.bfm immr imms d n)) h =
+    refl
+goes_on w s (richer (R.field wide R.Field.ubfm immr imms d n)) h =
+    refl
+goes_on w s (richer (R.field wide R.Field.sbfm immr imms d n)) h =
+    refl
+goes_on w s (richer (R.extract wide low d n m)) h =
+    refl
+goes_on w s (richer (R.shift_by wide op d n m)) h =
+    refl
+goes_on w s (richer (R.product wide subtracts d n m a)) h =
+    refl
+goes_on w s (richer (R.long_product signed d n m a)) h =
+    refl
+goes_on w s (richer (R.high_product signed d n m)) h =
+    refl
+goes_on w s (richer (R.quotient wide signed d n m)) h =
+    refl
+goes_on w s (richer (R.turn wide op d n)) h =
+    refl
+goes_on w s (richer (R.select wide flips increments condition d n m)) h =
+    refl
+goes_on w s (richer (R.compare_constant wide value condition nzcv n)) h =
+    refl
+goes_on w s (richer (R.set_flags shift mask n)) h =
+    refl
+goes_on w s (richer (R.page_address imm21 d)) h =
+    refl
+goes_on w s (richer (R.call imm26)) h =
+    refl
+goes_on w s (richer (R.call_register n)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+goes_on w s (richer (R.return n)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+goes_on w s (richer (R.branch_zero wide imm19 t)) h =
+    let h_t = h in
+    rw (h_t) (refl)
+goes_on w s (richer (R.branch_bit is_set place imm14 t)) h =
+    let h_t = h in
+    rw (h_t) (refl)
+goes_on w s (richer (R.prefetch)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.store log (ahead n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load log (ahead n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load_signed log (ahead n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load_signed_32 log (ahead n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves_vector true log (ahead n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves_vector false log (ahead n offset) t)) h =
+    refl
+goes_on w s (richer (R.pair true (ahead n offset) t u)) h =
+    refl
+goes_on w s (richer (R.pair false (ahead n offset) t u)) h =
+    refl
+goes_on w s (richer (R.pair_vector true (ahead n offset) t u)) h =
+    refl
+goes_on w s (richer (R.pair_vector false (ahead n offset) t u)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.store log (before_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load log (before_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load_signed log (before_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load_signed_32 log (before_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves_vector true log (before_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves_vector false log (before_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.pair true (before_moving n offset) t u)) h =
+    refl
+goes_on w s (richer (R.pair false (before_moving n offset) t u)) h =
+    refl
+goes_on w s (richer (R.pair_vector true (before_moving n offset) t u)) h =
+    refl
+goes_on w s (richer (R.pair_vector false (before_moving n offset) t u)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.store log (after_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load log (after_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load_signed log (after_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load_signed_32 log (after_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves_vector true log (after_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.moves_vector false log (after_moving n offset) t)) h =
+    refl
+goes_on w s (richer (R.pair true (after_moving n offset) t u)) h =
+    refl
+goes_on w s (richer (R.pair false (after_moving n offset) t u)) h =
+    refl
+goes_on w s (richer (R.pair_vector true (after_moving n offset) t u)) h =
+    refl
+goes_on w s (richer (R.pair_vector false (after_moving n offset) t u)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.store log (indexed n m shift) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load log (indexed n m shift) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load_signed log (indexed n m shift) t)) h =
+    refl
+goes_on w s (richer (R.moves R.Transfer.load_signed_32 log (indexed n m shift) t)) h =
+    refl
+goes_on w s (richer (R.moves_vector true log (indexed n m shift) t)) h =
+    refl
+goes_on w s (richer (R.moves_vector false log (indexed n m shift) t)) h =
+    refl
+goes_on w s (richer (R.pair true (indexed n m shift) t u)) h =
+    refl
+goes_on w s (richer (R.pair false (indexed n m shift) t u)) h =
+    refl
+goes_on w s (richer (R.pair_vector true (indexed n m shift) t u)) h =
+    refl
+goes_on w s (richer (R.pair_vector false (indexed n m shift) t u)) h =
+    refl
+goes_on w s (richer (R.load_acquire log t n)) h =
+    refl
+goes_on w s (richer (R.store_release log t n)) h =
+    refl
+goes_on w s (richer (R.compare_floats_if f condition nzcv n m)) h =
+    refl
+goes_on w s (richer (R.float_of_int wide f d n)) h =
+    refl
+goes_on w s (richer (R.int_of_float wide f d n)) h =
+    refl
+goes_on w s (richer (R.float_of_word d n)) h =
+    refl
+goes_on w s (richer (R.lanewise all op log d n m)) h =
+    refl
+goes_on w s (richer (R.add_pairs d n m)) h =
+    refl
+goes_on w s (richer (R.shuffle_table d n m)) h =
+    refl
+goes_on w s (richer (R.add_long_pairs log d n)) h =
+    refl
+goes_on w s (richer (R.shuffle op log d n m)) h =
+    refl
+goes_on w s (richer (R.whole_not d n)) h =
+    refl
+goes_on w s (richer (R.reverse_words d n)) h =
+    refl
+goes_on w s (richer (R.cut upper op log d n)) h =
+    refl
+goes_on w s (richer (R.long upper signed log d n m)) h =
+    refl
+goes_on w s (richer (R.grow upper signed log d n)) h =
+    refl
+goes_on w s (richer (R.shift_left log amount d n)) h =
+    refl
+goes_on w s (richer (R.shift_right log amount d n)) h =
+    refl
+goes_on w s (richer (R.shift_right_signed log amount d n)) h =
+    refl
+goes_on w s (richer (R.repeat log from d n)) h =
+    refl
+goes_on w s (richer (R.put_lane log to from d n)) h =
+    refl
+goes_on w s (richer (R.join_at skip d n m)) h =
+    refl
+goes_on w s (richer (R.fill all log value d)) h =
+    refl
+goes_on w s (richer (R.sum_halves d n)) h =
+    refl
+goes_on w s (richer (R.floats op f d n m)) h =
+    refl
+goes_on w s (richer (R.fused_floats f d n m)) h =
+    refl
+goes_on w s (richer (R.float_alone op f d n)) h =
+    refl
+goes_on w s (richer (R.widen_floats d n)) h =
+    refl
+goes_on w s (richer (R.narrow_floats d n)) h =
+    refl
+goes_on w s (richer (R.barrier)) h =
+    refl
+goes_on w s (richer (R.flags_of_floats)) h =
+    refl
+goes_on w s (richer (R.equal_floats f d n m)) h =
+    refl
+goes_on w s (richer (R.whole all R.Whole.and d n m)) h =
+    refl
+goes_on w s (richer (R.whole all R.Whole.orr d n m)) h =
+    refl
+goes_on w s (richer (R.whole all R.Whole.eor d n m)) h =
+    refl
+goes_on w s (richer (R.whole all R.Whole.bic d n m)) h =
+    refl
+goes_on w s (richer (R.whole all R.Whole.bsl d n m)) h =
+    refl
+goes_on w s (richer (R.alone R.Alone.abs log d n)) h =
+    refl
+goes_on w s (richer (R.alone R.Alone.neg log d n)) h =
+    refl
+goes_on w s (richer (R.repeat_word d n)) h =
+    refl
+goes_on w s (richer (R.take_half d n)) h =
+    refl
+goes_on w s (richer (R.sum_constant_at subtracts false value d n)) h =
+    refl
+goes_on w s (richer (R.sum_constant_at subtracts true value d n)) h =
+    refl
+goes_on w s (richer (R.sum_extended subtracts false extension amount d n m)) h =
+    refl
+goes_on w s (richer (R.sum_extended subtracts true extension amount d n m)) h =
+    refl
+
+pub writes : (w : ℕ) (bytes : ℕ → ℕ) (s : Registers) (i : Instr) → names_18 i ≡ false
+    → set_bytes i (poke w s) bytes ≡ set_bytes i s bytes
+unfolding names_18 poke
+writes w bytes s (logic and d n m) h =
+    refl
+writes w bytes s (logic orr d n m) h =
+    refl
+writes w bytes s (logic eor d n m) h =
+    refl
+writes w bytes s (logic ands d n m) h =
+    refl
+writes w bytes s (sum add d n m) h =
+    refl
+writes w bytes s (sum sub d n m) h =
+    refl
+writes w bytes s (sum adds d n m) h =
+    refl
+writes w bytes s (sum subs d n m) h =
+    refl
+writes w bytes s (sum adcs d n m) h =
+    refl
+writes w bytes s (sum sbcs d n m) h =
+    refl
+writes w bytes s (shift_by lslv d n m) h =
+    refl
+writes w bytes s (shift_by lsrv d n m) h =
+    refl
+writes w bytes s (shift_by asrv d n m) h =
+    refl
+writes w bytes s (shift_by rorv d n m) h =
+    refl
+writes w bytes s (madd d n m a) h =
+    refl
+writes w bytes s (msub d n m a) h =
+    refl
+writes w bytes s (umulh d n m) h =
+    refl
+writes w bytes s (sdiv d n m) h =
+    refl
+writes w bytes s (udiv d n m) h =
+    refl
+writes w bytes s (csel d n m condition) h =
+    refl
+writes w bytes s (csinc d n m condition) h =
+    refl
+writes w bytes s (clz d n) h =
+    refl
+writes w bytes s (rbit d n) h =
+    refl
+writes w bytes s (extr d n m low) h =
+    refl
+writes w bytes s (movz d imm16 part) h =
+    refl
+writes w bytes s (movk d imm16 part) h =
+    refl
+writes w bytes s (ubfm d n imms) h =
+    refl
+writes w bytes s (sbfm d n imms) h =
+    refl
+writes w bytes s (bfm d n imms) h =
+    refl
+writes w bytes s (ldr size unscaled t n imm9) h =
+    refl
+writes w bytes s (ldr size post t n imm9) h =
+    refl
+writes w bytes s (ldr size pre t n imm9) h =
+    refl
+writes w bytes s (str size unscaled t n imm9) h =
+    let h_t = left (eqb t 18) (eqb n 18) h in
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n, h_t) (refl)
+writes w bytes s (str size post t n imm9) h =
+    let h_t = left (eqb t 18) (eqb n 18) h in
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n, h_t) (refl)
+writes w bytes s (str size pre t n imm9) h =
+    let h_t = left (eqb t 18) (eqb n 18) h in
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n, h_t) (refl)
+writes w bytes s (ldrsw_literal t imm19) h =
+    refl
+writes w bytes s (adr d imm21) h =
+    refl
+writes w bytes s (branch imm26) h =
+    refl
+writes w bytes s (branch_if condition imm19) h =
+    refl
+writes w bytes s (br n) h =
+    refl
+writes w bytes s (branch_nonzero t imm19) h =
+    refl
+writes w bytes s (sub_immediate d n imm12) h =
+    refl
+writes w bytes s (ccmp n m condition nzcv) h =
+    refl
+writes w bytes s (cfinv) h =
+    refl
+writes w bytes s (swpal size own t n) h =
+    let h_own = left (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let rest_0 = right (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let rest_1 = right (eqb t 18) (eqb n 18) rest_0 in
+    let h_n = rest_1 in
+    rw (h_n, h_own) (refl)
+writes w bytes s (ldaddal size own t n) h =
+    let h_own = left (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let rest_0 = right (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let rest_1 = right (eqb t 18) (eqb n 18) rest_0 in
+    let h_n = rest_1 in
+    rw (h_n, h_own) (refl)
+writes w bytes s (casal size own t n) h =
+    let h_own = left (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let rest_0 = right (eqb own 18) (eqb t 18 || (eqb n 18)) h in
+    let h_t = left (eqb t 18) (eqb n 18) rest_0 in
+    let rest_1 = right (eqb t 18) (eqb n 18) rest_0 in
+    let h_n = rest_1 in
+    rw (h_n, h_own, h_t) (refl)
+writes w bytes s (hint) h =
+    refl
+writes w bytes s (ldur_q t n imm9) h =
+    refl
+writes w bytes s (stur_q t n imm9) h =
+    let h_n = h in
+    rw (h_n) (refl)
+writes w bytes s (cmeq_2d d n m) h =
+    refl
+writes w bytes s (dup_2d d n) h =
+    refl
+writes w bytes s (cnt_8b d n) h =
+    refl
+writes w bytes s (addv_8b d n) h =
+    refl
+writes w bytes s (arithmetic op f d n m) h =
+    refl
+writes w bytes s (single op f d n) h =
+    refl
+writes w bytes s (fmadd f d n m a) h =
+    refl
+writes w bytes s (fcmp f n m) h =
+    refl
+writes w bytes s (fcvt to d n) h =
+    refl
+writes w bytes s (umov_d d n half) h =
+    refl
+writes w bytes s (scvtf f d n) h =
+    refl
+writes w bytes s (fcvtzs f d n) h =
+    refl
+writes w bytes s (mrs_nzcv t) h =
+    refl
+writes w bytes s (msr_nzcv t) h =
+    refl
+writes w bytes s (fmov_to_d d n) h =
+    refl
+writes w bytes s (fmov_from_d d n) h =
+    refl
+writes w bytes s (fmov_from_s d n) h =
+    refl
+writes w bytes s (add_stack d n imm12) h =
+    refl
+writes w bytes s (richer (R.bitwise wide R.Bitwise.and flips kind amount d n m)) h =
+    refl
+writes w bytes s (richer (R.bitwise_constant wide R.Bitwise.and value d n)) h =
+    refl
+writes w bytes s (richer (R.bitwise wide R.Bitwise.orr flips kind amount d n m)) h =
+    refl
+writes w bytes s (richer (R.bitwise_constant wide R.Bitwise.orr value d n)) h =
+    refl
+writes w bytes s (richer (R.bitwise wide R.Bitwise.eor flips kind amount d n m)) h =
+    refl
+writes w bytes s (richer (R.bitwise_constant wide R.Bitwise.eor value d n)) h =
+    refl
+writes w bytes s (richer (R.bitwise wide R.Bitwise.ands flips kind amount d n m)) h =
+    refl
+writes w bytes s (richer (R.bitwise_constant wide R.Bitwise.ands value d n)) h =
+    refl
+writes w bytes s (richer (R.sum wide subtracts false kind amount d n m)) h =
+    refl
+writes w bytes s (richer (R.sum_of_half wide subtracts false signed d n m)) h =
+    refl
+writes w bytes s (richer (R.sum_constant wide subtracts false value d n)) h =
+    refl
+writes w bytes s (richer (R.sum_carry wide subtracts false d n m)) h =
+    refl
+writes w bytes s (richer (R.sum wide subtracts true kind amount d n m)) h =
+    refl
+writes w bytes s (richer (R.sum_of_half wide subtracts true signed d n m)) h =
+    refl
+writes w bytes s (richer (R.sum_constant wide subtracts true value d n)) h =
+    refl
+writes w bytes s (richer (R.sum_carry wide subtracts true d n m)) h =
+    refl
+writes w bytes s (richer (R.move_wide wide R.MoveWide.movk value part d)) h =
+    refl
+writes w bytes s (richer (R.move_wide wide R.MoveWide.movz value part d)) h =
+    refl
+writes w bytes s (richer (R.move_wide wide R.MoveWide.movn value part d)) h =
+    refl
+writes w bytes s (richer (R.field wide R.Field.bfm immr imms d n)) h =
+    refl
+writes w bytes s (richer (R.field wide R.Field.ubfm immr imms d n)) h =
+    refl
+writes w bytes s (richer (R.field wide R.Field.sbfm immr imms d n)) h =
+    refl
+writes w bytes s (richer (R.extract wide low d n m)) h =
+    refl
+writes w bytes s (richer (R.shift_by wide op d n m)) h =
+    refl
+writes w bytes s (richer (R.product wide subtracts d n m a)) h =
+    refl
+writes w bytes s (richer (R.long_product signed d n m a)) h =
+    refl
+writes w bytes s (richer (R.high_product signed d n m)) h =
+    refl
+writes w bytes s (richer (R.quotient wide signed d n m)) h =
+    refl
+writes w bytes s (richer (R.turn wide op d n)) h =
+    refl
+writes w bytes s (richer (R.select wide flips increments condition d n m)) h =
+    refl
+writes w bytes s (richer (R.compare_constant wide value condition nzcv n)) h =
+    refl
+writes w bytes s (richer (R.set_flags shift mask n)) h =
+    refl
+writes w bytes s (richer (R.page_address imm21 d)) h =
+    refl
+writes w bytes s (richer (R.call imm26)) h =
+    refl
+writes w bytes s (richer (R.call_register n)) h =
+    refl
+writes w bytes s (richer (R.return n)) h =
+    refl
+writes w bytes s (richer (R.branch_zero wide imm19 t)) h =
+    refl
+writes w bytes s (richer (R.branch_bit is_set place imm14 t)) h =
+    refl
+writes w bytes s (richer (R.prefetch)) h =
+    refl
+writes w bytes s (richer (R.moves R.Transfer.store log (ahead n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n, h_t) (refl)
+writes w bytes s (richer (R.moves R.Transfer.load log (ahead n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves R.Transfer.load_signed log (ahead n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves R.Transfer.load_signed_32 log (ahead n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves_vector true log (ahead n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves_vector false log (ahead n offset) t)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+writes w bytes s (richer (R.pair true (ahead n offset) t u)) h =
+    refl
+writes w bytes s (richer (R.pair false (ahead n offset) t u)) h =
+    let h_n = left (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let rest_0 = right (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let h_t = left (eqb t 18) (eqb u 18) rest_0 in
+    let rest_1 = right (eqb t 18) (eqb u 18) rest_0 in
+    let h_u = rest_1 in
+    rw (h_n, h_t, h_u) (refl)
+writes w bytes s (richer (R.pair_vector true (ahead n offset) t u)) h =
+    refl
+writes w bytes s (richer (R.pair_vector false (ahead n offset) t u)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+writes w bytes s (richer (R.moves R.Transfer.store log (before_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n, h_t) (refl)
+writes w bytes s (richer (R.moves R.Transfer.load log (before_moving n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves R.Transfer.load_signed log (before_moving n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves R.Transfer.load_signed_32 log (before_moving n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves_vector true log (before_moving n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves_vector false log (before_moving n offset) t)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+writes w bytes s (richer (R.pair true (before_moving n offset) t u)) h =
+    refl
+writes w bytes s (richer (R.pair false (before_moving n offset) t u)) h =
+    let h_n = left (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let rest_0 = right (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let h_t = left (eqb t 18) (eqb u 18) rest_0 in
+    let rest_1 = right (eqb t 18) (eqb u 18) rest_0 in
+    let h_u = rest_1 in
+    rw (h_n, h_t, h_u) (refl)
+writes w bytes s (richer (R.pair_vector true (before_moving n offset) t u)) h =
+    refl
+writes w bytes s (richer (R.pair_vector false (before_moving n offset) t u)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+writes w bytes s (richer (R.moves R.Transfer.store log (after_moving n offset) t)) h =
+    let h_n = left (eqb n 18) (eqb t 18) h in
+    let rest_0 = right (eqb n 18) (eqb t 18) h in
+    let h_t = rest_0 in
+    rw (h_n, h_t) (refl)
+writes w bytes s (richer (R.moves R.Transfer.load log (after_moving n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves R.Transfer.load_signed log (after_moving n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves R.Transfer.load_signed_32 log (after_moving n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves_vector true log (after_moving n offset) t)) h =
+    refl
+writes w bytes s (richer (R.moves_vector false log (after_moving n offset) t)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+writes w bytes s (richer (R.pair true (after_moving n offset) t u)) h =
+    refl
+writes w bytes s (richer (R.pair false (after_moving n offset) t u)) h =
+    let h_n = left (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let rest_0 = right (eqb n 18) (eqb t 18 || (eqb u 18)) h in
+    let h_t = left (eqb t 18) (eqb u 18) rest_0 in
+    let rest_1 = right (eqb t 18) (eqb u 18) rest_0 in
+    let h_u = rest_1 in
+    rw (h_n, h_t, h_u) (refl)
+writes w bytes s (richer (R.pair_vector true (after_moving n offset) t u)) h =
+    refl
+writes w bytes s (richer (R.pair_vector false (after_moving n offset) t u)) h =
+    let h_n = h in
+    rw (h_n) (refl)
+writes w bytes s (richer (R.moves R.Transfer.store log (indexed n m shift) t)) h =
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb t 18)) h in
+    let rest_0 = right (eqb n 18) (eqb m 18 || (eqb t 18)) h in
+    let h_m = left (eqb m 18) (eqb t 18) rest_0 in
+    let rest_1 = right (eqb m 18) (eqb t 18) rest_0 in
+    let h_t = rest_1 in
+    rw (h_n, h_m, h_t) (refl)
+writes w bytes s (richer (R.moves R.Transfer.load log (indexed n m shift) t)) h =
+    refl
+writes w bytes s (richer (R.moves R.Transfer.load_signed log (indexed n m shift) t)) h =
+    refl
+writes w bytes s (richer (R.moves R.Transfer.load_signed_32 log (indexed n m shift) t)) h =
+    refl
+writes w bytes s (richer (R.moves_vector true log (indexed n m shift) t)) h =
+    refl
+writes w bytes s (richer (R.moves_vector false log (indexed n m shift) t)) h =
+    let h_n = left (eqb n 18) (eqb m 18) h in
+    let rest_0 = right (eqb n 18) (eqb m 18) h in
+    let h_m = rest_0 in
+    rw (h_n, h_m) (refl)
+writes w bytes s (richer (R.pair true (indexed n m shift) t u)) h =
+    refl
+writes w bytes s (richer (R.pair false (indexed n m shift) t u)) h =
+    let h_n = left (eqb n 18) (eqb m 18 || (eqb t 18 || (eqb u 18))) h in
+    let rest_0 = right (eqb n 18) (eqb m 18 || (eqb t 18 || (eqb u 18))) h in
+    let h_m = left (eqb m 18) (eqb t 18 || (eqb u 18)) rest_0 in
+    let rest_1 = right (eqb m 18) (eqb t 18 || (eqb u 18)) rest_0 in
+    let h_t = left (eqb t 18) (eqb u 18) rest_1 in
+    let rest_2 = right (eqb t 18) (eqb u 18) rest_1 in
+    let h_u = rest_2 in
+    rw (h_n, h_m, h_t, h_u) (refl)
+writes w bytes s (richer (R.pair_vector true (indexed n m shift) t u)) h =
+    refl
+writes w bytes s (richer (R.pair_vector false (indexed n m shift) t u)) h =
+    let h_n = left (eqb n 18) (eqb m 18) h in
+    let rest_0 = right (eqb n 18) (eqb m 18) h in
+    let h_m = rest_0 in
+    rw (h_n, h_m) (refl)
+writes w bytes s (richer (R.load_acquire log t n)) h =
+    refl
+writes w bytes s (richer (R.store_release log t n)) h =
+    let h_t = left (eqb t 18) (eqb n 18) h in
+    let rest_0 = right (eqb t 18) (eqb n 18) h in
+    let h_n = rest_0 in
+    rw (h_n, h_t) (refl)
+writes w bytes s (richer (R.compare_floats_if f condition nzcv n m)) h =
+    refl
+writes w bytes s (richer (R.float_of_int wide f d n)) h =
+    refl
+writes w bytes s (richer (R.int_of_float wide f d n)) h =
+    refl
+writes w bytes s (richer (R.float_of_word d n)) h =
+    refl
+writes w bytes s (richer (R.lanewise all op log d n m)) h =
+    refl
+writes w bytes s (richer (R.add_pairs d n m)) h =
+    refl
+writes w bytes s (richer (R.shuffle_table d n m)) h =
+    refl
+writes w bytes s (richer (R.add_long_pairs log d n)) h =
+    refl
+writes w bytes s (richer (R.shuffle op log d n m)) h =
+    refl
+writes w bytes s (richer (R.whole_not d n)) h =
+    refl
+writes w bytes s (richer (R.reverse_words d n)) h =
+    refl
+writes w bytes s (richer (R.cut upper op log d n)) h =
+    refl
+writes w bytes s (richer (R.long upper signed log d n m)) h =
+    refl
+writes w bytes s (richer (R.grow upper signed log d n)) h =
+    refl
+writes w bytes s (richer (R.shift_left log amount d n)) h =
+    refl
+writes w bytes s (richer (R.shift_right log amount d n)) h =
+    refl
+writes w bytes s (richer (R.shift_right_signed log amount d n)) h =
+    refl
+writes w bytes s (richer (R.repeat log from d n)) h =
+    refl
+writes w bytes s (richer (R.put_lane log to from d n)) h =
+    refl
+writes w bytes s (richer (R.join_at skip d n m)) h =
+    refl
+writes w bytes s (richer (R.fill all log value d)) h =
+    refl
+writes w bytes s (richer (R.sum_halves d n)) h =
+    refl
+writes w bytes s (richer (R.floats op f d n m)) h =
+    refl
+writes w bytes s (richer (R.fused_floats f d n m)) h =
+    refl
+writes w bytes s (richer (R.float_alone op f d n)) h =
+    refl
+writes w bytes s (richer (R.widen_floats d n)) h =
+    refl
+writes w bytes s (richer (R.narrow_floats d n)) h =
+    refl
+writes w bytes s (richer (R.barrier)) h =
+    refl
+writes w bytes s (richer (R.flags_of_floats)) h =
+    refl
+writes w bytes s (richer (R.equal_floats f d n m)) h =
+    refl
+writes w bytes s (richer (R.whole all R.Whole.and d n m)) h =
+    refl
+writes w bytes s (richer (R.whole all R.Whole.orr d n m)) h =
+    refl
+writes w bytes s (richer (R.whole all R.Whole.eor d n m)) h =
+    refl
+writes w bytes s (richer (R.whole all R.Whole.bic d n m)) h =
+    refl
+writes w bytes s (richer (R.whole all R.Whole.bsl d n m)) h =
+    refl
+writes w bytes s (richer (R.alone R.Alone.abs log d n)) h =
+    refl
+writes w bytes s (richer (R.alone R.Alone.neg log d n)) h =
+    refl
+writes w bytes s (richer (R.repeat_word d n)) h =
+    refl
+writes w bytes s (richer (R.take_half d n)) h =
+    refl
+writes w bytes s (richer (R.sum_constant_at subtracts false value d n)) h =
+    refl
+writes w bytes s (richer (R.sum_constant_at subtracts true value d n)) h =
+    refl
+writes w bytes s (richer (R.sum_extended subtracts false extension amount d n m)) h =
+    refl
+writes w bytes s (richer (R.sum_extended subtracts true extension amount d n m)) h =
+    refl
+
+-- ## The step
+
+unfoldable pub poked : (w : ℕ) → Machine → Machine
+poked w m = record { registers = poke w m.registers; bytes = m.bytes }
+
+-- An instruction that names no X18 leaves what stands in X18 there, and does the rest as with anything else in it.
+pub unnamed : (w : ℕ) (i : Instr) (m : Machine) → names_18 i ≡ false
+    → execute i (poked w m) ≡ poked w (execute i m)
+unfolding poked poke
+unnamed w i m h =
+    ap (λ to. record {
+         registers = with_pc to (set_registers i m.bytes (poke w m.registers));
+         bytes = set_bytes i (poke w m.registers) m.bytes;
+       }) (goes_on w m.registers i h)
+    ∙ ap (λ r. record {
+           registers = with_pc (next_pc i m.registers) r;
+           bytes = set_bytes i (poke w m.registers) m.bytes;
+         }) (registers w m.bytes m.registers i h)
+    ∙ ap (λ bytes. record {
+           registers = with_pc (next_pc i m.registers) (poke w (set_registers i m.bytes m.registers));
+           bytes = bytes;
+         }) (writes w m.bytes m.registers i h)
