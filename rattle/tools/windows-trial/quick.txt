@@ -1,4 +1,5 @@
 # What a push to branch windows-quick builds and runs on Windows (.github/workflows/windows-quick.yml).
-# One test a line, named as tests.py names it: tests/library/paths:paths, probes:vectored.
+# One test a line, named as tests.py names it: tests/library/paths:paths, probes:vectored. Any program test of
+# rattle/tests may be named, and a line `all` takes every one of them.
 # A line `level quick` or `level o3` picks the level; without one it is the baseline generator.
 # With no test here, the compiler is built as a Windows program and tried instead (the native jobs).

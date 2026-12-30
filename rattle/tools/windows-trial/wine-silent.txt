@@ -1,0 +1,6 @@
+# Tests where Wine answers differently from Windows: a run in Wine says nothing about them. Found by running the
+# programs that windows-latest passed (run 52765755407, Wine 11.23 on a Mac with Apple silicon). One name a line.
+# The time to live of a new socket is 64 there, 128 on Windows.
+tests/library/net:options
+# A folder's entry has another size there.
+tests/library/paths:listing

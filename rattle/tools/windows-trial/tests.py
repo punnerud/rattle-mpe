@@ -50,8 +50,9 @@ WINDOWS = {
 MOST_NOT_BUILT = 10
 
 
-def targets():
-    for build in sorted((ROOT / "tests/library").glob("*/BUILD.bazel")):
+def targets(everything=False):
+    """The program tests of tests/library, or with `everything` those of all of tests/."""
+    for build in sorted(ROOT.glob("tests/**/BUILD.bazel" if everything else "tests/library/*/BUILD.bazel")):
         package = build.parent.relative_to(ROOT).as_posix()
         found = []
 
@@ -138,6 +139,8 @@ def main():
         core_only = "//library/std" not in attributes.get("deps", [])
         libraries = ["core"] if core_only else LIBRARIES
         common = ["--library-crates", ",".join(LIBRARIES), "--crate-name", name.split(":")[1].replace(".", "_"), "--target", "x86_64-windows", "--threads", str(args.threads)]
+        edition = ["--edition", f"{common[3]}/{attributes['crate_edition']}"] if "crate_edition" in attributes else []
+        common += edition
         for library in libraries:
             common += ["--interface", str(args.lib / f"{library}.interface"),
                        "--codegen-interface", str(args.lib / f"{library}.rtc")]
@@ -155,7 +158,7 @@ def main():
             # `bodies`, then `object`: a dev build takes the bodies that the crates below export, and O3 all of theirs.
             own = work / "app.rtb"
             words = ["--library-crates", ",".join(LIBRARIES), "--crate-name", common[3], "--target", "x86_64-windows",
-                     "--threads", str(args.threads), "--output", work / "app.object"]
+                     "--threads", str(args.threads), "--output", work / "app.object", *edition]
             below = [args.lib / f"{library}.{'rtg' if args.level == 'quick' else 'rtb'}" for library in libraries]
             code = [[args.rattle, "bodies", *common, "--export-output", work / "app.rtg", "--output", own, root],
                     [args.rattle, "object", *words, *(["-O3"] if args.level == "o3" else []), own, *below]]
@@ -164,6 +167,7 @@ def main():
             *code,
             [args.linker, "link", "--library-crates", ",".join(LIBRARIES), "--crate-name", common[3], "--unproved",
              "--target", "x86_64-windows", "--stack-size", str(stack_limit(attributes) or 8 << 20),
+             *(["--table-space", str(attributes["table_space"])] if attributes.get("table_space") else []),
              "--output", args.out / f"{stem}.exe",
              *[args.lib / f"{library}.object" for library in sorted(libraries, key=lambda l: l + ".object")],
              work / "app.object"],
@@ -217,9 +221,10 @@ def main():
         attributes = {"root": source.name, "deps": ["//library/std"]}
         probes.append((f"probes:{source.stem}", source.parent, attributes))
 
-    chosen = [t for t in [*targets(), *probes] if not args.only or re.search(args.only, t[0])]
-    if args.list:
-        names = listed(args.list)
+    # A list may name any program test, or `all` of them.
+    names = listed(args.list) if args.list else set()
+    chosen = [t for t in [*targets(bool(args.list)), *probes] if not args.only or re.search(args.only, t[0])]
+    if args.list and "all" not in names:
         unknown = names - {t[0] for t in chosen}
         if unknown:
             sys.exit(f"error: no test is named {sorted(unknown)[0]}")
@@ -235,7 +240,8 @@ def main():
         if "not_built" in entry:
             print(f"not built: {entry['name']}: {entry['not_built']}")
     missing = [f"{e['name']}: {e['not_built']}" for e in entries if "not_built" in e]
-    if len(missing) > MOST_NOT_BUILT:
+    # Of all program tests some are known not to build; they are counted by run-tests.py.
+    if len(missing) > MOST_NOT_BUILT and "all" not in names:
         sys.exit(f"error: {len(missing)} programs were not built, the first {missing[0]}")
 
 

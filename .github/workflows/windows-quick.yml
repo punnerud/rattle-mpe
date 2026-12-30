@@ -125,7 +125,7 @@ jobs:
     needs: build
     if: needs.build.outputs.tests == 'true'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -133,7 +133,7 @@ jobs:
       - name: Run them, with Rust beside ours where they differ
         shell: pwsh
         run: |
-          python -I run-tests.py . 1 --show
+          python -I run-tests.py . 1 --show --jobs 4
           exit $LASTEXITCODE
 
   native-run:
