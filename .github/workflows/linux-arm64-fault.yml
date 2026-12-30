@@ -12,9 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          curl -fsSLO https://github.com/punnerud/rattle-mpe/releases/download/linux-arm64-2026-12-30/install-linux-arm64
+          curl -fsSLO https://github.com/punnerud/rattle-mpe/releases/download/linux-arm64-2026-12-30-2/install-linux-arm64
           sh install-linux-arm64
           ~/.local/bin/rattle build fault/recipe_constants.rs -o fault/it || echo "RESULT: refused"
           echo "RESULT: $(fault/it) (right: 38e08000d500401f)"
           ~/.local/bin/rattle build fault/silent.rs -o fault/silent || echo "RESULT2: refused"
           echo "RESULT2: $(fault/silent) (right: 00000000d500401f)"
+          test "$(fault/it) $(fault/silent)" = "38e08000d500401f 00000000d500401f"
