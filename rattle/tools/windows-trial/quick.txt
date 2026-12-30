@@ -3,3 +3,4 @@
 # rattle/tests may be named, and a line `all` takes every one of them.
 # A line `level quick` or `level o3` picks the level; without one it is the baseline generator.
 # With no test here, the compiler is built as a Windows program and tried instead (the native jobs).
+all
