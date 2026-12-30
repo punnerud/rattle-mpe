@@ -1,0 +1,36 @@
+127.0.0.1 again: Some(AddrInUse)
+no client: Some(WouldBlock)
+through a descriptor: [114, 97, 119]
+no server: Some(ConnectionRefused)
+no time: Some(InvalidInput)
+addresses: true true
+peek: Ok(3) [108, 105, 110]
+line 1
+line 2
+shut down: Err(BrokenPipe) Ok(0)
+options: Ok(true) Ok(None) Ok(Some(3s))
+timed out: Err(WouldBlock) true
+from a clone
+no peer: Err(Uncategorized) Err(NotConnected)
+cut short: true true [97, 98, 99, 100]
+nothing left: Err(WouldBlock)
+connected: Ok(2) Ok(2) Ok(true)
+::1 again: Some(AddrInUse)
+no client: Some(WouldBlock)
+through a descriptor: [114, 97, 119]
+no server: Some(ConnectionRefused)
+no time: Some(InvalidInput)
+addresses: true true
+peek: Ok(3) [108, 105, 110]
+line 1
+line 2
+shut down: Err(BrokenPipe) Ok(0)
+options: Ok(true) Ok(None) Ok(Some(3s))
+timed out: Err(WouldBlock) true
+from a clone
+no peer: Err(Uncategorized) Err(NotConnected)
+cut short: true true [97, 98, 99, 100]
+nothing left: Err(WouldBlock)
+connected: Ok(2) Ok(2) Ok(true)
+no port: Some(InvalidInput)
+no address: Some(InvalidInput)

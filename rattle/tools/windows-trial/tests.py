@@ -70,11 +70,18 @@ def targets():
         yield from found
 
 
+def stack_limit(attributes):
+    """The stack in bytes that the test's `ulimit` names, which `--stack-size` gives; None for any other limit."""
+    limits = attributes.get("ulimits", ["-s 8192"])
+    found = re.fullmatch(r"-s (\d+)", limits[0]) if len(limits) == 1 else None
+    return int(found[1]) * 1024 if found else None
+
+
 def why_skipped(folder, attributes):
     """Why a test says nothing about Windows, or why this script cannot build it; None if it is built."""
     if attributes.get("signal"):
         return "sends a Unix signal"
-    if attributes.get("ulimits", ["-s 8192"]) != ["-s 8192"]:
+    if stack_limit(attributes) is None:
         return "sets limits of the Unix shell (ulimit)"
     if attributes.get("cc_deps"):
         return "links C that is built for Linux"
@@ -107,8 +114,13 @@ def main():
         name, folder, attributes = target
         entry = {"name": name}
         reason = why_skipped(folder, attributes)
-        if reason:
+        # A test that needs Unix for a side matter has a twin without it, with its own expected output.
+        twins = sorted((ROOT / "tools/windows-trial/twins").glob(name.removeprefix("tests/library/").replace("/", ".").replace(":", ".") + ".r[st]"))
+        if reason and not twins:
             return entry | {"skipped": reason}
+        if reason:
+            attributes = attributes | {"root": twins[0].name, "srcs": [twins[0].name]}
+            folder = twins[0].parent
         stem = re.sub(r"\W", "_", name.removeprefix("tests/library/"))
         work = args.out / "work" / stem
         work.mkdir(parents=True, exist_ok=True)
@@ -140,7 +152,8 @@ def main():
             interface,
             *code,
             [args.linker, "link", "--library-crates", ",".join(LIBRARIES), "--crate-name", common[3], "--unproved",
-             "--target", "x86_64-windows", "--output", args.out / f"{stem}.exe",
+             "--target", "x86_64-windows", "--stack-size", str(stack_limit(attributes) or 8 << 20),
+             "--output", args.out / f"{stem}.exe",
              *[args.lib / f"{library}.object" for library in sorted(libraries, key=lambda l: l + ".object")],
              work / "app.object"],
         ]
@@ -155,6 +168,8 @@ def main():
                 return entry | {"not_built": first[:300]}
         entry |= {"exe": f"{stem}.exe", "status": STATUS.get(attributes.get("status", 0), attributes.get("status", 0)),
                   "arguments": attributes.get("arguments", []), "variables": attributes.get("variables", {})}
+        if reason:
+            attributes = attributes | {"output": f"{twins[0].stem}.windows.out"}
         for key in ("input", "output"):
             if attributes.get(key):
                 shutil.copy(folder / attributes[key], args.out / f"{stem}.{key}")
@@ -162,6 +177,10 @@ def main():
         if name.startswith("probes:"):
             (args.out / f"{stem}.reference.rs").write_text((ROOT / root).read_text())
             return entry | {"probe": True, "reference": f"{stem}.reference.rs"}
+        if reason:
+            entry |= {"windows": f"a twin of the test, without what needs Unix (tools/windows-trial/twins/{twins[0].name})",
+                      "reference": f"{stem}.reference.rs"}
+            (args.out / f"{stem}.reference.rs").write_text(twins[0].read_text().replace("#![dialect(Rust)]\n", ""))
         if name in WINDOWS:
             own = folder / f"{name.split(':')[1]}.windows.out"
             if "may_differ" in WINDOWS[name]:

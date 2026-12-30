@@ -1,0 +1,29 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// A twin of tests/library/paths/empty for x86_64-windows: without `read_at` and `write_at`, and a plain error where the original shows Linux's number.
+
+#![dialect(Rust)]
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+
+fn show(answer: io::Result<usize>) {
+    match answer {
+        Ok(count) => println!("{}", count),
+        Err(_) => println!("error"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    std::env::set_current_dir(std::env::args().nth(1).unwrap())?;
+    fs::write("file", "text")?;
+
+    let mut reader = File::open("file")?;
+    show(reader.read(&mut []));
+    show(reader.write(&[]));
+
+    let mut writer = File::create("file")?;
+    show(writer.read(&mut []));
+    show(writer.write(&[]));
+    Ok(())
+}
