@@ -14,7 +14,7 @@ antt project	bootstrap/backend bootstrap/backend-a64	2	open	The small backends. 
 script	rattle/reference/check.sh	1	part:x86	The three above, and scripts that compare names, mounts and the link step. The job `x86-original` runs it
 script	rattle/bootstrap/recheck/recheck.sh	1	open	Checks a program's proof with AnTT alone. Our `recheck` does that for statements of our own theorems, not for a program
 crate	compiler/*/tests:* compiler/*/tests/*	287	open	Programs and libraries of tests. Building one proves it, but for those with a theorem_test, which are above
-crate	compiler/*	213	part:x86 x86-all	Proved by the theorem_tests above. A few have no such test, and `x86-all` proves those or names them
+crate	compiler/*	214	part:x86 x86-all	Proved by the theorem_tests above. A few have no such test, and `x86-all` proves those or names them
 crate	library/*/tests:* library/*/tests/*	123	open	Tests of the library, which are proved when they are built
 crate	library/*	10	part:x86-library	The library's x86-64 theorems, without the modules that their build files list as unproved
 crate	examples/* tests/* tools/*	160	open	Proved when they are built
