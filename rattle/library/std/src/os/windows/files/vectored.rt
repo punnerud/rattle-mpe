@@ -20,7 +20,11 @@
 //!   fails with its error.
 //! - Lists that hold no bytes at all answer what `read` or `write` answers for a length of 0: 0, or the error of the
 //!   descriptor.
-//! - `flags` of `preadv2` and `pwritev2` are 0, or `EOPNOTSUPP`. The argument `zero` of those calls is where Linux's
+//! - `flags` of `preadv2`: `RWF_HIPRI`, a hint, does nothing; another is `EOPNOTSUPP`. Of `pwritev2` also:
+//!   `RWF_DSYNC` and `RWF_SYNC` flush a file on a disk after the write (and the answer is the flush's error if it
+//!   fails), and `RWF_APPEND` writes to such a file at its end, whatever the offset; the position moves there only if
+//!   the offset is -1. `RWF_NOWAIT` is `EOPNOTSUPP`. A pipe, the console, `NUL` and a socket ignore all three.
+//!   The argument `zero` of those calls is where Linux's
 //!   32-bit systems pass the high half of the offset. On a 64-bit system Linux shifts it out of the offset, and so does
 //!   this: it is not read.
 //! - A read of a pipe, the console or a socket (`readv`, and `preadv2` with the offset -1) stops after the first buffer
@@ -47,8 +51,12 @@ use crate::io::{IoSlice, IoSliceMut};
 use crate::os::windows::error::ESPIPE;
 use crate::os::windows::net::{self, Buffer};
 
-use super::positional::pure::{Place, Step, add_length, after, at, at_or_position, check_count, check_flags};
-use super::positional::{Second, is_known, is_stream};
+use super::control::fsync;
+use super::positional::pure::{
+    Place, RWF_APPEND, RWF_DSYNC, RWF_HIPRI, RWF_SYNC, Step, add_length, after, at, at_or_position, check_count,
+    check_flags,
+};
+use super::positional::{Second, is_disk, is_known, is_stream};
 use super::query::handle_for;
 use super::{read, write};
 
@@ -66,14 +74,14 @@ unsafe fn total_of(list: *const Buffer, count: usize) -> Result<usize, u16> {
 /// The checks that come before any byte moves, and then the list's total length.
 #[partial]
 #[unconfined]
-unsafe fn checked(file: u32, list: *const Buffer, count: usize, flags: u32, socket: bool) -> Result<usize, u16> {
+unsafe fn checked(file: u32, list: *const Buffer, count: usize, reading: bool, flags: u32, socket: bool) -> Result<usize, u16> {
     // A socket is not a handle: `net` knows whether it is open, and says `EBADF` itself.
     if !socket {
         is_known(handle_for(file)?)?;
     }
     check_count(count)?;
     let total = unsafe { total_of(list, count)? };
-    check_flags(flags)?;
+    check_flags(flags, if reading { RWF_HIPRI } else { RWF_HIPRI | RWF_DSYNC | RWF_SYNC | RWF_APPEND })?;
     Ok(total)
 }
 
@@ -156,6 +164,38 @@ unsafe fn at_offset(file: u32, list: *const Buffer, count: usize, reading: bool,
     if stopped { answer } else { done as isize }
 }
 
+/// A loop over the buffers that writes each at the end of the file (`RWF_APPEND`); the position is then there if it
+/// `moves`.
+#[partial]
+#[unconfined]
+unsafe fn at_end(file: u32, list: *const Buffer, count: usize, total: usize, moves: bool) -> isize {
+    let second = match Second::to_append(file, total, moves) {
+        Ok(second) => second,
+        Err(errno) => return -(errno as isize),
+    };
+    let mut done = 0usize;
+    let mut index = 0;
+    let mut answer = 0isize;
+    let mut stopped = false;
+    while index < count && !stopped {
+        let buffer = unsafe { *list.add(index) };
+        index += 1;
+        if buffer.size == 0 {
+            continue;
+        }
+        let got = unsafe { second.write(buffer.start as *const u8, buffer.size, usize::MAX) };
+        match after(done, got, buffer.size) {
+            Step::Go(now) => done = now,
+            Step::Stop(result) => {
+                answer = result;
+                stopped = true;
+            }
+        }
+    }
+    second.close();
+    if stopped { answer } else { done as isize }
+}
+
 /// The call that all six share: the list `buffers` of `count` buffers, read or written, at `place`.
 #[partial]
 #[unconfined]
@@ -169,10 +209,48 @@ unsafe fn vector(file: u32, list: *const Buffer, count: usize, reading: bool, pl
             return -(ESPIPE as isize);
         }
     }
-    let total = match unsafe { checked(file, list, count, flags, socket) } {
+    let total = match unsafe { checked(file, list, count, reading, flags, socket) } {
         Ok(total) => total,
         Err(errno) => return -(errno as isize),
     };
+    // Only a file on a disk has an end to append at, and something to sync.
+    let disk = if socket || reading || flags & (RWF_DSYNC | RWF_SYNC | RWF_APPEND) == 0 {
+        false
+    } else {
+        match handle_for(file) {
+            Ok(handle) => match is_disk(handle) {
+                Ok(disk) => disk,
+                Err(errno) => return -(errno as isize),
+            },
+            Err(errno) => return -(errno as isize),
+        }
+    };
+    let result = if disk && flags & RWF_APPEND != 0 {
+        unsafe { at_end(file, list, count, total, place == Place::Position) }
+    } else {
+        unsafe { placed(file, list, count, reading, place, total, socket) }
+    };
+    if disk && result >= 0 && flags & (RWF_DSYNC | RWF_SYNC) != 0 {
+        let synced = unsafe { fsync(file) };
+        if synced < 0 {
+            return synced;
+        }
+    }
+    result
+}
+
+/// The list at the position, or at an offset.
+#[partial]
+#[unconfined]
+unsafe fn placed(
+    file: u32,
+    list: *const Buffer,
+    count: usize,
+    reading: bool,
+    place: Place,
+    total: usize,
+    socket: bool,
+) -> isize {
     match place {
         Place::Position if socket && reading => unsafe { net::read_vector(file, list, count, total) },
         Place::Position if socket => unsafe { net::write_vector(file, list, count, total) },
