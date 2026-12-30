@@ -280,6 +280,16 @@ fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize, is_weak: bool) -> Resul
     Ok(())
 }
 
+/// Whether a relocation has its place in any of the `size` bytes at `at`.
+fn is_placed(code: &Code, at: usize, size: usize) -> bool {
+    let mut is_placed = false;
+    for relocation in code.relocations() {
+        let start = relocation.offset() as usize;
+        is_placed |= start < at + size && at < start + relocation.field().width() as usize;
+    }
+    is_placed
+}
+
 /// The routine for any of the processors, and with the start's check of the processor if the program starts here.
 /// `flag` is the byte that says whether it has LSE. `None` if the routine needs no change.
 fn changed(code: &Code, starts: bool, checks: bool, flag: Symbol, is_weak: bool) -> Result<Option<Code>, ()> {
@@ -294,6 +304,11 @@ fn changed(code: &Code, starts: bool, checks: bool, flag: Symbol, is_weak: bool)
     while at < code_end {
         let word = word_at(&bytes, at);
         if word == CFINV || word == AXFLAG || is_lse(word) {
+            // A relocation's place is filled after this, so its word isn't an instruction yet, whatever it looks like.
+            let size = if word == AXFLAG { 8 } else { 4 };
+            if is_placed(code, at, size) {
+                return Err(());
+            }
             while bytes.len() % 4 != 0 {
                 bytes.push(0);
             }
@@ -319,7 +334,7 @@ fn changed(code: &Code, starts: bool, checks: bool, flag: Symbol, is_weak: bool)
         at += 4;
     }
     if starts {
-        if length < 4 || !can_move(word_at(&bytes, 0)) {
+        if length < 4 || !can_move(word_at(&bytes, 0)) || is_placed(code, 0, 4) {
             return Err(());
         }
         while bytes.len() % 4 != 0 {

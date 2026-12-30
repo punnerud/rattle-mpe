@@ -57,7 +57,7 @@ fn link_program(arguments: &Arguments<'_>, atomics: &Atomics, pool: &Pool) -> Re
         .map_err(|error| match error {
             linux_arm64::program::Error::Build(error) => steps::link_error(arguments, &error),
             linux_arm64::program::Error::Routine(name) => format!(
-                "error: `{}` can't be linked for arm64 Linux: where its instructions end isn't certain, or one of its locked instructions has a form that this linker can't replace",
+                "error: `{}` can't be linked for arm64 Linux: where its instructions end isn't certain, or one of the words to replace holds an address or has a form that this linker can't replace",
                 name.as_str()
             ),
             linux_arm64::program::Error::Runtime => {
