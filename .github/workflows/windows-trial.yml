@@ -421,3 +421,7 @@ jobs:
   native-run:
     needs: native
     uses: ./.github/workflows/windows-native-run.yml
+
+  prove:
+    needs: native
+    uses: ./.github/workflows/windows-prove.yml

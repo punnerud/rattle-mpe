@@ -140,3 +140,8 @@ jobs:
     needs: build
     if: needs.build.outputs.tests == 'false'
     uses: ./.github/workflows/windows-native-run.yml
+
+  prove:
+    needs: build
+    if: needs.build.outputs.tests == 'false'
+    uses: ./.github/workflows/windows-prove.yml
