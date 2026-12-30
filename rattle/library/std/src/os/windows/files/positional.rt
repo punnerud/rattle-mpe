@@ -137,6 +137,13 @@ pub(super) fn is_stream(handle: Handle) -> Result<bool, u16> {
     Ok(kind_of(handle)? == Kind::Stream)
 }
 
+/// Whether `handle` is a file on a disk, which has an end to append at and something to sync.
+#[partial]
+#[unconfined]
+pub(super) fn is_disk(handle: Handle) -> Result<bool, u16> {
+    Ok(kind_of(handle)? == Kind::Disk)
+}
+
 /// `Ok` if Windows knows the handle, which is how a closed descriptor is found out: `handle_for` only refuses numbers
 /// that are no handle.
 #[partial]
@@ -217,6 +224,15 @@ impl Second {
     #[unconfined]
     pub(super) fn open(file: u32, reading: bool, place: Place, total: usize) -> Result<Second, u16> {
         Second::prepare(file, reading, place, total, false)
+    }
+
+    /// For a write at the end of the file (`RWF_APPEND`): the descriptor's own handle if the position is to `moves`
+    /// there, and else a second one. The caller then writes at the offset `usize::MAX`, all of whose bits are ones:
+    /// Windows takes that as the end of the file, in one step (`WriteFile`, `OVERLAPPED`).
+    #[partial]
+    #[unconfined]
+    pub(super) fn to_append(file: u32, total: usize, moves: bool) -> Result<Second, u16> {
+        Second::prepare(file, false, Place::At(0), total, moves)
     }
 
     /// The descriptor's checks, in Linux's order, and then the second handle, or the descriptor's own if `is_own`.
