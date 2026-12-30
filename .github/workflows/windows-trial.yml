@@ -26,7 +26,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # Stage 1 and the linker are kept from run to run under sums of their sources and of the seed, so that a change in
+      # a trial program or in what only Windows reads takes minutes. Nothing from a cache is verified.
+      - name: The keys of the cached parts
+        id: keys
+        run: |
+          echo "stage1=windows-trial-stage1-$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh stage1)" >> "$GITHUB_OUTPUT"
+          echo "linker=windows-trial-linker-$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh linker)" >> "$GITHUB_OUTPUT"
+      - name: Restore stage 1
+        id: stage1
+        uses: actions/cache/restore@v4
+        with:
+          path: kept/stage1
+          key: ${{ steps.keys.outputs.stage1 }}
+      - name: Restore the linker
+        id: linker
+        uses: actions/cache/restore@v4
+        with:
+          path: kept/linker
+          key: ${{ steps.keys.outputs.linker }}
       - name: Rust, as antt/rust-toolchain.toml names it
+        if: steps.stage1.outputs.cache-hit != 'true'
         run: |
           cd antt
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
@@ -39,7 +59,20 @@ jobs:
           gh release download "$SEED_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$SEED" --dir "$RUNNER_TEMP"
           echo "$SEED_SHA256  $RUNNER_TEMP/$SEED" | sha256sum --check
           chmod +x "$RUNNER_TEMP/$SEED"
-          rattle/tools/windows-trial/build.sh "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/exe"
+          rattle/tools/windows-trial/build.sh "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/exe" "$GITHUB_WORKSPACE/kept"
+      # Also after a later fault, if the part was finished.
+      - name: Save stage 1
+        if: always() && steps.stage1.outputs.cache-hit != 'true' && hashFiles('kept/stage1/bootstrap') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: kept/stage1
+          key: ${{ steps.keys.outputs.stage1 }}
+      - name: Save the linker
+        if: always() && steps.linker.outputs.cache-hit != 'true' && hashFiles('kept/linker/link_windows') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: kept/linker
+          key: ${{ steps.keys.outputs.linker }}
       - uses: actions/upload-artifact@v4
         with:
           name: windows-trial
