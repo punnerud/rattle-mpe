@@ -20,3 +20,11 @@ program_test(
     root = "pool_constants.rs",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "recipe_constants",
+    srcs = ["recipe_constants.rs"],
+    output = "recipe_constants.out",
+    root = "recipe_constants.rs",
+    deps = ["//library/std"],
+)

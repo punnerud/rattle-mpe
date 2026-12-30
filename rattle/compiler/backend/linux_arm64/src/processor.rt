@@ -361,6 +361,12 @@ pub fn in_object(object: Object, start: Symbol, flag: &Declaration, atomics: &At
     let mut uses_flag = false;
     for batch in object.batches() {
         for definition in batch.definitions() {
+            // A recipe is data, whatever its bytes look like: the runtime builds tables from it. Its numbers, such as a
+            // const generic argument, can have any bits.
+            if let Symbol::Recipe(_) = definition.symbol() {
+                definitions.push(definition.clone());
+                continue;
+            }
             let new = match definition.contents() {
                 Contents::Code(code) => {
                     let changed = changed(code, definition.symbol() == start, checks, flag.symbol(), is_weak);
