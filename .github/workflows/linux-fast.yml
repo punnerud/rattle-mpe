@@ -13,6 +13,9 @@ on:
       rounds:
         description: 'rounds of each wall time, A and F in turns (hello gets twice as many and one)'
         default: '3'
+  # Until the workflow is on the default branch, a start by hand can't find it.
+  push:
+    branches: [m7-linux-fast]
 
 permissions:
   contents: read
@@ -113,7 +116,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
       - name: The same bytes, and the wall times of the library and of a hello
         env:
-          ROUNDS: ${{ inputs.rounds }}
+          ROUNDS: ${{ inputs.rounds || '3' }}
         run: |
           set -euo pipefail
           ROUNDS_STD=$ROUNDS ROUNDS_HELLO=$((2 * ROUNDS + 1)) rattle/tools/linux/fast-compare.sh bytes "$RUNNER_TEMP/bytes"
@@ -152,7 +155,7 @@ jobs:
           sudo fallocate -l 16G /swap-fast && sudo chmod 600 /swap-fast && sudo mkswap /swap-fast && sudo swapon /swap-fast
       - name: LINUX.md's example with --prove by both
         env:
-          ROUNDS_PROVE: ${{ inputs.rounds }}
+          ROUNDS_PROVE: ${{ inputs.rounds || '3' }}
         run: |
           set -euo pipefail
           rattle/tools/linux/fast-compare.sh prove "$RUNNER_TEMP/prove"
