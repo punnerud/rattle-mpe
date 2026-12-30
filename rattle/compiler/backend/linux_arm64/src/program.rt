@@ -5,7 +5,7 @@
 //! 64 KiB, so that one file runs where the kernel's pages are 4, 16 or 64 KiB (a Raspberry Pi 5's are 16).
 //! **Experimental. No theorem covers this module.**
 
-use crate::{calls, file};
+use crate::{calls, file, processor};
 use codegen::{BuildError, byte_routines, check_short_fills, declare_main, pointer_holders, system_calls_of, unproved_fills};
 use limits::CompilationConfig;
 use link::{Layout, Section};
@@ -52,6 +52,13 @@ pub fn link_linux_arm64(
     if Layout::new_paged(&objects, PAGE, pool).map_err(linked)?.sizes().thread_locals() > 0 {
         objects.push(room_for_skip(main_crate));
     }
+
+    let start = Symbol::Runtime(Runtime::Start);
+    let mut ready = Vec::new();
+    for object in objects {
+        ready.push(processor::in_object(object, start).map_err(|()| Error::Runtime)?);
+    }
+    let objects = ready;
 
     let written = write(&objects, pool);
     let mut batches = Vec::new();

@@ -1,0 +1,153 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Experimental. No theorem covers this module.**
+//!
+//! The A64 assembler is written for Apple's processors and uses CFINV (FEAT_FlagM) and AXFLAG with RMIF
+//! (FEAT_FlagM2). The Cortex-A76 of a Raspberry Pi 5 and the Neoverse N1 don't have them. For this target the link
+//! puts a branch in each one's place, to words of ARMv8.0 at the routine's end that do the same and branch back.
+//! They use x18, which the assembler never does and Linux leaves to programs. So the Mac's words don't change.
+//!
+//! The first routine also ends with a line of text, rather than SIGILL, on a processor without LSE atomics.
+
+use object::{Code, Contents, Definition, Object, Symbol};
+
+/// `cfinv`
+const CFINV: u32 = 0xD500_401F;
+/// `axflag`, which the assembler follows with `rmif x16, #0, #0b1001`.
+const AXFLAG: u32 = 0xD500_405F;
+const RMIF: u32 = 0xBA00_0609;
+const NOP: u32 = 0xD503_201F;
+const B: u32 = 0x1400_0000;
+
+/// `mrs x18, nzcv; eor x18, x18, #1 << 29; msr nzcv, x18`: inverts C.
+const CARRY_INVERTED: [u32; 3] = [
+    0xD53B_4212, 0xD263_0252, 0xD51B_4212,
+];
+
+/// What AXFLAG and then RMIF leave of the flags of an `fcmp`: N = V = unordered, and if ordered Z and C as they
+/// were, else Z and not C.
+const FLOAT_FLAGS: [u32; 6] = [
+    0x5400_0086, 0xD53B_4212, 0x9263_0652, 0x1400_0002, 0xD2BA_0012, 0xD51B_4212,
+];
+
+/// Reads AT_HWCAP off the stack that Linux starts a program with. Without LSE atomics (bit 8) it writes why to
+/// standard error and exits with 1. It changes x9 to x11 only.
+const NEEDS_LSE: [u32; 47] = [
+    0x9100_03E9, 0xF940_012A, 0x8B0A_0D29, 0x9100_4129, 0xF840_852A, 0xB5FF_FFEA, 0xA8C1_2D2A, 0xB400_008A,
+    0xF100_415F, 0x54FF_FFA1, 0x3740_04AB, 0xD280_0040, 0x1000_00E1, 0xD280_0DA2, 0xD280_0808, 0xD400_0001,
+    0xD280_0020, 0xD280_0BC8, 0xD400_0001, 0x6F72_7265, 0x7420_3A72, 0x2073_6968, 0x676F_7270, 0x206D_6172,
+    0x6465_656E, 0x6E61_2073, 0x6D72_6120, 0x7020_3436, 0x6563_6F72, 0x726F_7373, 0x7469_7720, 0x534C_2068,
+    0x7461_2045, 0x6369_6D6F, 0x4128_2073, 0x3876_4D52, 0x2C29_312E, 0x6375_7320, 0x7361_2068, 0x5220_6120,
+    0x6270_7361, 0x7972_7265, 0x2069_5020, 0x2073_2735, 0x6E20_726F, 0x7265_7765, 0x0000_000A,
+];
+
+fn word_at(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn set_word(bytes: &mut [u8], at: usize, word: u32) {
+    let [a, b, c, d] = word.to_le_bytes();
+    bytes[at] = a;
+    bytes[at + 1] = b;
+    bytes[at + 2] = c;
+    bytes[at + 3] = d;
+}
+
+fn add_words(bytes: &mut Vec<u8>, words: &[u32]) {
+    let mut index = 0;
+    while index < words.len() {
+        bytes.extend_from_slice(&words[index].to_le_bytes());
+        index += 1;
+    }
+}
+
+/// `b` from the word at byte `from` to byte `to`.
+fn branch(from: usize, to: usize) -> u32 {
+    B | ((to as i64 - from as i64) / 4) as u32 & 0x03FF_FFFF
+}
+
+/// Puts a branch at `at` to `words`, which go to the end with a branch back to `back`.
+fn instead(bytes: &mut Vec<u8>, at: usize, words: &[u32], back: usize) {
+    let to = bytes.len();
+    set_word(bytes, at, branch(at, to));
+    add_words(bytes, words);
+    let end = bytes.len();
+    add_words(bytes, &[branch(end, back)]);
+}
+
+/// Whether a word means the same at another place: not `adr`, a branch or a load of a literal.
+fn can_move(word: u32) -> bool {
+    word & 0x1F00_0000 != 0x1000_0000
+        && word & 0x7C00_0000 != 0x1400_0000
+        && word & 0xFE00_0000 != 0x5400_0000
+        && word & 0x7C00_0000 != 0x3400_0000
+        && word & 0x3B00_0000 != 0x1800_0000
+}
+
+/// The routine for a processor without FlagM, and with the check of the processor if the program starts here.
+/// `None` if it needs no change.
+fn changed(code: &Code, starts: bool) -> Result<Option<Code>, ()> {
+    let mut bytes = code.bytes().to_vec();
+    let length = bytes.len() / 4 * 4;
+    let mut found = false;
+    let mut at = 0;
+    while at < length {
+        let word = word_at(&bytes, at);
+        if word == CFINV || word == AXFLAG {
+            while bytes.len() % 4 != 0 {
+                bytes.push(0);
+            }
+            if word == CFINV {
+                instead(&mut bytes, at, &CARRY_INVERTED, at + 4);
+            } else {
+                if at + 8 > length || word_at(&bytes, at + 4) != RMIF {
+                    return Err(());
+                }
+                set_word(&mut bytes, at + 4, NOP);
+                instead(&mut bytes, at, &FLOAT_FLAGS, at + 4);
+            }
+            found = true;
+        }
+        at += 4;
+    }
+    if starts {
+        if length < 4 || !can_move(word_at(&bytes, 0)) {
+            return Err(());
+        }
+        while bytes.len() % 4 != 0 {
+            bytes.push(0);
+        }
+        let first = word_at(&bytes, 0);
+        let to = bytes.len();
+        set_word(&mut bytes, 0, branch(0, to));
+        add_words(&mut bytes, &NEEDS_LSE);
+        add_words(&mut bytes, &[first]);
+        let end = bytes.len();
+        add_words(&mut bytes, &[branch(end, 4)]);
+        found = true;
+    }
+    if !found {
+        return Ok(None);
+    }
+    Ok(Some(Code::new(bytes, code.relocations().to_vec())))
+}
+
+/// `object` for a processor of ARMv8.0 with LSE. `start` says whether a definition is where the program starts.
+pub fn in_object(object: Object, start: Symbol) -> Result<Object, ()> {
+    let imports = object.imports().to_vec();
+    let mut definitions: Vec<Definition> = Vec::new();
+    for batch in object.batches() {
+        for definition in batch.definitions() {
+            let new = match definition.contents() {
+                Contents::Code(code) => changed(code, definition.symbol() == start)?,
+                _ => None,
+            };
+            definitions.push(match new {
+                Some(code) => Definition::new(definition.declaration().clone(), Contents::Code(code)),
+                None => definition.clone(),
+            });
+        }
+    }
+    Ok(Object::new(definitions, imports))
+}

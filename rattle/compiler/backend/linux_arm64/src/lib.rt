@@ -11,6 +11,7 @@
 #![targets("x86_64-linux", "aarch64-macos")]
 
 pub mod calls;
+mod processor;
 mod file;
 pub mod program;
 
