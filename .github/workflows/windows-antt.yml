@@ -1,13 +1,13 @@
-# EXPERIMENTAL, a first look: what of AnTT, as the compiler links it, does not compile for Windows. `cargo check` for
-# x86_64-pc-windows-msvc of the crates that rattle/bootstrap/image/Cargo.toml names, and so of all below them. A crate
-# above one that fails is not checked, so the list is of the lowest faults only. Nothing is run or proved.
+# EXPERIMENTAL: builds `antt` for x86_64-pc-windows-msvc and for Linux from the same sources, lets both check the same
+# files, and compares what they say, refusals too. Also runs the unit tests of the crates that have a Windows side.
+# Nothing about Windows is verified: a verdict from the Windows build says no more than these comparisons.
 name: windows-antt
 
 on:
   workflow_dispatch:
   push:
     branches: [windows-trial, windows-antt]
-    paths: [.github/workflows/windows-antt.yml, antt/**]
+    paths: [.github/workflows/windows-antt.yml, antt/**, rattle/tools/windows-trial/antt-verdicts.py]
 
 permissions:
   contents: read
@@ -15,50 +15,104 @@ permissions:
 jobs:
   sources:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # Windows can't check this out: `con.rs` is a name that it keeps for itself. It is renamed for this look alone.
-      - name: antt, with the one file renamed
+      # The processor model and its 1,024 cases are on main.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-tree
+          persist-credentials: false
+      # Windows can't check this out: `con.rs` is a name that it keeps for itself (it is renamed here), and third_party
+      # has names with `*`. So a tar of what is needed is made here, which follows the links into third_party.
+      - name: What both systems check
         run: |
           set -euo pipefail
-          cd antt
-          mv crates/antt-refiner/src/con.rs crates/antt-refiner/src/con_file.rs
-          sed -i 's/^mod con;$/#[path = "con_file.rs"]\nmod con;/' crates/antt-refiner/src/lib.rs
-          grep -q 'con_file.rs' crates/antt-refiner/src/lib.rs
-          tar -czhf "$RUNNER_TEMP/antt.tar.gz" Cargo.toml Cargo.lock rust-toolchain.toml crates kernels tools lib
+          for part in rattle/tools/arm64-model-cases rattle/compiler/backend/arm64/model rattle/logic/semantics rattle/third_party; do
+            rm -rf "$part"
+            mkdir -p "$(dirname "$part")"
+            cp -a "main-tree/$part" "$part"
+          done
+          mv antt/crates/antt-refiner/src/con.rs antt/crates/antt-refiner/src/con_file.rs
+          sed -i 's/^mod con;$/#[path = "con_file.rs"]\nmod con;/' antt/crates/antt-refiner/src/lib.rs
+          grep -q 'con_file.rs' antt/crates/antt-refiner/src/lib.rs
+          tar -czhf "$RUNNER_TEMP/antt.tar.gz" antt/Cargo.toml antt/Cargo.lock antt/rust-toolchain.toml antt/crates \
+            antt/kernels antt/tools antt/lib antt/fixtures rattle/antt/lib rattle/tools/arm64-model-cases \
+            rattle/compiler/backend/arm64/model rattle/logic/semantics rattle/tools/windows-trial/antt-verdicts.py
       - uses: actions/upload-artifact@v4
         with:
           name: windows-antt-sources
           path: ${{ runner.temp }}/antt.tar.gz
           if-no-files-found: error
 
-  check:
-    name: cargo check for Windows (experimental)
+  run:
+    name: antt on ${{ matrix.os }} (experimental)
     needs: sources
-    runs-on: windows-latest
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: windows-antt-sources
-      - name: Check the crates that the compiler links
-        shell: pwsh
+      - name: antt, built
         run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          New-Item -ItemType Directory antt | Out-Null
-          tar -xzf antt.tar.gz -C antt
-          cd antt
-          $channel = (Select-String -Path rust-toolchain.toml -Pattern '^channel = "(.*)"').Matches[0].Groups[1].Value
-          rustup toolchain install $channel --profile minimal
-          cargo check --keep-going --target x86_64-pc-windows-msvc -p antt-elab -p antt-meter -p antt-native -p antt-process-sys -p antt-terms -p antt-text 2>&1 |
-            ForEach-Object { "$_" } | Tee-Object -FilePath check.log
-          $code = $LASTEXITCODE
-          Write-Host "== cargo ended with $code"
-          Write-Host "== the errors, counted by kind and file"
-          $lines = Get-Content check.log
-          $lines | Select-String -Pattern '^error(\[E\d+\])?:' | Group-Object Line | Sort-Object Count -Descending | ForEach-Object { "$($_.Count)  $($_.Name)" }
-          $lines | Select-String -Pattern '^\s+--> (\S+?):\d+:\d+' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Group-Object | ForEach-Object { "$($_.Count)  $($_.Name)" }
-          exit $code
+          set -euo pipefail
+          mkdir all
+          tar -xzf antt.tar.gz -C all
+          cd all/antt
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          cargo build --release -p antt
+      - name: What it says of the library, the model's cases and the fixtures
+        run: |
+          set -euo pipefail
+          program=all/antt/target/release/antt
+          if [ -f "$program.exe" ]; then program=$program.exe; fi
+          python -I all/rattle/tools/windows-trial/antt-verdicts.py "$program" all verdicts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verdicts-${{ matrix.os }}
+          path: verdicts
+          if-no-files-found: error
+      - name: The unit tests of the crates with a Windows side
+        if: ${{ !cancelled() }}
+        run: |
+          cd all/antt
+          cargo test --no-fail-fast -p antt-win -p antt-appendvec -p antt-values
+
+  compare:
+    name: the same verdicts on both (experimental)
+    needs: run
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: verdicts-*
+      - name: Compare
+        run: |
+          set -euo pipefail
+          wc -l verdicts-ubuntu-24.04/*.txt
+          status=0
+          for file in verdicts-ubuntu-24.04/*.txt; do
+            other=verdicts-windows-latest/$(basename "$file")
+            if cmp -s "$file" "$other"; then echo "the same: $(basename "$file")"; continue; fi
+            status=1
+            if cmp -s <(sort "$file") <(sort "$other"); then
+              echo "the same lines in another order: $(basename "$file")"
+            else
+              echo "DIFFERENT: $(basename "$file")"
+              diff "$file" "$other" | head -60 || true
+            fi
+          done
+          exit $status
