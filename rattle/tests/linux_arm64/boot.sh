@@ -1,8 +1,8 @@
 #!/bin/bash
 # boot.sh KERNEL: boots KERNEL in QEMU (no hardware help), once for each program in built/ as its only process, and
 # compares what the program writes and its exit code, which the kernel says when that process ends.
+kernel=$(realpath "$1") || exit 2
 cd "$(dirname "$0")" || exit 2
-kernel=$1
 failed=0
 for program in built/*; do
   name=$(basename "$program")
