@@ -144,6 +144,7 @@ verdict_options=() processor=() crates=() explicit_files=()
 # aarch64-macos programs name macOS's calls. --system may say what the target says already, and nothing else.
 system_words=() given_system=
 
+given=("$@")
 while [ $# -gt 0 ]; do
   case $1 in
     --help | -h) usage; exit 0 ;;
@@ -738,7 +739,7 @@ $(get "$name" proofs)"
   mkdir -p "$dir" || die "can't create $dir"
   rm -f "$dir/$name.done"
   rm -rf "$dir/$name.interface" "$dir/$name.rtc" "$dir/$name.contracts" "$dir/$name.contracts".* "$dir/$name.theorem" \
-    "$dir/$name.theorem.cache" "$dir/$name.typing" "$dir/$name.typing.cache"
+    "$dir/$name.theorem.cache" "$dir/$name.typing" "$dir/$name.typing.cache" "$dir/$name.object.done"
   run "$name" interface "${interface_words[@]//@DIR@/$dir}"
   run "$name" contracts "${contracts_words[@]//@DIR@/$dir}"
   run "$name" theorem "${theorem_words[@]//@DIR@/$dir}"
@@ -822,10 +823,25 @@ if [ "$target" = aarch64-macos ] && ! contains --mir "${verdict_options[*]-}"; t
   fi
 fi
 rm -rf "$verdict_output" "$verdict_output.cache" "$output.sha256"
-run "$program" verdict --crate-name "$program" ${libraries[@]+"${libraries[@]}"} --output "$verdict_output" \
+# A crate's key doesn't see every file that the compiler reads for it, such as one that an include_str! names beside a
+# root file. The compiler writes into each proof what it read, and the verdict refuses a proof of a file that has changed.
+# Then the crates given here are proved again, once.
+verdict() {
+  run "$program" verdict --crate-name "$program" ${libraries[@]+"${libraries[@]}"} --output "$verdict_output" \
   --threads "$threads" "${target_words[@]}" ${axioms[@]+"${axioms[@]}"} "${logic_words[@]}" --checked-logic "$logic_dir/checked" \
   "${limit_words[@]}" ${verdict_options[@]+"${verdict_options[@]}"} ${processor[@]+"${processor[@]}"} \
   ${system_words[@]+"${system_words[@]}"} "${theorems[@]}"
+}
+if ! (verdict) 2> "$work/verdict.err"; then
+  cat "$work/verdict.err" >&2
+  [ -z "${RATTLE_PROVE_AGAIN:-}" ] && grep -q 'is out of date, since' "$work/verdict.err" || exit 1
+  say "$program: a file that a kept proof was made from has changed, so your crates are proved again"
+  for name in $order; do
+    [ "$(get "$name" library)" = 1 ] || rm -f "$(get "$name" dir)/$name.done"
+  done
+  RATTLE_PROVE_AGAIN=1 exec bash "$0" ${given[@]+"${given[@]}"}
+fi
+cat "$work/verdict.err" >&2
 if [ "$verdict_output" = "$output" ]; then
   say "$program: the verdict holds; wrote $output"
   [ "$target" != aarch64-macos ] || [ "$output" = /dev/null ] || contains --mir "${verdict_options[*]-}" || {
