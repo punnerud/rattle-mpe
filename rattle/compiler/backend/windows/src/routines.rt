@@ -218,6 +218,13 @@ pub fn object(
         definitions.push(routine(symbol, "_system_call", code));
         answered.push(call.as_str());
     }
+    // Messages with several buffers and ancillary data have no counterpart here: minus `ENOSYS`.
+    for call in ["recvmsg", "sendmsg"] {
+        if calls.has(ItemId::root(call)) {
+            let symbol = Runtime::SystemCall(ItemId::root(call));
+            definitions.push(routine(symbol, "_no_system_call", returns(-38)));
+        }
+    }
     // `std`'s `write` speaks to a console in UTF-16. Without `std`, the runtime's writes the bytes.
     if calls.has(ItemId::root("write")) && !answered.contains(&"write") {
         let symbol = Runtime::SystemCall(ItemId::root("write"));

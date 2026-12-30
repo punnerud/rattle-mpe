@@ -1,0 +1,141 @@
+// EXPERIMENTAL: sockets on Windows, on the loopback addresses only. Nothing about Windows is verified.
+// .github/workflows/windows-trial.yml runs sockets.exe.
+#![dialect(Rust)]
+
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn check(name: &str, holds: bool) {
+    println!("{} {name}", if holds { "ok" } else { "FAILED" });
+}
+
+/// What a case gave, or a line that names it.
+fn ran(name: &str, result: io::Result<bool>) {
+    match result {
+        Ok(holds) => check(name, holds),
+        Err(error) => println!("FAILED {name}: {error}"),
+    }
+}
+
+/// A megabyte to a server that sends it back, and the end of the stream after it.
+fn echo(address: IpAddr) -> io::Result<bool> {
+    let listener = TcpListener::bind((address, 0))?;
+    let local = listener.local_addr()?;
+    let server = thread::spawn(move || -> io::Result<SocketAddr> {
+        let (mut stream, peer) = listener.accept()?;
+        let mut back = stream.try_clone()?;
+        io::copy(&mut stream, &mut back)?;
+        Ok(peer)
+    });
+    let mut stream = TcpStream::connect(local)?;
+    let sent: Vec<u8> = (0..1_000_000u32).map(|i| (i % 251) as u8).collect();
+    let mut reader = stream.try_clone()?;
+    let receiver = thread::spawn(move || -> io::Result<Vec<u8>> {
+        let mut got = Vec::new();
+        reader.read_to_end(&mut got)?;
+        Ok(got)
+    });
+    stream.write_all(&sent)?;
+    stream.shutdown(Shutdown::Write)?;
+    let got = receiver.join().ok().and_then(Result::ok);
+    let peer = server.join().ok().and_then(Result::ok);
+    Ok(got == Some(sent) && peer == Some(stream.local_addr()?) && stream.peer_addr()? == local)
+}
+
+fn datagrams(address: IpAddr) -> io::Result<bool> {
+    let one = UdpSocket::bind((address, 0))?;
+    let two = UdpSocket::bind((address, 0))?;
+    one.set_read_timeout(Some(Duration::from_secs(10)))?;
+    two.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut buffer = [0u8; 100];
+    one.send_to("blåbær".as_bytes(), two.local_addr()?)?;
+    let (length, from) = two.recv_from(&mut buffer)?;
+    let first = &buffer[..length] == "blåbær".as_bytes() && from == one.local_addr()?;
+    two.connect(from)?;
+    two.send(b"back")?;
+    let length = one.recv(&mut buffer)?;
+    Ok(first && &buffer[..length] == b"back")
+}
+
+fn lines_by_name() -> io::Result<bool> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = thread::spawn(move || -> io::Result<()> {
+        let (stream, _) = listener.accept()?;
+        let mut back = stream.try_clone()?;
+        for line in BufReader::new(stream).lines() {
+            writeln!(back, "fikk {}", line?)?;
+        }
+        Ok(())
+    });
+    let mut stream = TcpStream::connect(("localhost", port))?;
+    writeln!(stream, "æøå")?;
+    let mut answer = String::new();
+    BufReader::new(stream.try_clone()?).read_line(&mut answer)?;
+    stream.shutdown(Shutdown::Both)?;
+    let _ = server.join();
+    Ok(answer == "fikk æøå\n")
+}
+
+fn read_time_limit() -> io::Result<bool> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut stream = TcpStream::connect(listener.local_addr()?)?;
+    let _other = listener.accept()?;
+    stream.set_read_timeout(Some(Duration::from_millis(200)))?;
+    let start = Instant::now();
+    let answer = stream.read(&mut [0u8; 8]);
+    let waited = start.elapsed();
+    let timed = matches!(answer, Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut));
+    Ok(timed && waited >= Duration::from_millis(150) && stream.read_timeout()? == Some(Duration::from_millis(200)))
+}
+
+fn datagram_time_limit() -> io::Result<bool> {
+    let socket = UdpSocket::bind("127.0.0.1:0")?;
+    socket.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let answer = socket.recv_from(&mut [0u8; 8]);
+    Ok(matches!(answer, Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)))
+}
+
+fn not_blocking() -> io::Result<bool> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    Ok(matches!(listener.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock))
+}
+
+/// A port that was just free has no listener.
+fn refused() -> io::Result<bool> {
+    let address = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let plain = matches!(TcpStream::connect(address), Err(e) if e.kind() == ErrorKind::ConnectionRefused);
+    let timed = TcpStream::connect_timeout(&address, Duration::from_secs(30));
+    Ok(plain && matches!(timed, Err(e) if e.kind() == ErrorKind::ConnectionRefused))
+}
+
+fn connect_with_time_limit() -> io::Result<bool> {
+    let listener = TcpListener::bind("[::1]:0")?;
+    let stream = TcpStream::connect_timeout(&listener.local_addr()?, Duration::from_secs(10))?;
+    stream.set_nodelay(true)?;
+    Ok(stream.nodelay()? && stream.take_error()?.is_none())
+}
+
+fn localhost() -> io::Result<bool> {
+    let addresses: Vec<SocketAddr> = "localhost:80".to_socket_addrs()?.collect();
+    Ok(!addresses.is_empty() && addresses.iter().all(|a| a.ip().is_loopback() && a.port() == 80))
+}
+
+fn main() {
+    let four = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let six = IpAddr::V6(Ipv6Addr::LOCALHOST);
+    ran("tcp over IPv4", echo(four));
+    ran("tcp over IPv6", echo(six));
+    ran("udp over IPv4", datagrams(four));
+    ran("udp over IPv6", datagrams(six));
+    ran("localhost", localhost());
+    ran("lines by the name localhost", lines_by_name());
+    ran("read time limit", read_time_limit());
+    ran("datagram time limit", datagram_time_limit());
+    ran("accept without waiting", not_blocking());
+    ran("refused connection", refused());
+    ran("connect with a time limit", connect_with_time_limit());
+}

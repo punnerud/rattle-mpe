@@ -183,5 +183,20 @@ jobs:
           ) -join "`n"
           Check "threads" "threads.exe" @() 0 $want $null $null
           Check "stack overflow in a thread" "threads.exe" @("overflow") -1073741571 "overflowing" $null $null
+          # 5. Sockets, on the loopback addresses only.
+          $want = @(
+            "ok tcp over IPv4",
+            "ok tcp over IPv6",
+            "ok udp over IPv4",
+            "ok udp over IPv6",
+            "ok localhost",
+            "ok lines by the name localhost",
+            "ok read time limit",
+            "ok datagram time limit",
+            "ok accept without waiting",
+            "ok refused connection",
+            "ok connect with a time limit"
+          ) -join "`n"
+          Check "sockets" "sockets.exe" @() 0 $want $null $null
           if ($script:failed.Count) { throw ("failed: " + ($script:failed -join ", ")) }
           exit 0

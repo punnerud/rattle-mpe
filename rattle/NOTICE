@@ -1787,3 +1787,4 @@ From the same commit, for the same target:
 - The `.windows.rt` twins of library/std/src/path, path/{buffer,components,key,queries}, fs/{control,links,working}
   and env/strings, and of library/core/src/ffi (several link to files in library/third_party/rust/std/src). Changed:
   `extern "win64"` is written `extern "C"`; path.windows.rt is without the module `name`.
+- library/std/src/net/dns/settings.windows.rt and library/std/src/net/lookup.windows.rt (names on Windows). Unchanged.
