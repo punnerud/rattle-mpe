@@ -14,6 +14,31 @@ LIBRARIES = ["core", "os", "access", "global", "alloc", "heap", "std"]
 # two ends on Windows give these codes.
 STATUS = {132: 0xC000001D, 133: 0xC00000FD}
 
+# Tests whose expected output or status is Linux's: they print a path's separator, ask whether "/a" is absolute, or
+# print something else that Rust's std documents as the system's own. For each, why, and where Rust says so. A test is
+# run with Windows' own expectation only if the file NAME.windows.out is beside it, or a status is given here; the
+# original's files are not touched. Such a file is taken from what Rust on Windows prints for the same source
+# (run-tests.py shows that), not from what our programs print, unless its line here says how the two differ.
+SEPARATOR = "Windows' separator is a backslash, and `join` and `push` put it in (std::path::MAIN_SEPARATOR, PathBuf::push)"
+ABSOLUTE = "on Windows a path without a prefix, as \"/a\", is not absolute (std::path::Path::is_absolute)"
+WINDOWS = {
+    "tests/library/forms:two_views": {"why": SEPARATOR},
+    "tests/library/io:vectored": {"why": "a read of a pipe or a file into several buffers may stop after the first that "
+                                  "holds bytes, as std's on Windows does (std::io::Read::read_vectored)"},
+    "tests/library/net:options": {"why": "the time to live of a new socket is the system's, 128 on Windows (ttl gives "
+                                  "the IP_TTL option, std::net::UdpSocket::ttl)"},
+    "tests/library/paths:every_short_path": {"why": SEPARATOR},
+    "tests/library/paths:listing": {"why": SEPARATOR},
+    "tests/library/paths:own_path": {"why": SEPARATOR},
+    "tests/library/paths:owners": {"why": ABSOLUTE},
+    "tests/library/paths:shared": {"why": SEPARATOR},
+    "tests/library/pointers:no_size": {"why": ABSOLUTE},
+    "tests/library/process:exit": {"why": "Windows gives the parent all 32 bits of the code, where Unix keeps 8 "
+                                   "(std::process::exit, platform-specific behavior)", "status": 0xFFFFFF07},
+    "tests/library/process:variables": {"why": "the names of a library are Windows' (std::env::consts::DLL_PREFIX, "
+                                        "DLL_SUFFIX, DLL_EXTENSION)"},
+}
+
 
 def targets():
     for build in sorted((ROOT / "tests/library").glob("*/BUILD.bazel")):
@@ -115,6 +140,17 @@ def main():
             if attributes.get(key):
                 shutil.copy(folder / attributes[key], args.out / f"{stem}.{key}")
                 entry[key] = f"{stem}.{key}"
+        if name in WINDOWS:
+            own = folder / f"{name.split(':')[1]}.windows.out"
+            if "status" in WINDOWS[name]:
+                entry |= {"status": WINDOWS[name]["status"], "windows": WINDOWS[name]["why"]}
+            if own.is_file():
+                shutil.copy(own, args.out / f"{stem}.output")
+                entry |= {"output": f"{stem}.output", "windows": WINDOWS[name]["why"]}
+            # The source as Rust reads it, for run-tests.py to ask Rust on Windows.
+            source = (ROOT / root).read_text().replace("#![dialect(Rust)]\n", "")
+            (args.out / f"{stem}.reference.rs").write_text(source)
+            entry["reference"] = f"{stem}.reference.rs"
         return entry
 
     chosen = [t for t in targets() if not args.only or re.search(args.only, t[0])]
