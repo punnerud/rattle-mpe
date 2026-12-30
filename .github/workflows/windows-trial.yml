@@ -1,0 +1,33 @@
+# EXPERIMENTAL: runs a program that was built on a Mac for x86_64-windows. It tests that this one .exe runs.
+# Nothing about Windows is verified.
+name: windows-trial
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  hello:
+    name: hello.exe on windows-latest (experimental)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run hello.exe and check its output and exit code
+        shell: pwsh
+        run: |
+          $exe = "rattle/tools/windows-trial/hello.exe"
+          $expected = "hello from Rattle on Windows"
+          $output = (& $exe | Out-String).TrimEnd("`r", "`n")
+          $code = $LASTEXITCODE
+          Write-Host "output: $output"
+          Write-Host ("exit code: {0} (0x{0:X8})" -f $code)
+          if ($output -cne $expected) { throw "wrong output" }
+          if ($code -ne 7) { throw "wrong exit code" }
+          exit 0
