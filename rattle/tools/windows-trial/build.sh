@@ -85,6 +85,9 @@ for source in *.rs *.rt; do
   "$linker" link --unproved --target x86_64-windows --library-crates "$libraries" --crate-name app \
     --output "$out/$program.exe" "$lib"/{access,alloc,core,global,heap,os,std}.object "$lib/$program.object"
 done
+# The threads program again, with stacks of 64 MiB.
+"$linker" link --unproved --target x86_64-windows --stack-size 67108864 --library-crates "$libraries" --crate-name app \
+  --output "$out/threads-big.exe" "$lib"/{access,alloc,core,global,heap,os,std}.object "$lib/threads.object"
 cd ../..
 say "the original's tests of the library"
 python3 -B tools/windows-trial/tests.py --rattle "$rattle" --linker "$linker" --lib "$lib" --out "$out/tests"

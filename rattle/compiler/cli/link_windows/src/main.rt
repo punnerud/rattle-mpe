@@ -34,6 +34,9 @@ fn run(words: &[String]) -> Result<(), String> {
     if arguments.target != BuildTarget::X64Windows || !matches!(arguments.step, Step::Link) || arguments.image.is_some() {
         return Err(String::from("error: this program does one step, `link --unproved --target x86_64-windows`"));
     }
+    if arguments.runtime().stack_size() > windows::routines::MAX_STACK_BYTES {
+        return Err(format!("error: `--stack-size` for Windows can be at most {} bytes", windows::routines::MAX_STACK_BYTES));
+    }
     disk::remove_old_output(arguments.output)?;
     link(&arguments, &Pool::new(arguments.threads.unwrap_or(1)))
 }

@@ -229,6 +229,8 @@ jobs:
           Check "threads" "threads.exe" @() 0 $want $null $null
           Check "thread with a stack of 32 MiB" "threads.exe" @("deep") 0 "ok stack size" $null $null
           Check "stack overflow in a thread" "threads.exe" @("overflow") -1073741571 "overflowing" $null $null
+          Check "8 MiB are too few for 37 MB" "threads.exe" @("big") -1073741571 "" $null $null
+          Check "--stack-size 64 MiB" "threads-big.exe" @("big") 0 "ok first thread`nok thread with no size of its own" $null $null
           # 5. Sockets, on the loopback addresses only.
           $want = @(
             "ok tcp over IPv4",

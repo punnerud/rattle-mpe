@@ -48,15 +48,16 @@ fn widen(length: usize) -> u64 {
 pub fn link_pe(
     objects: &[Object],
     imports: &[Dll],
+    stack: u64,
     pool: &Pool,
 ) -> Result<Rope, Error> {
     let layout = Layout::new_in(objects, pool)?;
     if reach::is_small(&layout) {
-        return write_pe(objects, &layout, imports, pool);
+        return write_pe(objects, &layout, imports, stack, pool);
     }
 
     let larger = stubs::added(objects, pool);
-    write_pe(&larger, &Layout::new_in(&larger, pool)?, imports, pool)
+    write_pe(&larger, &Layout::new_in(&larger, pool)?, imports, stack, pool)
 }
 
 /// A section on pages of its own. `memory` is its virtual size, which Windows rounds up to a page and takes as the
@@ -78,6 +79,7 @@ fn write_pe(
     objects: &[Object],
     layout: &Layout<'_>,
     imports: &[Dll],
+    stack: u64,
     pool: &Pool,
 ) -> Result<Rope, Error> {
     if !layout.defines(Symbol::Runtime(Runtime::Start)) {
@@ -128,7 +130,7 @@ fn write_pe(
     if image_size >= MAX_IMAGE_BYTES {
         return Err(Error::TooLarge);
     }
-    let headers = pe::mapped::write_headers(&sections, entry, image_size, imports, tables_at, relocations);
+    let headers = pe::mapped::write_headers(&sections, entry, image_size, imports, tables_at, relocations, stack);
 
     let mut file = Rope::new();
     file.push(headers);

@@ -184,6 +184,14 @@ fn main() {
         check("stack size", thread.ok().and_then(|t| t.join().ok()) == Some(60_000));
         return;
     }
+    // `threads.exe big`: 100,000 levels, about 37 MB, on the first thread and on one that names no size. They fit the
+    // 64 MiB of `threads-big.exe`, which build.sh links with `--stack-size`, and not the 8 MiB of `threads.exe`.
+    if std::env::args().nth(1).as_deref() == Some("big") {
+        check("first thread", deep(100_000) == 100_000);
+        let thread = thread::Builder::new().spawn(|| deep(100_000));
+        check("thread with no size of its own", thread.ok().and_then(|t| t.join().ok()) == Some(100_000));
+        return;
+    }
     // `threads.exe overflow`: a thread runs out of its stack, which ends the program.
     if std::env::args().nth(1).as_deref() == Some("overflow") {
         println!("overflowing");

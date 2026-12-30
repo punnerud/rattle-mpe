@@ -25,8 +25,8 @@
 //! writes the executable's import directory from it, and nothing else is imported by the runtime. A system call
 //! that has no routine here is not defined, and the link fails with its name.
 //!
-//! allocated. The first thread has the stack that the executable's header asks for: 8 MiB, committed except for the
-//! last two pages (`pe::mapped::STACK_COMMIT_BYTES` is the reserve less 2 pages), which Windows keeps as guards. A
+//! allocated. The first thread has the stack that the executable's header asks for: `--stack-size` (8 MiB if none),
+//! committed except for the last two pages (`pe::mapped::write_headers`), which Windows keeps as guards. A
 //! limit is read from the thread's environment block, and `r15` keeps Rattle's code above it.
 //!
 //! The rules of Microsoft that the routines here follow, and where each is used:
@@ -144,8 +144,14 @@ pub const MAX_RESERVE: u32 = 1 << 30;
 /// keeps. A call of `WriteFile` or `ExitProcess` runs on the same stack as the program.
 pub(crate) const HEADROOM_BYTES: i32 = 64 * 1024;
 
-/// The stack's size, which the executable's header asks for (`pe::mapped::STACK_RESERVE_BYTES`).
-const STACK_BYTES: i32 = 8 * 1024 * 1024;
+/// The largest `--stack-size` for Windows, where every stack is committed whole.
+pub const MAX_STACK_BYTES: u64 = 1 << 30;
+
+/// The stacks that `--stack-size` asks for: whole pages, at least [`MIN_STACK_BYTES`]. The executable's header asks
+/// for this much for the first thread, and it is the size of a thread that names none.
+pub(crate) fn stack_bytes(asked: u64) -> u64 {
+    asked.clamp(MIN_STACK_BYTES as u64, MAX_STACK_BYTES).next_multiple_of(PAGE_BYTES as u64)
+}
 
 pub(crate) const MEM_COMMIT_AND_RESERVE: i32 = 0x3000;
 const MEM_DECOMMIT: i32 = 0x4000;
@@ -190,15 +196,17 @@ pub fn object(
     // `reserve` is at most `MAX_RESERVE` (`link_windows` refuses a larger one), so it fits an `i32`, and so does its
     // sum with `HEADROOM_BYTES`.
     let reserve_bytes = reserve.min(MAX_RESERVE) as i32;
+    // At most `MAX_STACK_BYTES`, so it fits an `i32`.
+    let stack = stack_bytes(defaults.stack_size()) as i32;
     let mut definitions = vec![
         routine(Runtime::Start, "_start", {
             let first = before_main.as_ref().map(|it| it.symbol());
-            start(main.symbol(), first, tables, reserve_bytes, fills)
+            start(main.symbol(), first, tables, reserve_bytes, stack, fills)
         }),
         routine(Runtime::Overflow, "_overflow", overflow()),
         routine(Runtime::MapPages, "_map_pages", map()),
         routine(Runtime::UnmapPages, "_unmap_pages", unmap()),
-        routine(Runtime::Spawn, "_spawn", spawn(reserve_bytes)),
+        routine(Runtime::Spawn, "_spawn", spawn(reserve_bytes, stack)),
         routine(Runtime::Wait, "_wait", wait()),
         routine(Runtime::Wake, "_wake", wake()),
         routine(Runtime::Panic, "_panic", ud2()),
@@ -267,10 +275,10 @@ pub(crate) fn load_stack_limit(asm: &mut Assembler) {
     asm.append(&Code::new(vec![0x65, 0x48, 0x8b, 0x04, 0x25, 0x10, 0x00, 0x00, 0x00], Vec::new()));
 }
 
-fn start(main: Symbol, before_main: Option<Symbol>, tables: u64, reserve: i32, fills: &Fills) -> Code {
+fn start(main: Symbol, before_main: Option<Symbol>, tables: u64, reserve: i32, stack: i32, fills: &Fills) -> Code {
     let mut asm = Assembler::new();
     asm.emit(Alu(And, Rsp, Imm(-16)));
-    asm.emit(Mov(R12, Imm(STACK_BYTES)));
+    asm.emit(Mov(R12, Imm(stack)));
     record_settings(&mut asm, tables);
     fill_in_pointers(&mut asm);
 
@@ -461,7 +469,7 @@ fn overflow() -> Code {
 /// The parent maps a block that holds the entry, the argument and room for the thread locals (zeros), and hands it
 /// to the thread. `CreateThread` is asked for `size` bytes of committed stack, so that Rattle's compare of `rsp` with
 /// its limit never meets a page that is not there. The thread's handle is closed at once.
-fn spawn(reserve: i32) -> Code {
+fn spawn(reserve: i32, stack: i32) -> Code {
     let mut asm = Assembler::new();
     let child = asm.new_label();
     let to_child = child.label();
@@ -473,7 +481,7 @@ fn spawn(reserve: i32) -> Code {
     // 32 bytes of shadow space, two stack arguments, and the size at 48.
     const FRAME: i32 = 56;
     asm.emit(Alu(Sub, Rsp, Imm(FRAME)));
-    asm.emit(Mov(Rax, Imm(STACK_BYTES)));
+    asm.emit(Mov(Rax, Imm(stack)));
     asm.emit(Alu(Cmp, Rdx, Imm(0)));
     asm.emit(Cmov(Condition::Equal, Rdx, Rax));
     asm.emit(Mov(Rax, Imm(MIN_STACK_BYTES)));
