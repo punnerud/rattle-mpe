@@ -28,7 +28,7 @@ jobs:
           mv crates/antt-refiner/src/con.rs crates/antt-refiner/src/con_file.rs
           sed -i 's/^mod con;$/#[path = "con_file.rs"]\nmod con;/' crates/antt-refiner/src/lib.rs
           grep -q 'con_file.rs' crates/antt-refiner/src/lib.rs
-          tar -czf "$RUNNER_TEMP/antt.tar.gz" Cargo.toml Cargo.lock rust-toolchain.toml crates kernels tools lib
+          tar -czhf "$RUNNER_TEMP/antt.tar.gz" Cargo.toml Cargo.lock rust-toolchain.toml crates kernels tools lib
       - uses: actions/upload-artifact@v4
         with:
           name: windows-antt-sources
