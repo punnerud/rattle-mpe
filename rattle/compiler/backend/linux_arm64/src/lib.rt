@@ -15,4 +15,5 @@ mod processor;
 mod file;
 pub mod program;
 
+pub use processor::Atomics;
 pub use program::link_linux_arm64;

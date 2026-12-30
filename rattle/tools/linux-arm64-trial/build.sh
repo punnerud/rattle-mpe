@@ -80,6 +80,10 @@ python3 -I tools/linux-arm64-trial/check_pages.py "$out/work/built" | tail -5
 cp tools/linux-arm64-trial/run.sh tools/linux-arm64-trial/boot.sh "$out/work/"
 tar -czf "$out/built.tar.gz" -C "$out/work" built run.sh boot.sh
 
+say "the test of the atomics' order"
+RATTLE=$rattle LINK=$linker python3 -I tools/linux-arm64-trial/ordering/build.py "$out/work" "$out/work/ordering"
+tar -czf "$out/ordering.tar.gz" -C "$out/work" ordering
+
 say "the compiler itself as a program for aarch64-linux"
 # The crates that name their targets get aarch64-macos too, so that they can be compiled for arm64 (native.py).
 for top in compiler/cli/bootstrap compiler/cli/link_linux_arm64; do bash tools/arm64-port/M4.2/gen-crates.sh "$PWD" "$top"; done |

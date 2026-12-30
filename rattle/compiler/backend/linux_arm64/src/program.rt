@@ -5,6 +5,7 @@
 //! 64 KiB, so that one file runs where the kernel's pages are 4, 16 or 64 KiB (a Raspberry Pi 5's are 16).
 //! **Experimental. No theorem covers this module.**
 
+use crate::processor::Atomics;
 use crate::{calls, file, processor};
 use codegen::{BuildError, byte_routines, check_short_fills, declare_main, pointer_holders, system_calls_of, unproved_fills};
 use limits::CompilationConfig;
@@ -34,6 +35,7 @@ pub fn link_linux_arm64(
     main_crate: &str,
     limits: CompilationConfig,
     config: RuntimeConfig,
+    atomics: &Atomics,
     pool: &Pool,
 ) -> Result<Vec<u8>, Error> {
     let main = declare_main(main_crate);
@@ -57,7 +59,7 @@ pub fn link_linux_arm64(
     let (has_lse, its_object) = processor::flag(main_crate);
     let mut ready = Vec::new();
     for object in objects {
-        ready.push(processor::in_object(object, start, &has_lse).map_err(|()| Error::Runtime)?);
+        ready.push(processor::in_object(object, start, &has_lse, atomics).map_err(|()| Error::Runtime)?);
     }
     ready.push(its_object);
     let objects = ready;

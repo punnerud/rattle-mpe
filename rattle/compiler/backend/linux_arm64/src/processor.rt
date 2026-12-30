@@ -20,6 +20,21 @@
 use base::{ItemId, Name};
 use object::{Code, Contents, Declaration, Definition, Field, Object, Relocation, Symbol};
 
+/// How a program does its locked instructions. Only `Detected` is for use: the others are for the test of their
+/// order (tools/linux-arm64-trial/ordering).
+#[derive(Clone, Copy)]
+pub enum Atomics {
+    /// LSE where the processor has it, else the loops.
+    Detected,
+    /// The loops on any processor.
+    Loops,
+    /// The loops with their order taken out, on any processor: **wrong on purpose**.
+    WeakLoops,
+}
+
+/// The bit that makes LDAXR and STLXR of LDXR and STXR.
+const ORDERED: u32 = 0x8000;
+
 /// `cfinv`
 const CFINV: u32 = 0xD500_401F;
 /// `axflag`, which the assembler follows with `rmif x16, #0, #0b1001`.
@@ -132,11 +147,12 @@ fn is_lse(word: u32) -> bool {
 }
 
 /// Appends what stands for the LSE instruction `word` where the processor has no LSE, and returns from it.
-fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize) -> Result<(), ()> {
+fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize, is_weak: bool) -> Result<(), ()> {
     let (kind, size) = (word & LSE_MASK, word >> 30);
     let (rs, rn, rt) = (word >> 16 & 31, word >> 5 & 31, word & 31);
-    let load = LDAXR | size << 30 | rn << 5;
-    let store = STLXR | size << 30 | 18 << 16 | rn << 5;
+    let (kept, barrier) = if is_weak { (!ORDERED, NOP) } else { (!0, DMB_ISH) };
+    let load = (LDAXR & kept) | size << 30 | rn << 5;
+    let store = (STLXR & kept) | size << 30 | 18 << 16 | rn << 5;
     let wide = size == 3;
     if rs == 18 || rn == 18 || rt == 18 {
         return Err(());
@@ -146,7 +162,7 @@ fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize) -> Result<(), ()> {
         if rt == rs || rt == rn {
             return Err(());
         }
-        add_words(bytes, &[load | rt, store | rs, AGAIN_2, DMB_ISH]);
+        add_words(bytes, &[load | rt, store | rs, AGAIN_2, barrier]);
     } else if kind == LDADDAL {
         if rt == rs || rt == rn {
             return Err(());
@@ -154,7 +170,7 @@ fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize) -> Result<(), ()> {
         // rt holds the sum for the store, and the old value again after the subtraction.
         let add = (if wide { ADD_X } else { ADD_W }) | rs << 16 | rt << 5 | rt;
         let subtract = (if wide { SUB_X } else { SUB_W }) | rs << 16 | rt << 5 | rt;
-        add_words(bytes, &[load | rt, add, store | rt, AGAIN_3, subtract, DMB_ISH]);
+        add_words(bytes, &[load | rt, add, store | rt, AGAIN_3, subtract, barrier]);
     } else {
         if rs == rt || rs == rn {
             return Err(());
@@ -180,7 +196,7 @@ fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize) -> Result<(), ()> {
                 OVER_FAILURE,
                 CLREX,
                 FROM_X18 | rs,
-                DMB_ISH,
+                barrier,
             ],
         );
     }
@@ -191,7 +207,7 @@ fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize) -> Result<(), ()> {
 
 /// The routine for any of the processors, and with the start's check of the processor if the program starts here.
 /// `flag` is the byte that says whether it has LSE. `None` if the routine needs no change.
-fn changed(code: &Code, starts: bool, flag: Symbol) -> Result<Option<Code>, ()> {
+fn changed(code: &Code, starts: bool, flag: Symbol, is_weak: bool) -> Result<Option<Code>, ()> {
     let mut bytes = code.bytes().to_vec();
     let length = bytes.len() / 4 * 4;
     let mut relocations = code.relocations().to_vec();
@@ -218,7 +234,7 @@ fn changed(code: &Code, starts: bool, flag: Symbol) -> Result<Option<Code>, ()> 
                 add_words(&mut bytes, &[ADRP_X18, ADD_X18, LOAD_FLAG, WITHOUT_LSE, word]);
                 let end = bytes.len();
                 add_words(&mut bytes, &[branch(end, at + 4)]);
-                loop_for(&mut bytes, word, at + 4)?;
+                loop_for(&mut bytes, word, at + 4, is_weak)?;
             }
             found = true;
         }
@@ -256,14 +272,18 @@ pub fn flag(main_crate: &str) -> (Declaration, Object) {
 }
 
 /// `object` for any of the processors. `start` is the symbol where the program starts, and `flag` as `flag` gives.
-pub fn in_object(object: Object, start: Symbol, flag: &Declaration) -> Result<Object, ()> {
+/// Without the check at the start, the flag stays 0 and the loops run.
+pub fn in_object(object: Object, start: Symbol, flag: &Declaration, atomics: &Atomics) -> Result<Object, ()> {
+    let (checks, is_weak) = (matches!(atomics, Atomics::Detected), matches!(atomics, Atomics::WeakLoops));
     let mut imports = object.imports().to_vec();
     let mut definitions: Vec<Definition> = Vec::new();
     let mut uses_flag = false;
     for batch in object.batches() {
         for definition in batch.definitions() {
             let new = match definition.contents() {
-                Contents::Code(code) => changed(code, definition.symbol() == start, flag.symbol())?,
+                Contents::Code(code) => {
+                    changed(code, checks && definition.symbol() == start, flag.symbol(), is_weak)?
+                }
                 _ => None,
             };
             definitions.push(match new {

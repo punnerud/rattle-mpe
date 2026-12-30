@@ -8,6 +8,7 @@
 #![targets("x86_64-linux", "aarch64-macos")]
 
 use base::ItemId;
+use linux_arm64::Atomics;
 use cli::arguments::{Arguments, Step};
 use cli::{disk, steps, stored};
 use link::Rope;
@@ -26,6 +27,12 @@ fn main() -> ExitCode {
 
 #[unconfined]
 fn run(words: &[String]) -> Result<(), String> {
+    // For the test of the atomics' order (tools/linux-arm64-trial/ordering), and no other use.
+    let (atomics, words) = match words.first().map(String::as_str) {
+        Some("--test-atomics=loops") => (Atomics::Loops, &words[1..]),
+        Some("--test-atomics=weak-loops") => (Atomics::WeakLoops, &words[1..]),
+        _ => (Atomics::Detected, words),
+    };
     let arguments = Arguments::parse(words)?;
     if !matches!(arguments.target, BuildTarget::Arm64Linux)
         || !matches!(arguments.step, Step::Link)
@@ -34,11 +41,11 @@ fn run(words: &[String]) -> Result<(), String> {
         return Err(String::from("error: this program does one step, `link --unproved --target aarch64-linux`"));
     }
     disk::remove_old_output(arguments.output)?;
-    link_program(&arguments, &Pool::new(arguments.threads.unwrap_or(1)))
+    link_program(&arguments, &atomics, &Pool::new(arguments.threads.unwrap_or(1)))
 }
 
 #[unconfined]
-fn link_program(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+fn link_program(arguments: &Arguments<'_>, atomics: &Atomics, pool: &Pool) -> Result<(), String> {
     let (versions, inputs) = steps::open_objects(arguments, pool)?;
     steps::check_versions(&versions)?;
     let main = ItemId::root(arguments.crate_name).child("main");
@@ -46,7 +53,7 @@ fn link_program(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     parallel::leave(pool, inputs);
 
     let (limits, config) = (arguments.limits, arguments.runtime());
-    let program = linux_arm64::link_linux_arm64(objects, arguments.crate_name, limits, config, pool)
+    let program = linux_arm64::link_linux_arm64(objects, arguments.crate_name, limits, config, atomics, pool)
         .map_err(|error| match error {
             linux_arm64::program::Error::Build(error) => steps::link_error(arguments, &error),
             linux_arm64::program::Error::Runtime => {

@@ -76,7 +76,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arm64-trial
-          path: ${{ runner.temp }}/exe/built.tar.gz
+          path: |
+            ${{ runner.temp }}/exe/built.tar.gz
+            ${{ runner.temp }}/exe/ordering.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -108,6 +110,25 @@ jobs:
         run: |
           sudo sysctl -w kernel.core_pattern=core
           PROGRAM_SECONDS=300 sh run.sh built 3
+
+  # Two threads race on two words, millions of times: the ordered operations may show no outcome that no interleaving
+  # explains, with LSE and with our loops, and the same shapes with plain loads and stores have to show some. After
+  # parasxos/rattle-arm64's arm64-evidence/reordering. QEMU would say nothing about order, so only the real machine.
+  ordering:
+    name: order of the atomics, on the real processor (experimental)
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-trial
+      - run: tar -xzf ordering.tar.gz
+      - name: Race the threads
+        run: |
+          lscpu | grep -E "Model name|^CPU\(s\)"
+          grep -m1 Features /proc/cpuinfo | grep -ow atomics
+          python3 -I ordering/check.py ordering
 
   # The tests that have to do with pages, under kernels with other page sizes, in QEMU on the runner: 16 KiB is
   # Raspberry Pi 5's own kernel (but not its hardware), 64 KiB is Ubuntu's kernel for it. One boot each.
