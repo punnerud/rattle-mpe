@@ -46,6 +46,26 @@ WINDOWS = {
 }
 
 
+# Program tests outside the library whose source is Unix's and that say nothing about Windows, though they build (their
+# BUILD files name no sources, so why_skipped reads none). Each is skipped with why.
+MODES = "expects Unix's permission bits (std::os::unix::fs::PermissionsExt); Windows has none"
+LINUX = "calls what only std::os::linux has, with Linux's numbers"
+SKIPPED = {
+    "tests/buffer_lists/messages:messages": "sends messages over Linux's sockets (std::os::linux); std on Windows has no "
+                                            "sendmsg or recvmsg yet",
+    "tests/files:files": MODES,
+    "tests/files/offsets:offsets": "its source is Unix's (std::os::unix::fs::FileExt) and expects EBADF of a write through a "
+                                   "descriptor opened for reading",
+    "tests/programs/linux/options:options": LINUX,
+    "tests/programs/linux/others:others": LINUX,
+    "tests/programs/linux/tcp:tcp": LINUX,
+    "tests/programs/linux/unclaimed:unclaimed": LINUX,
+    "tests/dialect/views:views": "asserts `/` where Windows' std puts in a backslash (PathBuf::set_file_name); Rust's "
+                                 "assert fails there too",
+    "tests/language/macros/braced_header:braced_header": "asserts that a field under #[cfg(windows)] is not there",
+}
+
+
 # With more programs than this that are not built, the build has failed.
 MOST_NOT_BUILT = 10
 
@@ -125,7 +145,7 @@ def main():
     def build(target):
         name, folder, attributes = target
         entry = {"name": name}
-        reason = why_skipped(folder, attributes)
+        reason = SKIPPED.get(name) or why_skipped(folder, attributes)
         # A test that needs Unix for a side matter has a twin without it, with its own expected output.
         twins = sorted((ROOT / "tools/windows-trial/twins").glob(name.removeprefix("tests/library/").replace("/", ".").replace(":", ".") + ".r[st]"))
         if reason and not twins:
