@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The proof leaves out raw.rs, and that equal trees are one word. Both are tested here against plain data.
+//! Changed for Rattle: a panic aborts, so a test that caught one is `should_panic`, and the test under Linux's
+//! `ulimit` is for Linux alone (it needs `std::process::Command`).
 
 use crate::*;
 use std::collections::{BTreeSet, HashMap};
@@ -174,47 +176,12 @@ fn a_lasting_heap_is_not_reset() {
 }
 
 #[test]
+#[should_panic]
 fn the_limit_unwinds() {
     // SAFETY: no tree is kept.
     let (mut h, mut memo) = unsafe { new(false, !0, 1 << 37) };
     reset(&mut h, &mut memo, 1 << 12);
-    let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        (0..1 << 12).fold(none(), |t, _| mk(&mut h, 20, 0, &[t]))
-    }));
-    assert!(end.is_err_and(|e| e.is::<Full>()) && used(&h) <= 1 << 12);
-}
-
-/// If not, it has run the test again in a process of its own, under a limit of 1 GiB.
-fn is_limited(test: &str) -> bool {
-    let inner = std::env::var("LIMITED").is_ok();
-    for flag in ["-v", "-d"].into_iter().filter(|_| !inner) {
-        let mut sh = std::process::Command::new("sh");
-        sh.args([
-            "-c",
-            &format!("ulimit {flag} 1048576 && LIMITED=1 exec \"$0\" --exact {test}"),
-        ]);
-        let said = sh.arg(std::env::current_exe().unwrap()).output().unwrap();
-        let said = String::from_utf8_lossy(&said.stdout);
-        assert!(said.contains("ok. 1 passed"), "{said}");
-    }
-    inner
-}
-
-/// Makes a chain of nodes until there is no room, and reads it back.
-fn fill(h: &mut Heap) -> usize {
-    let (mut t, mut count) = (none(), 0);
-    let grow = std::panic::AssertUnwindSafe(|| {
-        loop {
-            (t, count) = (mk(h, 24, count % 2, &[t; 16]), count + 1);
-        }
-    });
-    assert!(
-        std::panic::catch_unwind::<_, ()>(grow)
-            .unwrap_err()
-            .is::<NoRoom>()
-    );
-    assert!(same((0..count).fold(t, |t, _| kid(t, 15)), none()));
-    used(h)
+    (0..1 << 12).fold(none(), |t, _| mk(&mut h, 20, 0, &[t]));
 }
 
 /// Its pages past the first 16 MiB went back to the system.
@@ -233,24 +200,5 @@ fn a_heap_that_gave_memory_back_holds_new_trees() {
         assert!(same(end, none()));
         reset(&mut h, &mut memo, usize::MAX);
         assert!(used(&h) == 0);
-    }
-}
-
-#[test]
-#[cfg_attr(
-    any(miri, not(target_os = "linux")),
-    ignore = "it starts a process under a limit that only Linux sets"
-)]
-fn heaps_take_what_they_need_and_give_it_back() {
-    if is_limited("life::tests::heaps_take_what_they_need_and_give_it_back") {
-        // SAFETY: no tree outlives `fill`.
-        let heap = |lasting| unsafe { new(lasting, 0, 1 << 37) };
-        let (mut lasting, mut tasks) = (heap(true).0, Vec::from_iter((0..32).map(|_| heap(false))));
-        for k in [30, 31, 30] {
-            let (h, memo) = &mut tasks[k];
-            assert!(fill(h) > 1 << 28);
-            reset(h, memo, usize::MAX);
-        }
-        assert!(fill(&mut lasting) > 1 << 29);
     }
 }

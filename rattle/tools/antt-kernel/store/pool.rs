@@ -19,8 +19,8 @@ pub struct Pool {
 }
 
 /// 16 bits of a node's hash, and the node.
+// Changed for Rattle: not packed (Rattle has no repr(packed)), so a slot takes 16 bytes, not 10.
 #[derive(Clone, Copy)]
-#[repr(C, packed)]
 struct Slot(u16, T);
 
 /// A node is in the first free slot from the place that its 16 bits give.
