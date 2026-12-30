@@ -28,8 +28,8 @@ WINDOWS = {
                                      "is usually taken again (1000 of 1000 in one process), unless something else in the "
                                      "process opened a handle in between (Rust's std has no std::os::fd there)",
                                      "may_differ": ["the first was closed: true", "the first was closed: false"]},
-    "tests/library/io:vectored": {"why": "a read of a pipe or a file into several buffers may stop after the first that "
-                                  "holds bytes, as std's on Windows does (std::io::Read::read_vectored)"},
+    "tests/library/io:vectored": {"why": "a read of a pipe into several buffers stops after the first that holds bytes, "
+                                  "as std's on Windows does (std::io::Read::read_vectored)"},
     "tests/library/net:options": {"why": "the time to live of a new socket is the system's, 128 on Windows (ttl gives "
                                   "the IP_TTL option, std::net::UdpSocket::ttl), and the exchange with an IPv4 group over "
                                   "the loopback ends in an error there, in Rust's std too"},
