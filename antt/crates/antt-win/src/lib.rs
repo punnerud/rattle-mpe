@@ -12,6 +12,11 @@
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 pub use std::ffi::{c_int, c_void};
+use std::fs::File;
+use std::io;
+use std::os::windows::fs::{FileExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::windows::io::AsRawHandle as _;
+use std::path::Path;
 use std::sync::Once;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
@@ -91,6 +96,12 @@ unsafe extern "system" {
         handler: unsafe extern "system" fn(*mut ExceptionPointers) -> i32,
     ) -> *mut c_void;
     fn GetSystemInfo(info: *mut SystemInfo);
+    fn GetFileInformationByHandleEx(
+        file: *mut c_void,
+        class: c_int,
+        into: *mut c_void,
+        len: u32,
+    ) -> i32;
 }
 
 /// The lazy mappings. A slot is taken by its length and shows itself by its start; 0 and 0 is a free one. The handler
@@ -256,4 +267,88 @@ pub unsafe fn sysconf(_name: c_int) -> i64 {
     // SAFETY: it writes to `info` alone.
     unsafe { GetSystemInfo(&mut info) };
     i64::from(info.page_size)
+}
+
+/// `std::os::unix::fs::FileExt::read_exact_at`, under its name. Unlike there, the file's position moves: a caller
+/// that reads by places must not also read in order from the same open file.
+pub trait ReadExactAt {
+    /// Fills `to` from the byte `at` on.
+    ///
+    /// # Errors
+    /// Those of reading, and `UnexpectedEof` if the file ends before `to` is full.
+    fn read_exact_at(&self, to: &mut [u8], at: u64) -> io::Result<()>;
+}
+
+impl ReadExactAt for File {
+    fn read_exact_at(&self, mut to: &mut [u8], mut at: u64) -> io::Result<()> {
+        while !to.is_empty() {
+            match self.seek_read(to, at) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => {
+                    to = &mut to[n..];
+                    at += n as u64;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Opens a directory, which `File::open` does not do on Windows, so that it can be held and asked for its identity.
+///
+/// # Errors
+/// Those of opening.
+pub fn open_directory(path: &Path) -> io::Result<File> {
+    /// `FILE_FLAG_BACKUP_SEMANTICS`, without which a directory is not opened.
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(BACKUP_SEMANTICS)
+        .open(path)
+}
+
+/// What tells one file or directory from another: its volume, its 128-bit number there, and when it was made. The
+/// last is for file systems whose numbers are taken again.
+#[derive(PartialEq, Eq, Debug)]
+pub struct Identity {
+    volume: u64,
+    number: [u8; 16],
+    made: u64,
+}
+
+/// Where `st_dev` and `st_ino` serve elsewhere.
+///
+/// # Errors
+/// If the file system can't say (then two files are never to be taken for one).
+pub fn identity(file: &File) -> io::Result<Identity> {
+    /// `FileIdInfo`
+    const ID_INFORMATION: c_int = 18;
+    #[repr(C)]
+    struct IdInformation {
+        volume: u64,
+        number: [u8; 16],
+    }
+    let mut it = IdInformation {
+        volume: 0,
+        number: [0; 16],
+    };
+    // SAFETY: an open handle, and a struct of the class's shape and size for the answer.
+    let done = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            ID_INFORMATION,
+            (&raw mut it).cast(),
+            size_of::<IdInformation>() as u32,
+        )
+    };
+    if done == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Identity {
+        volume: it.volume,
+        number: it.number,
+        made: file.metadata()?.creation_time(),
+    })
 }

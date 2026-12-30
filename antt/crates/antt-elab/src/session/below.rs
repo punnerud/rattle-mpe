@@ -317,6 +317,41 @@ struct InFolders {
 }
 
 /// All of them, in the order of the host's list.
+/// A folder, held open.
+#[cfg(not(windows))]
+fn held(folder: &std::path::Path) -> Option<std::fs::File> {
+    std::fs::File::open(folder).ok()
+}
+
+#[cfg(windows)]
+fn held(folder: &std::path::Path) -> Option<std::fs::File> {
+    antt_win::open_directory(folder).ok()
+}
+
+/// What tells the folder from any other: its device and inode.
+#[cfg(not(windows))]
+fn number(open: &std::fs::File) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    open.metadata().ok().map(|it| (it.dev(), it.ino()))
+}
+
+/// The same of the folder at a path.
+#[cfg(not(windows))]
+fn number_at(folder: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(folder).ok().map(|it| (it.dev(), it.ino()))
+}
+
+#[cfg(windows)]
+fn number(open: &std::fs::File) -> Option<antt_win::Identity> {
+    antt_win::identity(open).ok()
+}
+
+#[cfg(windows)]
+fn number_at(folder: &std::path::Path) -> Option<antt_win::Identity> {
+    held(folder).as_ref().and_then(number)
+}
+
 impl std::ops::Deref for Lower {
     type Target = [Below];
     fn deref(&self) -> &[Below] {
@@ -329,7 +364,7 @@ impl Lower {
         // (the system may let a process open only a few files, and the check needs some to read with)
         let mut room = 0..128;
         let folder = |b: &Below| {
-            let open = || (room.next()).and_then(|_| std::fs::File::open(b.dir.join(CARRIED)).ok());
+            let open = || (room.next()).and_then(|_| held(&b.dir.join(CARRIED)));
             (b.archive.is_none() && b.is_a_steps()).then(open)
         };
         let folders = below.iter().map(folder).collect();
@@ -367,12 +402,11 @@ impl Lower {
     /// Whether each of `folders` is still the one at its path. A step replaces its folder by a rename ([`put_the_parts`]), and a new folder cannot take the inode of one that is held open, so
     /// one that was replaced and made again is seen. `unheld`: the answer for one that could not be held open.
     pub(crate) fn folders_have_stayed(&self, unheld: bool) -> bool {
-        use std::os::unix::fs::MetadataExt as _;
-        let number = |it: std::fs::Metadata| (it.dev(), it.ino());
         (self.all.iter().zip(&*self.folders)).all(|(b, folder)| {
-            let now = || std::fs::metadata(b.dir.join(CARRIED)).ok().map(number);
+            let now = || number_at(&b.dir.join(CARRIED));
+            // (an identity that can't be asked for is no one's)
             let stayed =
-                |open: &std::fs::File| (open.metadata()).is_ok_and(|it| Some(number(it)) == now());
+                |open: &std::fs::File| number(open).is_some_and(|it| Some(it) == now());
             (folder.iter()).all(|it| it.as_ref().map_or(unheld, stayed))
         })
     }
