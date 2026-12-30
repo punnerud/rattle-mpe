@@ -18,20 +18,26 @@ deps_of() {
   esac
 }
 
-# one FOLDER LEVEL CRATE ROOT STEM: STEM.interface, .rtc and .object in FOLDER. The level is baseline, or o3, which
-# leaves STEM.rtb and .rtg there too.
+# one FOLDER LEVEL CRATE ROOT STEM: STEM.interface, .rtc and .object in FOLDER. The level is baseline, or quick (a dev
+# build) or o3, which leave STEM.rtb and .rtg there too. TARGET is another target than x86_64-windows, for same/.
 one() {
-  local dependency options=(--library-crates "$libraries" --crate-name "$3" --target x86_64-windows) deps=() below=()
+  local dependency options=(--library-crates "$libraries" --crate-name "$3" --target "${TARGET:-x86_64-windows}") deps=() below=() exported=()
   for dependency in $(deps_of "$3"); do
     deps+=(--interface "$1/$dependency.interface" --codegen-interface "$1/$dependency.rtc")
     below+=("$1/$dependency.rtb")
+    exported+=("$1/$dependency.rtg")
   done
-  "$rattle" interface "${options[@]}" "${deps[@]}" --output "$1/$5.interface" --codegen-output "$1/$5.rtc" "$4"
+  "$rattle" interface "${options[@]}" ${deps[@]+"${deps[@]}"} --output "$1/$5.interface" --codegen-output "$1/$5.rtc" "$4"
   if [ "$2" = baseline ]; then
-    "$rattle" object "${options[@]}" "${deps[@]}" --baseline --output "$1/$5.object" "$4"
+    "$rattle" object "${options[@]}" ${deps[@]+"${deps[@]}"} --baseline --output "$1/$5.object" "$4"
   else
-    "$rattle" bodies "${options[@]}" "${deps[@]}" --export-output "$1/$5.rtg" --output "$1/$5.rtb" "$4"
-    "$rattle" object "${options[@]}" -O3 --output "$1/$5.object" "$1/$5.rtb" "${below[@]}"
+    "$rattle" bodies "${options[@]}" ${deps[@]+"${deps[@]}"} --export-output "$1/$5.rtg" --output "$1/$5.rtb" "$4"
+    if [ "$2" = quick ]; then
+      # A dev build takes the bodies that the crates below export; core has none below.
+      "$rattle" object "${options[@]}" --output "$1/$5.object" "$1/$5.rtb" ${exported[@]+"${exported[@]}"}
+    else
+      "$rattle" object "${options[@]}" -O3 --output "$1/$5.object" "$1/$5.rtb" ${below[@]+"${below[@]}"}
+    fi
   fi
 }
 

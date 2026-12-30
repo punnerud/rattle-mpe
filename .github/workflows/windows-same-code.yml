@@ -1,0 +1,79 @@
+# EXPERIMENTAL: how much of the code of a program for x86_64-windows is the same as for x86_64-linux, at the levels a
+# verdict compiles at. Nothing about Windows is verified, and no proof runs.
+name: windows-same-code
+
+on:
+  push:
+    branches: [windows-same-code]
+
+permissions:
+  contents: read
+
+env:
+  # As windows-trial.yml's.
+  SEED_RELEASE: stage2-x86_64-linux-2026-12-19
+  SEED: rattle-stage2-x86_64-linux
+  SEED_SHA256: 94eab04dea98b954ae70ff6ef045d3c500146c768eff7264323b5bdd5325187b
+
+jobs:
+  measure:
+    name: measure the objects for both targets (experimental)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The whole compiler, built and kept as windows-trial.yml's `levels` builds and keeps it.
+      - name: The key of the cached compiler
+        id: keys
+        run: |
+          echo "full=windows-trial-full-$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh linker)" >> "$GITHUB_OUTPUT"
+      - name: Restore the compiler
+        id: full
+        uses: actions/cache/restore@v4
+        with:
+          path: kept/full
+          key: ${{ steps.keys.outputs.full }}
+      - name: Free some disk
+        if: steps.full.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h /
+      - name: Rust, as antt/rust-toolchain.toml names it
+        if: steps.full.outputs.cache-hit != 'true'
+        run: |
+          cd antt
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build the whole compiler
+        if: steps.full.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$SEED_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$SEED" --dir "$RUNNER_TEMP"
+          echo "$SEED_SHA256  $RUNNER_TEMP/$SEED" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/$SEED"
+          # From a copy, since the script wants a tree with no rattle/build, and leaves a large one.
+          git worktree add --detach "$RUNNER_TEMP/tree" HEAD
+          "$RUNNER_TEMP/tree/rattle/tools/ci-proofs/build.sh" "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/tools"
+          mkdir -p kept/full
+          cp "$RUNNER_TEMP/tools/rattle" kept/full/
+          "$RUNNER_TEMP/tree/rattle/tools/windows-trial/linker.sh" kept/full
+      - name: Save the compiler
+        if: always() && steps.full.outputs.cache-hit != 'true' && hashFiles('kept/full/link_windows') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: kept/full
+          key: ${{ steps.keys.outputs.full }}
+      - name: Measure, as dev builds (Quick) and at O3
+        run: |
+          chmod +x kept/full/rattle
+          rattle/tools/windows-trial/same/build.sh kept/full/rattle "$RUNNER_TEMP/same"
+          cat "$RUNNER_TEMP/same/measured.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-same-code-measured
+          path: ${{ runner.temp }}/same/measured.md
