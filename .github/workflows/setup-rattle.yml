@@ -25,10 +25,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - run: git config --global core.autocrlf false
+      - run: git config --global core.autocrlf false && git config --global core.protectNTFS false  # the tree has a con.rs
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: rattle/tools/setup-rattle  # the tree has a con.rs, which git refuses to write on Windows
+          sparse-checkout: rattle/tools/setup-rattle
       - &project
         shell: bash
         run: cp -R rattle/tools/setup-rattle/test proj
@@ -50,10 +50,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - run: git config --global core.autocrlf false
+      - run: git config --global core.autocrlf false && git config --global core.protectNTFS false  # the tree has a con.rs
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: rattle/tools/setup-rattle  # the tree has a con.rs, which git refuses to write on Windows
+          sparse-checkout: rattle/tools/setup-rattle
       - *project
       - *setup
       - shell: bash
@@ -68,10 +68,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - run: git config --global core.autocrlf false
+      - run: git config --global core.autocrlf false && git config --global core.protectNTFS false  # the tree has a con.rs
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: rattle/tools/setup-rattle  # the tree has a con.rs, which git refuses to write on Windows
+          sparse-checkout: rattle/tools/setup-rattle
       - *project
       - shell: bash
         run: perl -pi -e 's/next\(41\)/next(40)/' proj/app/src/main.rt
@@ -91,7 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: rattle/tools/setup-rattle  # the tree has a con.rs, which git refuses to write on Windows
+          sparse-checkout: rattle/tools/setup-rattle
       - *project
       - &macsetup
         uses: ./rattle/tools/setup-rattle
@@ -113,7 +113,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: rattle/tools/setup-rattle  # the tree has a con.rs, which git refuses to write on Windows
+          sparse-checkout: rattle/tools/setup-rattle
       - *project
       - *macsetup
       - shell: bash

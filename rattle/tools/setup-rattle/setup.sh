@@ -53,12 +53,21 @@ while read -r tag asset wanted; do
   case $asset in
     *.tar.gz)
       if [ $system = macos-arm64 ]; then
-        mkdir -p "$home/lib" && tar -xzf "$file" -C "$home/lib"
+        mkdir -p "$home/lib"
+        tar -xzf "$file" -C "$home/lib"
       else
         tar -xzf "$file" -C "$home" --strip-components 1
       fi ;;
-    *.zip) unzip -q "$file" -d "$home/zip" && mv "$home"/zip/*/* "$home/" ;;
-    *) mkdir -p "$home/bin" && cp "$file" "$home/bin/rattle" && chmod 755 "$home/bin/rattle" ;;
+    *.zip)
+      # Windows' own tar reads a zip; its bash has no unzip.
+      mkdir "$home/zip"
+      "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$file")" -C "$(cygpath -w "$home/zip")"
+      mv "$home"/zip/*/* "$home/"
+      [ -f "$home/rattle.exe" ] || die "$asset isn't laid out as expected" ;;
+    *)
+      mkdir -p "$home/bin"
+      cp "$file" "$home/bin/rattle"
+      chmod 755 "$home/bin/rattle" ;;
   esac
 done < <(rows)
 
