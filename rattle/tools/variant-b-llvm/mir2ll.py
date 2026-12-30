@@ -555,6 +555,10 @@ class Module:
                 flush()
                 tys.append("ptr")
                 elems.append("ptr %s" % ptrs[i])
+                if self.target.pointer_bytes < 8:
+                    # The pointer's place in memory is 8 bytes: the rest of it is zero.
+                    tys.append("i32")
+                    elems.append("i32 0")
                 i += 8
             else:
                 run.append(buf[i])
@@ -879,6 +883,10 @@ class Fn:
             b = self.tmp()
             self.emit_line("%s = load i8, ptr %s, align %d" % (b, ptr, align))
             self.emit_line("%s = trunc i8 %s to i1" % (v, b))
+        elif t == "ptr" and self.m.target.pointer_bytes < 8:
+            word = self.tmp()
+            self.emit_line("%s = load i64, ptr %s, align %d" % (word, ptr, align))
+            self.emit_line("%s = inttoptr i64 %s to ptr" % (v, word))
         else:
             self.emit_line("%s = load %s, ptr %s, align %d" % (v, t, ptr, align))
         return v
@@ -891,6 +899,10 @@ class Fn:
             b = self.tmp()
             self.emit_line("%s = zext i1 %s to i8" % (b, val))
             self.emit_line("store i8 %s, ptr %s, align %d" % (b, ptr, align))
+        elif t == "ptr" and self.m.target.pointer_bytes < 8:
+            word = self.tmp()
+            self.emit_line("%s = ptrtoint ptr %s to i64" % (word, val))
+            self.emit_line("store i64 %s, ptr %s, align %d" % (word, ptr, align))
         else:
             self.emit_line("store %s %s, ptr %s, align %d" % (t, val, ptr, align))
 

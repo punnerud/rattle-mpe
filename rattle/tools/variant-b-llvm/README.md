@@ -91,7 +91,38 @@ MIR has), and a generic argument from a table anywhere but as the called method'
 
 With this, the 12 programs and `deep_part` (which the ladder lists as not runnable) built for arm64 macOS on an M3 Pro
 with the compiler `dev6dd348666720a`, and all 13 gave their expected status and output. On riscv64 they compile to
-objects here; they haven't run there yet.
+objects here; they haven't run there yet. Of the other five programs that didn't build in that run, all about deep types, `deep`, `too_deep` and
+`too_nested` now pass in the same way, and `tables_fit` and `tables_overflow` don't build within 150 seconds.
+
+## 32-bit RISC-V without an operating system (experimental, not verified)
+
+A first step towards the ESP32 parts with RISC-V cores, which are RV32IMC or RV32IMAC. [`tests/riscv32/sum`](tests/riscv32/sum/src/main.rt)
+is a checksum over a slice that uses `core` alone and no heap, with the contract `result < 65521`.
+[`riscv32-test.sh`](riscv32-test.sh) makes it into an `rv32imc` object with the `ilp32` ABI, links it with a C `main`
+and nothing else ([`tests/riscv32/main.c`](tests/riscv32/main.c)), and runs it under `qemu-riscv32`:
+
+```sh
+./libmir.sh WORK && ./riscv32-test.sh WORK
+```
+
+`rattle-prove --prove-only` accepted the source's contract, for the x86-64 Linux MIR that `mir2ll.py` reads, on
+30 December 2026 with the development compiler `dev6dd348666720a` (GitHub's job doesn't prove it):
+
+```sh
+../prove/rattle-prove --target x86_64-linux --prove-only sum=tests/riscv32/sum,core
+```
+
+**`usize` stays 64 bits over 32-bit addresses.** MIR has only that layout, so lengths and indices are computed in two
+registers. A pointer's place in memory is 8 bytes, and LLVM's pointer is 4: `mir2ll.py` writes it zero-extended and
+reads the 8 bytes, and in a static it puts 4 zero bytes after it. That was a small change for scalar loads, stores and
+statics. Atomics, vectors and copies of memory that hold pointers weren't looked at on this target.
+
+The export `rattle_checksum` is 246 bytes of code, with `checksum` inlined into it, and needs `memset` from outside.
+
+Not there: a contract about the code that runs (the contract is the source's, and no theorem covers MIR to LLVM IR,
+LLVM or the linker), a runtime (so no heap, no printing, and a fault would need `rattle_rt_overflow` and others), a
+real ESP32 (no startup code, linker script or flashing), and a `usize` of 32 bits, which would change MIR, the layouts
+and the proofs.
 
 ## Answers in short
 

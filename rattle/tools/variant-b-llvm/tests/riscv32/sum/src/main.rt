@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+//! variant B test: a checksum over a slice, with `core` only and no heap, for a 32-bit RISC-V without an
+//! operating system (tests/riscv32/main.c calls it). `--prove` accepts the contract of `checksum`.
+#![dialect(Rust)]
+
+/// An Adler-like checksum: two sums modulo 65521.
+fn checksum(data: &[u8]) -> u32
+    ensures { result < 65521 }
+{
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for &byte in data {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (a ^ b) % 65521
+}
+
+/// What C calls: the checksum of the first `length` of 256 bytes made from `seed`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rattle_checksum(seed: u32, length: u32) -> u32 {
+    let mut data = [0u8; 256];
+    let mut x = seed;
+    for byte in &mut data {
+        x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+        *byte = (x >> 24) as u8;
+    }
+    let n = if length < 256 { length as usize } else { 256 };
+    checksum(&data[..n])
+}
+
+fn main() -> u8 {
+    0
+}

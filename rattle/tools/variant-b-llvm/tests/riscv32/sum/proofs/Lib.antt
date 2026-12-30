@@ -1,0 +1,2 @@
+-- The default tactic tries each goal.
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

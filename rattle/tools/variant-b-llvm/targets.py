@@ -9,13 +9,16 @@ import sys
 
 
 class Target:
-    def __init__(self, triple, sys_c, cpu=None, cflags=(), extend_i32="", calls="x86_64"):
+    def __init__(self, triple, sys_c, cpu=None, cflags=(), extend_i32="", calls="x86_64", pointer_bytes=8):
         self.triple = triple
         self.sys_c = sys_c            # the file in rt/ that answers rattle_os_syscall, or None
         self.cpu = cpu                # target-cpu of every function, or None
         self.cflags = list(cflags)    # for clang, beside -target and -O
         self.extend_i32 = extend_i32  # how a 32-bit integer crosses the C ABI, if it has to be extended
         self.calls = calls            # whose system call numbers the runtime takes
+        # How many bytes LLVM's pointer is. MIR's is always 8, and so is every pointer's place in memory:
+        # where LLVM's is 4, mir2ll.py writes it zero-extended (usize stays 64 bits).
+        self.pointer_bytes = pointer_bytes
 
     def extension(self, llvm_type, signed):
         """The attribute of a scalar that crosses the C ABI."""
@@ -33,6 +36,9 @@ TARGETS = {
                           ("-march=armv8.1-a", "-mno-outline-atomics")),
     "linux-riscv64": Target("riscv64-unknown-linux-gnu", "sys_linux_riscv64.c", None,
                             ("-march=rv64gc", "-mabi=lp64d", "-mcmodel=medany", "-fno-pie"), "signext", "riscv64"),
+    # No operating system and no runtime: functions that need neither, called from C (tests/riscv32).
+    "bare-riscv32": Target("riscv32-unknown-none-elf", None, None,
+                           ("-march=rv32imc", "-mabi=ilp32", "-ffreestanding"), calls=None, pointer_bytes=4),
     "windows-x86_64": Target("x86_64-pc-windows-msvc", "sys_windows.c", "x86-64"),
     "windows-arm64": Target("aarch64-pc-windows-msvc", "sys_windows.c", "generic"),
 }

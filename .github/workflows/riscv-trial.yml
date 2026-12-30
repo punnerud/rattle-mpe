@@ -77,3 +77,37 @@ jobs:
             ${{ runner.temp }}/ladder/results.tsv
             ${{ runner.temp }}/ladder/shard-*/**/build.log
           if-no-files-found: warn
+
+  # The first step to the ESP32's cores: one function of `core` alone as rv32imc code with the ilp32 ABI.
+  riscv32:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the compiler and check its sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --dir "$RUNNER_TEMP/bin"
+          echo "$SHA256  $RUNNER_TEMP/bin/$ASSET" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bin/$ASSET"
+          echo "COMPILER=$RUNNER_TEMP/bin/$ASSET" >> "$GITHUB_ENV"
+      - name: LLVM, lld and qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 lld-20 qemu-user
+          echo "LLVM=/usr/lib/llvm-20/bin" >> "$GITHUB_ENV"
+          qemu-riscv32 --version
+      - name: A checksum with a contract, linked with a C main, under qemu-riscv32
+        run: |
+          rattle/tools/variant-b-llvm/libmir.sh "$RUNNER_TEMP/work"
+          rattle/tools/variant-b-llvm/riscv32-test.sh "$RUNNER_TEMP/work" | tee "$RUNNER_TEMP/riscv32.txt"
+          {
+            echo "riscv32 (experimental, not verified)"
+            echo '```'
+            cat "$RUNNER_TEMP/riscv32.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
