@@ -1,72 +1,23 @@
-# EXPERIMENTAL: the job `itself` of linux-arm64-trial.yml again, with the compiler that run 52757945543 built and with
-# rattle/third_party beside the sources, whose links point there.
-name: linux-arm64-self
+# EXPERIMENTAL: installs the published ARM64 Linux release as its page says, builds a program, and removes it again.
+name: linux-arm64-release
 on:
   push:
     branches: [linux-arm64-self]
 permissions:
   contents: read
-  actions: read
 jobs:
-  itself:
-    name: the compiler on arm64 compiles itself (experimental)
+  install:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          path: sources
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-arm64-trial-compiler
-          run-id: 52757945543
-          github-token: ${{ github.token }}
-      - name: Unpack
-        run: |
-          mkdir cross tree
-          tar -xzf native.tar.gz -C cross
-          tar -xzf tree.tar.gz -C tree
-          cp -r sources/rattle/third_party tree/
-      - name: Compile the standard library, the compiler and the linker
-        run: |
+      - run: |
           set -euo pipefail
-          chmod +x cross/rattle-compiler cross/rattle-link
-          start=$(date +%s)
-          RATTLE=$PWD/cross/rattle-compiler LINK=$PWD/cross/rattle-link python3 -I tree/tools/linux-arm64-trial/native.py tree native
-          echo "all of it: $(($(date +%s) - start)) s on $(nproc) processors"
-      - name: The same bytes as the x86-64 compiler wrote
-        run: |
-          diff cross/objects.sum native/objects.sum
-          cmp cross/rattle-compiler native/rattle-compiler
-          cmp cross/rattle-link native/rattle-link
-          echo "$(wc -l < native/objects.sum) objects and both programs are the same"
-      - name: Time the standard library and hello
-        run: |
-          set -euo pipefail
-          cd tree
-          start=$(date +%s.%N)
-          for library in core os access global alloc heap std; do
-            deps=
-            case $library in
-              os | global) below=core ;;
-              access) below="core os" ;;
-              alloc) below="core global" ;;
-              heap) below="core os access" ;;
-              std) below="core os access global alloc heap" ;;
-              *) below= ;;
-            esac
-            for d in $below; do deps="$deps --interface ../$d.interface --codegen-interface ../$d.rtc"; done
-            common="--library-crates core,os,access,global,alloc,heap,std --crate-name $library --target aarch64-linux --threads $(nproc) $deps"
-            ../cross/rattle-compiler interface $common --output ../$library.interface --codegen-output ../$library.rtc library/$library/src/lib.rt
-            ../cross/rattle-compiler object $common --baseline --output ../$library.object library/$library/src/lib.rt
-          done
-          echo "std: $(echo "$(date +%s.%N) - $start" | bc) s"
-          cd ..
-          mkdir unpacked && cp cross/rattle-compiler cross/rattle-link unpacked/
-          mkdir -p hello/bin hello/libexec && cp tree/tools/linux-arm64-trial/dist/rattle hello/bin/ && mv unpacked/* hello/libexec/
-          cp -R cross/lib hello/lib && echo experimental > hello/VERSION
-          echo 'fn main() -> u8 { println!("hello"); 0 }' > hello.rt
-          /usr/bin/time -f "hello: %e s, %M KB" hello/bin/rattle build hello.rt -o hello.out
-          ./hello.out
-
+          curl -fsSLO https://github.com/punnerud/rattle-mpe/releases/download/linux-arm64-2026-12-30/install-linux-arm64
+          sh install-linux-arm64
+          export PATH="$HOME/.local/bin:$PATH"
+          echo 'fn main() -> u8 { println!("Hello, world!"); 0 }' > hello.rt
+          rattle build hello.rt -o hello
+          [ "$(./hello)" = "Hello, world!" ]
+          sh install-linux-arm64 --uninstall
+          [ ! -e "$HOME/.local/bin/rattle" ]
+          echo "installed from the release, built, ran and removed"
