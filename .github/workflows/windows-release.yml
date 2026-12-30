@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: Install
         run: |
-          Invoke-WebRequest -UseBasicParsing https://github.com/punnerud/rattle-mpe/releases/download/windows-x64-2026-12-30/install.ps1 -OutFile install.ps1
+          Invoke-WebRequest -UseBasicParsing https://github.com/punnerud/rattle-mpe/releases/download/windows-x64-2026-12-30-2/install.ps1 -OutFile install.ps1
           powershell -ExecutionPolicy RemoteSigned -File install.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: The first program, with the PATH of a new terminal
