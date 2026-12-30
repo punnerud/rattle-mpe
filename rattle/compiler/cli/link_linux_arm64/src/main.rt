@@ -1,0 +1,54 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `link_linux_arm64`: the one step `link --unproved --target aarch64-linux`, which writes a static ELF
+//! executable for arm64 Linux from the objects of the program and its libraries.
+//! **Experimental: nothing about arm64 Linux is verified.**
+
+#![targets("x86_64-linux", "aarch64-macos")]
+
+use cli::arguments::{Arguments, Step};
+use cli::{disk, steps, stored};
+use link::Rope;
+use pool::Pool;
+use resolve::BuildTarget;
+use std::process::ExitCode;
+
+#[unconfined]
+fn main() -> ExitCode {
+    let Ok(arguments) = std::env::try_args() else {
+        return cli::finish(Err(String::from("error: can't read the arguments as UTF-8")));
+    };
+    let words: Vec<String> = arguments.skip(1).collect();
+    cli::finish(run(&words))
+}
+
+#[unconfined]
+fn run(words: &[String]) -> Result<(), String> {
+    let arguments = Arguments::parse(words)?;
+    if !matches!(arguments.target, BuildTarget::Arm64Linux)
+        || !matches!(arguments.step, Step::Link)
+        || arguments.image.is_some()
+    {
+        return Err(String::from("error: this program does one step, `link --unproved --target aarch64-linux`"));
+    }
+    disk::remove_old_output(arguments.output)?;
+    link_program(&arguments, &Pool::new(arguments.threads.unwrap_or(1)))
+}
+
+#[unconfined]
+fn link_program(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+    let (versions, inputs) = steps::open_objects(arguments, pool)?;
+    steps::check_versions(&versions)?;
+    let objects = stored::load_whole(inputs, pool)?;
+
+    let (limits, config) = (arguments.limits, arguments.runtime());
+    let program = linux_arm64::link_linux_arm64(objects, arguments.crate_name, limits, config, pool)
+        .map_err(|error| match error {
+            linux_arm64::program::Error::Build(error) => steps::link_error(arguments, &error),
+            linux_arm64::program::Error::Runtime => {
+                String::from("error: the runtime has a system call that can't be rewritten for arm64 Linux")
+            }
+        })?;
+    disk::write_executable(arguments.output, &Rope::from_vec(program))
+}

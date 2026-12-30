@@ -1,0 +1,16 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Linking a program for arm64 Linux. **Experimental: nothing about arm64 Linux is verified.**
+//!
+//! aarch64-linux is Linux's part and arm64's part together. The runtime is Linux's own (runtime/src), which
+//! the A64 `assembler` turns into arm64 code, and the file is the ELF linker's. Only what belongs to the pair
+//! is here: the system call (`calls.rt`) and two fields of the ELF file (`program.rt`).
+//! No proved crate may depend on this one (`proved = False`), and no program with a verdict reaches it.
+
+#![targets("x86_64-linux", "aarch64-macos")]
+
+pub mod calls;
+pub mod program;
+
+pub use program::link_linux_arm64;

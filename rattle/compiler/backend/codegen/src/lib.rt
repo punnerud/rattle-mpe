@@ -65,6 +65,10 @@ pub use program::{
 };
 pub use recipe::{define_recipe, define_tables, is_scope};
 pub use fills::check_none;
+// For `compiler/backend/windows` and `compiler/backend/linux_arm64`, which have no theorem.
+pub use fills::{check_short as check_short_fills, holders as pointer_holders, unproved as unproved_fills};
+pub use program::{byte_routines, declare_main};
+pub use system_calls::in_objects as system_calls_of;
 pub use only_called::check_only_called;
 pub use system_calls::{check_covered, has_no_input_static};
 pub use separate::{Context, Definitions, Series, compile, declare, own_declarations};

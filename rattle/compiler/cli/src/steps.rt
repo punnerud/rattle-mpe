@@ -947,7 +947,7 @@ fn read_objects(
 }
 
 #[unconfined]
-fn open_objects(
+pub fn open_objects(
     arguments: &Arguments<'_>,
     pool: &Pool,
 ) -> Result<(Vec<Versions>, Vec<Input>), String> {

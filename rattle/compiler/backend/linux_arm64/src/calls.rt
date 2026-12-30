@@ -1,0 +1,218 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Linux's system calls on arm64, in the code that the A64 `assembler` made of Linux's x86-64 runtime.
+//! **Experimental.**
+//!
+//! That runtime says `mov rax, NUMBER; syscall`, which the assembler turns into a `movz` of x6 (rax) and a
+//! trap. Each trap becomes a branch to a few words at the end of the routine, which keep what x86-64's
+//! `syscall` keeps and use arm64 Linux's convention: the number in x8, the arguments in x0 to x5 (the fourth
+//! comes from x7, which is r10), and the result in x0, from where it goes to x6. x86 code may use rdi (x0)
+//! again after a call, so x0 is put back. x17 is the assembler's own temporary.
+
+use object::{Code, Contents, Definition, Object};
+
+/// `brk #0x5C`: the assembler's `syscall`.
+const TRAP: u32 = 0xD420_0B80;
+
+/// `movz x6, #0` and its fields that don't hold the number.
+const MOVZ_X6: u32 = 0xD280_0006;
+const MOVZ_W6: u32 = 0x5280_0006;
+const NUMBER_BITS: u32 = 0x001F_FFE0;
+
+const MOVZ_X8: u32 = 0xD280_0008;
+/// `mov x3, x7`
+const FOURTH: u32 = 0xAA07_03E3;
+/// `mov x17, x0`
+const KEEP_X0: u32 = 0xAA00_03F1;
+/// `svc #0`
+const SVC: u32 = 0xD400_0001;
+/// `mov x6, x0`
+const RESULT: u32 = 0xAA00_03E6;
+/// `mov x0, x17`
+const RESTORE_X0: u32 = 0xAA11_03E0;
+/// `movn x6, #37`: -38, which is `ENOSYS`.
+const NO_SUCH_CALL: u32 = 0x9280_04A6;
+const B: u32 = 0x1400_0000;
+
+/// arm64's number (the generic table's) of the call that has this number on x86-64. arm64 has no `open`,
+/// `stat`, `pipe`, `dup2`, `fork` or their kin: those give `ENOSYS` until std calls the newer ones.
+pub fn number(x86: u32) -> Option<u32> {
+    Some(match x86 {
+        0 => 63, // read
+        1 => 64, // write
+        3 => 57, // close
+        5 => 80, // fstat
+        8 => 62, // lseek
+        9 => 222, // mmap
+        11 => 215, // munmap
+        13 => 134, // rt_sigaction
+        14 => 135, // rt_sigprocmask
+        17 => 67, // pread64
+        18 => 68, // pwrite64
+        24 => 124, // sched_yield
+        25 => 216, // mremap
+        28 => 233, // madvise
+        32 => 23, // dup
+        35 => 101, // nanosleep
+        39 => 172, // getpid
+        40 => 71, // sendfile
+        41 => 198, // socket
+        42 => 203, // connect
+        43 => 202, // accept
+        44 => 206, // sendto
+        45 => 207, // recvfrom
+        48 => 210, // shutdown
+        49 => 200, // bind
+        50 => 201, // listen
+        51 => 204, // getsockname
+        52 => 205, // getpeername
+        53 => 199, // socketpair
+        56 => 220, // clone
+        60 => 93, // exit
+        63 => 160, // uname
+        74 => 82, // fsync
+        75 => 83, // fdatasync
+        76 => 45, // truncate
+        77 => 46, // ftruncate
+        79 => 17, // getcwd
+        80 => 49, // chdir
+        81 => 50, // fchdir
+        91 => 52, // fchmod
+        93 => 55, // fchown
+        95 => 166, // umask
+        96 => 169, // gettimeofday
+        97 => 163, // getrlimit
+        98 => 165, // getrusage
+        99 => 179, // sysinfo
+        100 => 153, // times
+        102 => 174, // getuid
+        104 => 176, // getgid
+        107 => 175, // geteuid
+        108 => 177, // getegid
+        110 => 173, // getppid
+        112 => 157, // setsid
+        162 => 81, // sync
+        186 => 178, // gettid
+        202 => 98, // futex
+        204 => 123, // sched_getaffinity
+        217 => 61, // getdents64
+        228 => 113, // clock_gettime
+        229 => 114, // clock_getres
+        231 => 94, // exit_group
+        233 => 21, // epoll_ctl
+        257 => 56, // openat
+        258 => 34, // mkdirat
+        259 => 33, // mknodat
+        260 => 54, // fchownat
+        262 => 79, // newfstatat
+        263 => 35, // unlinkat
+        265 => 37, // linkat
+        266 => 36, // symlinkat
+        267 => 78, // readlinkat
+        268 => 53, // fchmodat
+        269 => 48, // faccessat
+        275 => 76, // splice
+        276 => 77, // tee
+        280 => 88, // utimensat
+        285 => 47, // fallocate
+        288 => 242, // accept4
+        290 => 19, // eventfd2
+        291 => 20, // epoll_create1
+        292 => 24, // dup3
+        293 => 59, // pipe2
+        316 => 276, // renameat2
+        318 => 278, // getrandom
+        319 => 279, // memfd_create
+        326 => 285, // copy_file_range
+        328 => 287, // pwritev2
+        332 => 291, // statx
+        // The calls added since Linux 5.1 have one number everywhere.
+        424..=500 => x86,
+        _ => return None,
+    })
+}
+
+fn word_at(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn set_word(bytes: &mut [u8], at: usize, word: u32) {
+    let [a, b, c, d] = word.to_le_bytes();
+    bytes[at] = a;
+    bytes[at + 1] = b;
+    bytes[at + 2] = c;
+    bytes[at + 3] = d;
+}
+
+fn add_word(bytes: &mut Vec<u8>, word: u32) {
+    bytes.extend_from_slice(&word.to_le_bytes());
+}
+
+/// `b` from the word at byte `from` to byte `to`.
+fn branch(from: usize, to: usize) -> u32 {
+    B | ((to as i64 - from as i64) / 4) as u32 & 0x03FF_FFFF
+}
+
+/// The routine with arm64 Linux's system calls, or `None` if a trap doesn't follow the number that it is for.
+pub fn with_calls(code: &Code) -> Result<Option<Code>, ()> {
+    let mut bytes = code.bytes().to_vec();
+    let length = bytes.len();
+    let mut changed = false;
+    let mut at = 0;
+    while at + 4 <= length {
+        if word_at(&bytes, at) == TRAP {
+            if at < 4 {
+                return Err(());
+            }
+            let before = word_at(&bytes, at - 4);
+            let kind = before & !NUMBER_BITS;
+            if kind != MOVZ_X6 && kind != MOVZ_W6 {
+                return Err(());
+            }
+            while bytes.len() % 4 != 0 {
+                bytes.push(0);
+            }
+            let words = bytes.len();
+            set_word(&mut bytes, at, branch(at, words));
+            match number((before & NUMBER_BITS) >> 5) {
+                Some(arm) => {
+                    add_word(&mut bytes, MOVZ_X8 | arm << 5);
+                    add_word(&mut bytes, FOURTH);
+                    add_word(&mut bytes, KEEP_X0);
+                    add_word(&mut bytes, SVC);
+                    add_word(&mut bytes, RESULT);
+                    add_word(&mut bytes, RESTORE_X0);
+                }
+                None => add_word(&mut bytes, NO_SUCH_CALL),
+            }
+            let back = branch(bytes.len(), at + 4);
+            add_word(&mut bytes, back);
+            changed = true;
+        }
+        at += 4;
+    }
+    if !changed {
+        return Ok(None);
+    }
+    Ok(Some(Code::new(bytes, code.relocations().to_vec())))
+}
+
+/// The runtime's object with arm64 Linux's system calls in all of its code.
+pub fn in_object(object: Object) -> Result<Object, ()> {
+    let imports = object.imports().to_vec();
+    let mut definitions: Vec<Definition> = Vec::new();
+    for batch in object.batches() {
+        for definition in batch.definitions() {
+            let changed = match definition.contents() {
+                Contents::Code(code) => with_calls(code)?,
+                _ => None,
+            };
+            definitions.push(match changed {
+                Some(code) => Definition::new(definition.declaration().clone(), Contents::Code(code)),
+                None => definition.clone(),
+            });
+        }
+    }
+    Ok(Object::new(definitions, imports))
+}

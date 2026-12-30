@@ -1,0 +1,22 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+
+# Experimental: nothing in this crate is proved or verified, and no proved crate or program may use it.
+rattle_library(
+    name = "linux_arm64",
+    proved = False,
+    deps = [
+        "//compiler/backend/abi/tables",
+        "//compiler/backend/codegen",
+        "//compiler/backend/link",
+        "//compiler/backend/object",
+        "//compiler/backend/runtime",
+        "//compiler/base",
+        "//compiler/limits",
+        "//compiler/pool",
+        "//compiler/pool/parallel",
+        "//library/std",
+    ],
+)

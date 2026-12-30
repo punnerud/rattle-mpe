@@ -1,0 +1,20 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_binary")
+
+# Experimental: the one step `link --unproved --target aarch64-linux`. Nothing about arm64 Linux is verified.
+rattle_binary(
+    name = "link_linux_arm64",
+    cc_deps = [],
+    proved = False,
+    deps = [
+        "//compiler/backend/link/versions:link_versions",
+        "//compiler/backend/linux_arm64",
+        "//compiler/cli",
+        "//compiler/pool",
+        "//compiler/pool/parallel",
+        "//compiler/resolve",
+        "//library/std",
+    ],
+)
