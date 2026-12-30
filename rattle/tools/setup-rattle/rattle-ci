@@ -1,0 +1,80 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# rattle-ci [--prove] INPUT OUTPUT: builds INPUT (a .rt file or a .crates file) with the release that setup-rattle
+# installed, keeping what the release can reuse in $RATTLE_CI_RESULTS, and copies the program to OUTPUT.
+set -euo pipefail
+die() { echo "rattle-ci: $*" >&2; exit 2; }
+prove=
+[ "${1:-}" != --prove ] || { prove=1; shift; }
+[ $# = 2 ] || die "usage: rattle-ci [--prove] INPUT OUTPUT"
+input=$1 output=$2
+[ -f "$input" ] || die "no file $input"
+system=${RATTLE_CI_SYSTEM:?setup-rattle has not run} home=$RATTLE_CI_HOME results=$RATTLE_CI_RESULTS
+[ $system != windows-x64 ] || { results=$(cygpath -u "$results"); case $output in *.exe) ;; *) output=$output.exe ;; esac; }
+name=$(basename "$output")
+mkdir -p "$(dirname "$output")"
+[ -z "$prove" ] || case $system in linux-x64 | macos-arm64) ;; *) die "the release for $system can't prove" ;; esac
+
+# The released tools decide by content what to do again, with two gaps (README.md): a file that a source includes
+# (include_str!) or a `#[path]` leads to isn't in every key, and a Mac's store doesn't look into a linked folder. So
+# where a crate's folder has either, what was kept is dropped unless every file in those folders is as it was.
+folders() {
+  local base name root rest
+  if [[ $input == *.crates ]]; then
+    base=$(cd "$(dirname "$input")" && pwd)
+    while read -r name root rest || [ -n "${name:-}" ]; do
+      case $name in '' | '#'*) continue ;; esac
+      case $root in *:*) continue ;; /*) ;; *) root=$base/$root ;; esac
+      if [ -d "$root" ]; then echo "$root"; else dirname "$root"; fi
+    done < "$input"
+  else
+    (cd "$(dirname "$input")" && pwd)
+  fi
+}
+digest() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+stamp() {
+  local folder risky=
+  while read -r folder; do
+    [ -d "$folder" ] || continue
+    if [ -n "$(find "$folder" -type l -exec test -d {} \; -print)" ] ||
+      find -L "$folder" -type f \( -name '*.rt' -o -name '*.rs' \) -exec grep -qE 'include_str|(^|[^A-Za-z0-9_.])path[[:space:]]*=[[:space:]]*"' {} \; -print | grep -q .; then
+      risky=1
+    fi
+  done < <(folders)
+  if [ -z "$risky" ]; then echo none; return; fi
+  while read -r folder; do
+    (cd "$folder" && find -L . -type f ! -path './.git/*' | LC_ALL=C sort | while read -r file; do digest "$file"; done)
+  done < <(folders) | digest | cut -c 1-64
+}
+# A folder for each input, so that two programs of one name don't share what is kept.
+build=$results/build/$(printf '%s' "$input" | digest | cut -c 1-12)
+mkdir -p "$build"
+now=$(stamp)
+if [ "$(cat "$build/$name.stamp" 2> /dev/null || echo "$now")" != "$now" ]; then
+  echo "rattle-ci: an included or linked file may have changed: building without what was kept"
+  rm -rf "${build:?}/$name" "${build:?}/$name.proofs" "${build:?}/$name.build" "${results:?}/store"
+fi
+echo "$now" > "$build/$name.stamp"
+
+start=$SECONDS
+case $system in
+  linux-x64)
+    rattle-linux "$input" ${prove:+--prove} -o "$build/$name" ;;
+  linux-arm64)
+    rattle build "$input" -o "$build/$name" ;;
+  windows-x64)
+    rattle build "$input" -o "$build/$name" ;;
+  macos-arm64)
+    crates=$input
+    if [[ $input != *.crates ]]; then
+      crates=$build/$name.crates
+      echo "app $(cd "$(dirname "$input")" && pwd)/$(basename "$input") std" > "$crates"
+    fi
+    brew_bash=$(brew --prefix)/bin/bash
+    PATH="$(dirname "$brew_bash"):$PATH" RATTLE_BIN="$home/bin/rattle" "$brew_bash" \
+      "$home/src/rattle/tools/rattle-mac/build.sh" "$crates" -o "$build/$name" --store "$results/store" \
+      --lib "$home/lib/rattle-lib-aarch64-macos" ${prove:+--prove} ||
+      { [ -z "$prove" ] || tail -40 "$build/$name.build/prove.log" >&2; exit 1; } ;;
+esac
+cp "$build/$name" "$output"
+echo "rattle-ci: built $output in $((SECONDS - start)) s"

@@ -1,0 +1,2 @@
+//! A crate given by its root file, whose answer is in a file that it includes.
+fn main() -> u8 { if include_str!("word.txt") == "one" { 1 } else { 2 } }

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Set up Rattle MPE
+description: Installs a released Rattle MPE, puts it in the PATH, and keeps what it can reuse between runs. See README.md.
+
+inputs:
+  version:
+    description: 'the release to install (releases.txt)'
+    default: '2026.12.30'  # the newest
+  prove:
+    description: '"true" if the job proves (rattle-ci --prove). Only x86-64 Linux and ARM64 macOS can'
+    default: 'false'
+  cache:
+    description: '"false" keeps nothing between runs: every download, build and proof is new'
+    default: 'true'
+  directory:
+    description: 'the folder of the project, whose sources name the cache of results'
+    default: '.'
+  cache-name:
+    description: 'jobs with the same name share the cache of results; change it to start over'
+    default: ${{ github.job }}
+
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        PROVE: ${{ inputs.prove }}
+      run: bash "${GITHUB_ACTION_PATH//\\//}/setup.sh" plan
+    - if: inputs.cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/rattle-download
+        key: rattle-package-${{ inputs.version }}-${{ steps.plan.outputs.system }}-prove-${{ inputs.prove }}
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        PROVE: ${{ inputs.prove }}
+      run: bash "${GITHUB_ACTION_PATH//\\//}/setup.sh" install
+    # Only where the released tools reuse something: proofs on x86-64 Linux, and on a Mac the built crates and proofs.
+    - if: inputs.cache == 'true' && steps.plan.outputs.reuses == 'yes'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/rattle-results
+        key: rattle-results-${{ inputs.version }}-${{ steps.plan.outputs.system }}-prove-${{ inputs.prove }}-${{ inputs.cache-name }}-${{ hashFiles(format('{0}/**/*.rt', inputs.directory), format('{0}/**/*.rs', inputs.directory), format('{0}/**/*.antt', inputs.directory), format('{0}/**/*.crates', inputs.directory), format('{0}/**/BUILD.bazel', inputs.directory)) }}
+        restore-keys: |
+          rattle-results-${{ inputs.version }}-${{ steps.plan.outputs.system }}-prove-${{ inputs.prove }}-${{ inputs.cache-name }}-

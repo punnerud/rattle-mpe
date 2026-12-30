@@ -1,0 +1,10 @@
+# The releases that setup-rattle installs: VERSION SYSTEM TAG ASSET SHA256. A download is refused unless it has the sum
+# written here. The row "source" names the commit that a Mac's build scripts and library sources are fetched from; git
+# checks that by the commit's own hash. The newest version is the action's default (action.yml).
+2026.12.30 linux-x64   linux-2026-12-30                       rattle-mpe-2026.12.30-x86_64-linux.tar.gz        56e9707b3c9362254e207e16f07416f72ea30cd24a030f3bd719f44fb314254e
+2026.12.30 linux-x64   linux-2026-12-30                       rattle-mpe-proofs-2026.12.30-x86_64-linux.tar.gz 2ed6c1c797e034b3f90400bb8f684bbe119576b46f5127fe4e248a950d77a6ac
+2026.12.30 linux-arm64 linux-arm64-2026-12-30                 rattle-linux-arm64-experimental.tar.gz           2785697532aefb9d72953b03f1ee1194e83d95aad133d4966fd86b8ae1d36f44
+2026.12.30 windows-x64 windows-x64-2026-12-30                 rattle-windows-x64-experimental.zip              835d70074147f66c009aabce73906b3d792e46ce2f45f7356b0d76c772e34422
+2026.12.30 macos-arm64 rattle-native-aarch64-macos-2026-12-30 rattle-aarch64-macos                             274b46b2d893382dedff5abef9397cde5f6ad26276fe2449c755410e29572f64
+2026.12.30 macos-arm64 rattle-native-aarch64-macos-2026-12-30 rattle-lib-aarch64-macos.tar.gz                  2b95d8b43c2218c54126e958b330ec9859c08ab8ebee93cc7c6c06d4b7651fec
+2026.12.30 macos-arm64 source                                 c676bd1a9c7bed3dc210485ce60e24fa589e6dcb         -
