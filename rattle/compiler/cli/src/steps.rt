@@ -22,7 +22,7 @@ use foreign::Role;
 use object::{Object, Rope, Runtime, Symbol};
 use pool::Pool;
 use runtime::macos_arm64::stubs;
-use resolve::{BuildTarget, Interface};
+use resolve::{BuildTarget, Interface, System};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -225,6 +225,9 @@ pub fn link_inputs(
     inputs: Vec<Input>,
     pool: &Pool,
 ) -> Result<(), String> {
+    if matches!(arguments.target.system(), System::Windows) || matches!(arguments.target, BuildTarget::Arm64Linux) {
+        return Err(format!("error: this program can't link for `{}` yet", arguments.target.name()));
+    }
     let is_mach_object = arguments.target == BuildTarget::Arm64Macos;
     if let Some(path) = arguments.image {
         if is_mach_object {

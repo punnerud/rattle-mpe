@@ -198,7 +198,7 @@ impl Session {
 
     /// Whether this compiler can write code for the target. It checks crates for any.
     pub fn can_encode(target: BuildTarget) -> bool {
-        target == encoded_target()
+        target.processor() == encoded_target().processor()
     }
 
     /// Whether O3 can too. Its passes choose x86-64 instructions, and for ARM64 only the proved encoder
