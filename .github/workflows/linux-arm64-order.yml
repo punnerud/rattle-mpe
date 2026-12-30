@@ -1,0 +1,31 @@
+# EXPERIMENTAL: the job `ordering` of linux-arm64-trial.yml by itself, with programs that two earlier runs built: by the
+# older A64 encoder (52774719207) and by the proved one (52774718882). There, `python3 -I` hid litmus.py from check.py.
+name: linux-arm64-order
+on:
+  push:
+    branches: [linux-arm64-order]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ordering:
+    name: order of the atomics, ${{ matrix.encoder }} encoder (experimental)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { encoder: older, run: 52774719207 }
+          - { encoder: proved, run: 52774718882 }
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-trial
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - run: tar -xzf ordering.tar.gz
+      - name: Race the threads
+        run: |
+          lscpu | grep -E "Model name|^CPU\(s\)"
+          python3 ordering/check.py ordering
