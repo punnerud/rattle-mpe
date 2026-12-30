@@ -1,8 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# native.sh KEPT OUT: on x86-64 Linux, builds the bootstrap compiler and `link_windows` as Windows programs, from the
-# stage 1 that build.sh kept in KEPT. OUT gets `rattle.exe`, `link_windows.exe`, `sums.txt` (of every interface and
-# object, as Linux writes them for x86_64-windows) and `tree/`, the sources that Windows compiles again. EXPERIMENTAL:
+# native.sh KEPT OUT: on x86-64 Linux, builds the bootstrap compiler, `link_windows` and the command `rattle`
+# (tools/driver) as Windows programs, from the stage 1 that build.sh kept in KEPT. OUT gets `rattle-compiler.exe`,
+# `rattle-link.exe`, `rattle.exe`, `lib/` (the standard library), `sums.txt` (of every interface and object, as Linux
+# writes them for x86_64-windows) and `tree/`, the sources that Windows compiles again. EXPERIMENTAL:
 # nothing about Windows is verified, and no proof runs.
 set -euo pipefail
 [ $# = 2 ] || { echo "usage: $0 KEPT OUT" >&2; exit 2; }
@@ -37,13 +38,20 @@ for crate in $({ crates compiler/cli/bootstrap; crates compiler/cli/link_windows
 done > "$out/tree/crates.txt"
 echo 'fn main() -> u8 { println!("Hello from Rattle"); 0 }' > "$out/tree/hello.rt"
 echo "hello hello.rt core os access global alloc heap std" >> "$out/tree/crates.txt"
+cp tools/driver/main.rs "$out/tree/rattle.rs"
+echo "rattle rattle.rs core os access global alloc heap std" >> "$out/tree/crates.txt"
 cp tools/windows-trial/native/native.py "$out/tree/"
 
 say "the crates, for x86_64-windows"
 (cd "$out/tree" && python3 -B native.py build "$rattle" "$out/linux")
 (cd "$out/tree" && python3 -B native.py sums "$out/linux") > "$out/sums.txt"
-(cd "$out/tree" && python3 -B native.py link "$linker" "$out/linux" bootstrap "$out/rattle.exe")
-(cd "$out/tree" && python3 -B native.py link "$linker" "$out/linux" link_windows "$out/link_windows.exe")
+(cd "$out/tree" && python3 -B native.py link "$linker" "$out/linux" bootstrap "$out/rattle-compiler.exe")
+(cd "$out/tree" && python3 -B native.py link "$linker" "$out/linux" link_windows "$out/rattle-link.exe")
+(cd "$out/tree" && python3 -B native.py link "$linker" "$out/linux" rattle "$out/rattle.exe")
+mkdir "$out/lib"
+for library in core os access global alloc heap std; do
+  cp "$out/linux/$library".{interface,rtc,object} "$out/lib/"
+done
 rm -r "$out/linux"
 say "done"
-(cd "$out" && sha256sum rattle.exe link_windows.exe)
+(cd "$out" && sha256sum ./*.exe)
