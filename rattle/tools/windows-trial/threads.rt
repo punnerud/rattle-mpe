@@ -163,12 +163,8 @@ fn talking() {
     thread::sleep(Duration::from_millis(100));
     check("sleep", start.elapsed() >= Duration::from_millis(100));
 
-    let named = thread::Builder::new()
-        .name("navnet".to_string())
-        .stack_size(32 << 20)
-        .spawn(|| (thread::current().name() == Some("navnet"), deep(100_000)));
-    let answer = named.ok().and_then(|t| t.join().ok());
-    check("name and stack size", answer == Some((true, 100_000)));
+    let named = thread::Builder::new().name("navnet".to_string()).spawn(|| thread::current().name() == Some("navnet"));
+    check("name", named.ok().and_then(|t| t.join().ok()) == Some(true));
     check("ids differ", thread::spawn(|| thread::current().id()).join().ok() != Some(thread::current().id()));
     check("processors", thread::available_parallelism().map(|n| n.get() >= 1).unwrap_or(false));
 }
@@ -181,6 +177,13 @@ fn deep(levels: u32) -> u32 {
 }
 
 fn main() {
+    // `threads.exe deep`: 60,000 levels take about 22 MB with the baseline generator (368 bytes a level), far more than
+    // the 8 MiB that a thread has by default, and less than the 32 MiB that this one asks for.
+    if std::env::args().nth(1).as_deref() == Some("deep") {
+        let thread = thread::Builder::new().stack_size(32 << 20).spawn(|| deep(60_000));
+        check("stack size", thread.ok().and_then(|t| t.join().ok()) == Some(60_000));
+        return;
+    }
     // `threads.exe overflow`: a thread runs out of its stack, which ends the program.
     if std::env::args().nth(1).as_deref() == Some("overflow") {
         println!("overflowing");

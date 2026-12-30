@@ -210,11 +210,12 @@ jobs:
             "ok channel",
             "ok park and unpark",
             "ok sleep",
-            "ok name and stack size",
+            "ok name",
             "ok ids differ",
             "ok processors"
           ) -join "`n"
           Check "threads" "threads.exe" @() 0 $want $null $null
+          Check "thread with a stack of 32 MiB" "threads.exe" @("deep") 0 "ok stack size" $null $null
           Check "stack overflow in a thread" "threads.exe" @("overflow") -1073741571 "overflowing" $null $null
           # 5. Sockets, on the loopback addresses only.
           $want = @(
