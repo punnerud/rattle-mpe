@@ -80,6 +80,9 @@ struct Cases<'a, 't> {
     rest: Named<'a>,
 }
 
+/// Which of a tactic's options `steps` is.
+const STEPS: usize = 0;
+
 struct Tactic<'a> {
     name: &'a str,
     id: GlobalId,
@@ -475,8 +478,20 @@ impl<'t> Replay<'_, '_, '_, 't> {
         mut rest: Named<'a>,
         at: Span,
     ) -> Result<Step<'a, 't>, Refusal> {
-        if let Some((_, term)) = rest.next() {
-            return Ok(Step::Needs(Waiting::Listed(tactic, list, rest), term));
+        let mut options = Vec::new();
+        if let Some((name, term)) = rest.next() {
+            // `steps n`, the last field, is the call's option and no entry of its list.
+            if name != "steps" {
+                return Ok(Step::Needs(Waiting::Listed(tactic, list, rest), term));
+            }
+            let &Term::Number(number) = term.node() else {
+                return Err(misused(tactic.name, at));
+            };
+            let steps = u64::try_from(number).map_err(|_| misused(tactic.name, at))?;
+            if rest.next().is_some() {
+                return Err(misused(tactic.name, at));
+            }
+            options.push((STEPS, steps));
         }
         if list.len() > 1 {
             list = vec![group.tuple(list, at)];
@@ -484,7 +499,7 @@ impl<'t> Replay<'_, '_, '_, 't> {
 
         let places = Vec::from_iter(list.iter().map(|_| Place::List));
         let shape = shape_with(tactic.shapes, &places).ok_or_else(|| misused(tactic.name, at))?;
-        let call = group.tactic(tactic.id, shape, at, list, at);
+        let call = group.tactic_with(tactic.id, shape, at, list, options, at);
         if !tactic.has_set {
             return Ok(Step::Built(call));
         }
