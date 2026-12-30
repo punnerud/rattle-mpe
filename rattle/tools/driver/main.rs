@@ -49,6 +49,7 @@ struct System {
 }
 
 fn system() -> System {
+    // The macOS arm is only for trying the driver on a Mac; nothing ships it.
     if cfg!(windows) {
         System { name: "x86-64 Windows", target: "x86_64-windows", suffix: ".exe" }
     } else if cfg!(target_os = "macos") {

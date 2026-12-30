@@ -25,4 +25,7 @@ done
 echo "$(git -C "$top" show -s --format=%cs)-$(git -C "$top" rev-parse --short HEAD)" > "$root/VERSION"
 (cd "$stage" && zip -qrX "$out/$name.zip" "$name")
 (cd "$out" && sha256sum "$name.zip" > "$name.zip.sha256" && cat "$name.zip.sha256")
-cp "$here/install.ps1" "$out/"
+# The installer beside the zip holds the zip's sum (the one inside it can't). The release's address is written by hand.
+sum=$(cut -d' ' -f1 "$out/$name.zip.sha256")
+sed "s/^\$ReleaseSha256 = ''/\$ReleaseSha256 = '$sum'/" "$here/install.ps1" > "$out/install.ps1"
+grep -q "^\$ReleaseSha256 = '$sum'" "$out/install.ps1"

@@ -30,16 +30,16 @@ function Set-OurPath([bool]$present) {
 }
 
 # Only a folder that this script made is ever removed.
-function Remove-Installed {
+function Test-Ours {
     if (-not (Test-Path -LiteralPath $folder)) { return }
     if (-not (Test-Path -LiteralPath (Join-Path $folder 'libexec\rattle-compiler.exe'))) {
         throw "$folder is there, and is not an installation of Rattle MPE. Nothing was changed"
     }
-    Remove-Item -LiteralPath $folder -Recurse -Force
 }
 
 if ($Uninstall) {
-    Remove-Installed
+    Test-Ours
+    if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
     Set-OurPath $false
     Write-Host 'Rattle MPE is removed.'
     return
@@ -58,14 +58,28 @@ try {
         $Sha256 = $ReleaseSha256
         Invoke-WebRequest -UseBasicParsing -Uri $ReleaseUrl -OutFile $Zip
     }
+    if (-not $Sha256) { $Sha256 = $ReleaseSha256 }
     if (-not $Sha256) { throw 'no sum to check the zip against: give -Sha256' }
     $found = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash
     if ($found -ne $Sha256) { throw "the zip's sha256 is $found, not $Sha256. Nothing was changed" }
     Expand-Archive -LiteralPath $Zip -DestinationPath (Join-Path $work 'in')
     $new = Join-Path $work 'in\rattle-windows-x64-experimental'
     if (-not (Test-Path -LiteralPath (Join-Path $new 'rattle.exe'))) { throw 'the zip is not laid out as expected' }
-    Remove-Installed
-    Move-Item -LiteralPath $new -Destination $folder
+    # The old installation is moved aside first, and comes back if the new one can't take its place.
+    Test-Ours
+    $old = $null
+    if (Test-Path -LiteralPath $folder) {
+        $old = "$folder.old-" + [Guid]::NewGuid().ToString('N')
+        Move-Item -LiteralPath $folder -Destination $old
+    }
+    try {
+        Move-Item -LiteralPath $new -Destination $folder
+    } catch {
+        Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+        if ($old) { Move-Item -LiteralPath $old -Destination $folder }
+        throw
+    }
+    if ($old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
     Set-OurPath $true
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
