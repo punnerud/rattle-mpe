@@ -36,7 +36,7 @@ const NO_SUCH_CALL: u32 = 0x9280_04A6;
 const B: u32 = 0x1400_0000;
 
 /// arm64's number (the generic table's) of the call that has this number on x86-64. arm64 has no `open`,
-/// `stat`, `pipe`, `dup2`, `fork` or their kin: those give `ENOSYS` until std calls the newer ones.
+/// `stat`, `pipe`, `dup2`, `fork` or their kin: `shim` makes those from the newer ones.
 pub fn number(x86: u32) -> Option<u32> {
     Some(match x86 {
         0 => 63, // read
@@ -45,11 +45,16 @@ pub fn number(x86: u32) -> Option<u32> {
         5 => 80, // fstat
         8 => 62, // lseek
         9 => 222, // mmap
+        10 => 226, // mprotect
         11 => 215, // munmap
         13 => 134, // rt_sigaction
         14 => 135, // rt_sigprocmask
+        15 => 139, // rt_sigreturn
+        16 => 29, // ioctl
         17 => 67, // pread64
         18 => 68, // pwrite64
+        19 => 65, // readv
+        20 => 66, // writev
         24 => 124, // sched_yield
         25 => 216, // mremap
         28 => 233, // madvise
@@ -62,15 +67,26 @@ pub fn number(x86: u32) -> Option<u32> {
         43 => 202, // accept
         44 => 206, // sendto
         45 => 207, // recvfrom
+        46 => 211, // sendmsg
+        47 => 212, // recvmsg
         48 => 210, // shutdown
         49 => 200, // bind
         50 => 201, // listen
         51 => 204, // getsockname
         52 => 205, // getpeername
         53 => 199, // socketpair
+        54 => 208, // setsockopt
+        55 => 209, // getsockopt
         56 => 220, // clone
+        59 => 221, // execve
         60 => 93, // exit
+        61 => 260, // wait4
+        62 => 129, // kill
         63 => 160, // uname
+        69 => 189, // msgsnd
+        70 => 188, // msgrcv
+        72 => 25, // fcntl
+        73 => 32, // flock
         74 => 82, // fsync
         75 => 83, // fdatasync
         76 => 45, // truncate
@@ -92,15 +108,27 @@ pub fn number(x86: u32) -> Option<u32> {
         108 => 177, // getegid
         110 => 173, // getppid
         112 => 157, // setsid
+        126 => 91, // capset
+        127 => 136, // rt_sigpending
+        128 => 137, // rt_sigtimedwait
+        130 => 133, // rt_sigsuspend
+        131 => 132, // sigaltstack
+        157 => 167, // prctl
         162 => 81, // sync
         186 => 178, // gettid
+        200 => 130, // tkill
         202 => 98, // futex
         204 => 123, // sched_getaffinity
         217 => 61, // getdents64
+        218 => 96, // set_tid_address
+        227 => 112, // clock_settime
         228 => 113, // clock_gettime
         229 => 114, // clock_getres
+        230 => 115, // clock_nanosleep
         231 => 94, // exit_group
         233 => 21, // epoll_ctl
+        234 => 131, // tgkill
+        247 => 95, // waitid
         257 => 56, // openat
         258 => 34, // mkdirat
         259 => 33, // mknodat
@@ -112,23 +140,598 @@ pub fn number(x86: u32) -> Option<u32> {
         267 => 78, // readlinkat
         268 => 53, // fchmodat
         269 => 48, // faccessat
+        270 => 72, // pselect6
+        273 => 99, // set_robust_list
         275 => 76, // splice
         276 => 77, // tee
         280 => 88, // utimensat
+        281 => 22, // epoll_pwait
+        283 => 85, // timerfd_create
         285 => 47, // fallocate
+        286 => 86, // timerfd_settime
+        287 => 87, // timerfd_gettime
         288 => 242, // accept4
+        289 => 74, // signalfd4
         290 => 19, // eventfd2
         291 => 20, // epoll_create1
         292 => 24, // dup3
         293 => 59, // pipe2
+        295 => 69, // preadv
+        296 => 70, // pwritev
+        302 => 261, // prlimit64
+        303 => 264, // name_to_handle_at
+        309 => 168, // getcpu
+        315 => 275, // sched_getattr
         316 => 276, // renameat2
         318 => 278, // getrandom
         319 => 279, // memfd_create
+        322 => 281, // execveat
         326 => 285, // copy_file_range
+        327 => 286, // preadv2
         328 => 287, // pwritev2
         332 => 291, // statx
         // The calls added since Linux 5.1 have one number everywhere.
         424..=500 => x86,
+        _ => return None,
+    })
+}
+
+/// `open`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x2
+///     mov x2, x1
+///     eor w16, w2, w2, lsr #2
+///     and w16, w16, #0xc000
+///     eor w2, w2, w16
+///     eor w2, w2, w16, lsl #2
+///     mov x1, x0
+///     movn x0, #99
+///     mov x8, #56
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const OPEN: [u32; 19] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA02_03E3, 0xAA01_03E2, 0x4A42_0850, 0x1212_0610,
+    0x4A10_0042, 0x4A10_0842, 0xAA00_03E1, 0x9280_0C60, 0xD280_0708, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0,
+    0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `openat`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x7
+///     eor w16, w2, w2, lsr #2
+///     and w16, w16, #0xc000
+///     eor w2, w2, w16
+///     eor w2, w2, w16, lsl #2
+///     mov x8, #56
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const OPENAT: [u32; 16] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA07_03E3, 0x4A42_0850, 0x1212_0610, 0x4A10_0042,
+    0x4A10_0842, 0xD280_0708, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `stat`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x2, x1
+///     mov x1, x0
+///     movn x0, #99
+///     mov x3, #0
+///     mov x8, #79
+///     svc #0
+///     cbnz x0, 9f
+///     ldr w3, [x2, #16]
+///     ldr w8, [x2, #20]
+///     str x8, [x2, #16]
+///     ldr x8, [x2, #32]
+///     ldr w16, [x2, #24]
+///     ldr w6, [x2, #28]
+///     str w3, [x2, #24]
+///     str w16, [x2, #28]
+///     str w6, [x2, #32]
+///     str wzr, [x2, #36]
+///     str x8, [x2, #40]
+///     str wzr, [x2, #60]
+///     9:
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const STAT: [u32; 28] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA01_03E2, 0xAA00_03E1, 0x9280_0C60, 0xD280_0003,
+    0xD280_09E8, 0xD400_0001, 0xB500_01A0, 0xB940_1043, 0xB940_1448, 0xF900_0848, 0xF940_1048, 0xB940_1850,
+    0xB940_1C46, 0xB900_1843, 0xB900_1C50, 0xB900_2046, 0xB900_245F, 0xF900_1448, 0xB900_3C5F, 0xAA00_03E6,
+    0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `fstat`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x8, #80
+///     svc #0
+///     cbnz x0, 9f
+///     ldr w3, [x1, #16]
+///     ldr w8, [x1, #20]
+///     str x8, [x1, #16]
+///     ldr x8, [x1, #32]
+///     ldr w16, [x1, #24]
+///     ldr w6, [x1, #28]
+///     str w3, [x1, #24]
+///     str w16, [x1, #28]
+///     str w6, [x1, #32]
+///     str wzr, [x1, #36]
+///     str x8, [x1, #40]
+///     str wzr, [x1, #60]
+///     9:
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const FSTAT: [u32; 24] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xD280_0A08, 0xD400_0001, 0xB500_01A0, 0xB940_1023,
+    0xB940_1428, 0xF900_0828, 0xF940_1028, 0xB940_1830, 0xB940_1C26, 0xB900_1823, 0xB900_1C30, 0xB900_2026,
+    0xB900_243F, 0xF900_1428, 0xB900_3C3F, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `lstat`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x2, x1
+///     mov x1, x0
+///     movn x0, #99
+///     mov x3, #0x100
+///     mov x8, #79
+///     svc #0
+///     cbnz x0, 9f
+///     ldr w3, [x2, #16]
+///     ldr w8, [x2, #20]
+///     str x8, [x2, #16]
+///     ldr x8, [x2, #32]
+///     ldr w16, [x2, #24]
+///     ldr w6, [x2, #28]
+///     str w3, [x2, #24]
+///     str w16, [x2, #28]
+///     str w6, [x2, #32]
+///     str wzr, [x2, #36]
+///     str x8, [x2, #40]
+///     str wzr, [x2, #60]
+///     9:
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const LSTAT: [u32; 28] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA01_03E2, 0xAA00_03E1, 0x9280_0C60, 0xD280_2003,
+    0xD280_09E8, 0xD400_0001, 0xB500_01A0, 0xB940_1043, 0xB940_1448, 0xF900_0848, 0xF940_1048, 0xB940_1850,
+    0xB940_1C46, 0xB900_1843, 0xB900_1C50, 0xB900_2046, 0xB900_245F, 0xF900_1448, 0xB900_3C5F, 0xAA00_03E6,
+    0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `newfstatat`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x7
+///     mov x8, #79
+///     svc #0
+///     cbnz x0, 9f
+///     ldr w3, [x2, #16]
+///     ldr w8, [x2, #20]
+///     str x8, [x2, #16]
+///     ldr x8, [x2, #32]
+///     ldr w16, [x2, #24]
+///     ldr w6, [x2, #28]
+///     str w3, [x2, #24]
+///     str w16, [x2, #28]
+///     str w6, [x2, #32]
+///     str wzr, [x2, #36]
+///     str x8, [x2, #40]
+///     str wzr, [x2, #60]
+///     9:
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const NEWFSTATAT: [u32; 25] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA07_03E3, 0xD280_09E8, 0xD400_0001, 0xB500_01A0,
+    0xB940_1043, 0xB940_1448, 0xF900_0848, 0xF940_1048, 0xB940_1850, 0xB940_1C46, 0xB900_1843, 0xB900_1C50,
+    0xB900_2046, 0xB900_245F, 0xF900_1448, 0xB900_3C5F, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4,
+    0x9101_03FF,
+];
+
+/// `poll`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     tbnz w2, #31, 1f
+///     sxtw x3, w2
+///     mov x8, #1000
+///     udiv x16, x3, x8
+///     msub x8, x16, x8, x3
+///     movz w3, #0x4240
+///     movk w3, #0xf, lsl #16
+///     mul x8, x8, x3
+///     stp x16, x8, [sp, #32]
+///     add x2, sp, #32
+///     b 2f
+///     1: mov x2, #0
+///     2: mov x3, #0
+///     mov x4, #8
+///     mov x8, #73
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const POLL: [u32; 25] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0x37F8_0162, 0x9340_7C43, 0xD280_7D08, 0x9AC8_0870,
+    0x9B08_8E08, 0x5288_4803, 0x72A0_01E3, 0x9B03_7D08, 0xA902_23F0, 0x9100_83E2, 0x1400_0002, 0xD280_0002,
+    0xD280_0003, 0xD280_0104, 0xD280_0928, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4,
+    0x9101_03FF,
+];
+
+/// `access`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x2, x1
+///     mov x1, x0
+///     movn x0, #99
+///     mov x8, #48
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const ACCESS: [u32; 14] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA01_03E2, 0xAA00_03E1, 0x9280_0C60, 0xD280_0608,
+    0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `pipe`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x1, #0
+///     mov x8, #59
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const PIPE: [u32; 12] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xD280_0001, 0xD280_0768, 0xD400_0001, 0xAA00_03E6,
+    0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `dup2`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     cmp w0, w1
+///     b.ne 1f
+///     mov x1, #1
+///     mov x8, #25
+///     svc #0
+///     tbnz x0, #63, 2f
+///     mov x0, x17
+///     b 2f
+///     1: mov x2, #0
+///     mov x8, #24
+///     svc #0
+///     2:
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const DUP2: [u32; 20] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0x6B01_001F, 0x5400_00E1, 0xD280_0021, 0xD280_0328,
+    0xD400_0001, 0xB7F8_00C0, 0xAA11_03E0, 0x1400_0004, 0xD280_0002, 0xD280_0308, 0xD400_0001, 0xAA00_03E6,
+    0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `fork`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x0, #17
+///     mov x1, #0
+///     mov x2, #0
+///     mov x3, #0
+///     mov x4, #0
+///     mov x8, #220
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const FORK: [u32; 16] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xD280_0220, 0xD280_0001, 0xD280_0002, 0xD280_0003,
+    0xD280_0004, 0xD280_1B88, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `rename`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x1
+///     mov x1, x0
+///     movn x0, #99
+///     movn x2, #99
+///     mov x4, #0
+///     mov x8, #276
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const RENAME: [u32; 16] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA01_03E3, 0xAA00_03E1, 0x9280_0C60, 0x9280_0C62,
+    0xD280_0004, 0xD280_2288, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `mkdir`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x2, x1
+///     mov x1, x0
+///     movn x0, #99
+///     mov x8, #34
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const MKDIR: [u32; 14] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA01_03E2, 0xAA00_03E1, 0x9280_0C60, 0xD280_0448,
+    0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `rmdir`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x1, x0
+///     movn x0, #99
+///     mov x2, #0x200
+///     mov x8, #35
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const RMDIR: [u32; 14] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA00_03E1, 0x9280_0C60, 0xD280_4002, 0xD280_0468,
+    0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `link`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x1
+///     mov x1, x0
+///     movn x0, #99
+///     movn x2, #99
+///     mov x4, #0
+///     mov x8, #37
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const LINK: [u32; 16] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA01_03E3, 0xAA00_03E1, 0x9280_0C60, 0x9280_0C62,
+    0xD280_0004, 0xD280_04A8, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `unlink`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x1, x0
+///     movn x0, #99
+///     mov x2, #0
+///     mov x8, #35
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const UNLINK: [u32; 14] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA00_03E1, 0x9280_0C60, 0xD280_0002, 0xD280_0468,
+    0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `symlink`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x2, x1
+///     movn x1, #99
+///     mov x8, #36
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const SYMLINK: [u32; 13] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA01_03E2, 0x9280_0C61, 0xD280_0488, 0xD400_0001,
+    0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `readlink`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x2
+///     mov x2, x1
+///     mov x1, x0
+///     movn x0, #99
+///     mov x8, #78
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const READLINK: [u32; 15] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA02_03E3, 0xAA01_03E2, 0xAA00_03E1, 0x9280_0C60,
+    0xD280_09C8, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `chmod`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x2, x1
+///     mov x1, x0
+///     movn x0, #99
+///     mov x3, #0
+///     mov x8, #53
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const CHMOD: [u32; 15] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA01_03E2, 0xAA00_03E1, 0x9280_0C60, 0xD280_0003,
+    0xD280_06A8, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `chown`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x2
+///     mov x2, x1
+///     mov x1, x0
+///     movn x0, #99
+///     mov x4, #0
+///     mov x8, #54
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const CHOWN: [u32; 16] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA02_03E3, 0xAA01_03E2, 0xAA00_03E1, 0x9280_0C60,
+    0xD280_0004, 0xD280_06C8, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `lchown`, which arm64 has in another form:
+///     sub sp, sp, #64
+///     stp x1, x2, [sp]
+///     stp x4, x5, [sp, #16]
+///     mov x17, x0
+///     mov x3, x2
+///     mov x2, x1
+///     mov x1, x0
+///     movn x0, #99
+///     mov x4, #0x100
+///     mov x8, #54
+///     svc #0
+///     mov x6, x0
+///     mov x0, x17
+///     ldp x1, x2, [sp]
+///     ldp x4, x5, [sp, #16]
+///     add sp, sp, #64
+const LCHOWN: [u32; 16] = [
+    0xD101_03FF, 0xA900_0BE1, 0xA901_17E4, 0xAA00_03F1, 0xAA02_03E3, 0xAA01_03E2, 0xAA00_03E1, 0x9280_0C60,
+    0xD280_2004, 0xD280_06C8, 0xD400_0001, 0xAA00_03E6, 0xAA11_03E0, 0xA940_0BE1, 0xA941_17E4, 0x9101_03FF,
+];
+
+/// `clone`, which arm64 has in another form:
+///     mov x3, x4
+///     mov x4, x7
+///     mov x17, x0
+///     mov x8, #220
+///     svc #0
+///     mov x4, x3
+///     mov x6, x0
+///     mov x0, x17
+const CLONE: [u32; 8] = [
+    0xAA04_03E3, 0xAA07_03E4, 0xAA00_03F1, 0xD280_1B88, 0xD400_0001, 0xAA03_03E4, 0xAA00_03E6, 0xAA11_03E0,
+];
+
+/// The words that make this call of x86-64's, where arm64 has no call that takes the same.
+fn shim(x86: u32) -> Option<&'static [u32]> {
+    Some(match x86 {
+        2 => &OPEN,
+        4 => &STAT,
+        5 => &FSTAT,
+        6 => &LSTAT,
+        7 => &POLL,
+        21 => &ACCESS,
+        22 => &PIPE,
+        33 => &DUP2,
+        56 => &CLONE,
+        57 => &FORK,
+        82 => &RENAME,
+        83 => &MKDIR,
+        84 => &RMDIR,
+        86 => &LINK,
+        87 => &UNLINK,
+        88 => &SYMLINK,
+        89 => &READLINK,
+        90 => &CHMOD,
+        92 => &CHOWN,
+        94 => &LCHOWN,
+        257 => &OPENAT,
+        262 => &NEWFSTATAT,
         _ => return None,
     })
 }
@@ -175,16 +778,25 @@ pub fn with_calls(code: &Code) -> Result<Option<Code>, ()> {
             }
             let words = bytes.len();
             set_word(&mut bytes, at, branch(at, words));
-            match number((before & NUMBER_BITS) >> 5) {
-                Some(arm) => {
-                    add_word(&mut bytes, MOVZ_X8 | arm << 5);
-                    add_word(&mut bytes, FOURTH);
-                    add_word(&mut bytes, KEEP_X0);
-                    add_word(&mut bytes, SVC);
-                    add_word(&mut bytes, RESULT);
-                    add_word(&mut bytes, RESTORE_X0);
+            let x86 = (before & NUMBER_BITS) >> 5;
+            if let Some(shim_words) = shim(x86) {
+                let mut index = 0;
+                while index < shim_words.len() {
+                    add_word(&mut bytes, shim_words[index]);
+                    index += 1;
                 }
-                None => add_word(&mut bytes, NO_SUCH_CALL),
+            } else {
+                match number(x86) {
+                    Some(arm) => {
+                        add_word(&mut bytes, MOVZ_X8 | arm << 5);
+                        add_word(&mut bytes, FOURTH);
+                        add_word(&mut bytes, KEEP_X0);
+                        add_word(&mut bytes, SVC);
+                        add_word(&mut bytes, RESULT);
+                        add_word(&mut bytes, RESTORE_X0);
+                    }
+                    None => add_word(&mut bytes, NO_SUCH_CALL),
+                }
             }
             let back = branch(bytes.len(), at + 4);
             add_word(&mut bytes, back);
