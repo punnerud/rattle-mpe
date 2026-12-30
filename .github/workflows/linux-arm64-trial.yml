@@ -1,5 +1,6 @@
-# A side trial: programs for arm64 Linux, built on a Mac (cross) and committed, are run on a real arm64 Linux
-# machine and compared with what they have to say. Experimental: nothing about arm64 Linux is verified.
+# EXPERIMENTAL: builds the original's program tests for aarch64-linux from this commit's sources on x86-64 Linux, and
+# runs them on arm64 Linux. It tests that these programs do what their sources say. Nothing about arm64 Linux is
+# verified, and no proof runs.
 name: linux-arm64-trial
 
 on:
@@ -10,38 +11,108 @@ on:
 permissions:
   contents: read
 
+env:
+  # As linux-deb.yml's and ci-proofs.yml's.
+  SEED_RELEASE: stage2-x86_64-linux-2026-12-19
+  SEED: rattle-stage2-x86_64-linux
+  SEED_SHA256: 94eab04dea98b954ae70ff6ef045d3c500146c768eff7264323b5bdd5325187b
+
 jobs:
-  run:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+  # On x86-64 Linux: the seed is a compiler for it.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: rattle/tests/linux_arm64
-      - name: Check the files for pages of 4, 16 and 64 KiB
-        run: python3 -I rattle/tests/linux_arm64/check_pages.py rattle/tests/linux_arm64/built/*
-      - name: Run the committed programs (this machine's page size is printed first)
-        run: bash rattle/tests/linux_arm64/run.sh
+      # The compiler and the linker are kept from run to run under sums of their sources and of the seed, so that a change
+      # in a test or a tool takes minutes. Nothing from a cache is verified.
+      - name: The keys of the cached parts
+        id: keys
+        run: |
+          echo "compiler=linux-arm64-trial-compiler-$SEED_SHA256-$(rattle/tools/linux-arm64-trial/cache-key.sh compiler)" >> "$GITHUB_OUTPUT"
+          echo "linker=linux-arm64-trial-linker-$SEED_SHA256-$(rattle/tools/linux-arm64-trial/cache-key.sh linker)" >> "$GITHUB_OUTPUT"
+      - name: Restore the compiler
+        id: compiler
+        uses: actions/cache/restore@v4
+        with:
+          path: kept/compiler
+          key: ${{ steps.keys.outputs.compiler }}
+      - name: Restore the linker
+        id: linker
+        uses: actions/cache/restore@v4
+        with:
+          path: kept/linker
+          key: ${{ steps.keys.outputs.linker }}
+      - name: Rust, as antt/rust-toolchain.toml names it
+        if: steps.compiler.outputs.cache-hit != 'true'
+        run: |
+          cd antt
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build the compiler, the linker and the programs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$SEED_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$SEED" --dir "$RUNNER_TEMP"
+          echo "$SEED_SHA256  $RUNNER_TEMP/$SEED" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/$SEED"
+          rattle/tools/linux-arm64-trial/build.sh "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/exe" "$GITHUB_WORKSPACE/kept"
+      # Also after a later fault, if the part was finished.
+      - name: Save the compiler
+        if: always() && steps.compiler.outputs.cache-hit != 'true' && hashFiles('kept/compiler/bootstrap') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: kept/compiler
+          key: ${{ steps.keys.outputs.compiler }}
+      - name: Save the linker
+        if: always() && steps.linker.outputs.cache-hit != 'true' && hashFiles('kept/linker/link_linux_arm64') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: kept/linker
+          key: ${{ steps.keys.outputs.linker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-trial
+          path: ${{ runner.temp }}/exe/built.tar.gz
+          if-no-files-found: error
 
-  # The same programs under kernels with other page sizes, in QEMU on the runner: 16 KiB is Raspberry Pi 5's own
-  # kernel (but not its hardware), 64 KiB is Ubuntu's kernel for it.
-  pages:
+  # Every test three times on the runner's own kernel, to show unstable ones.
+  run:
+    name: all tests, three times (experimental)
+    needs: build
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-trial
+      - run: tar -xzf built.tar.gz
+      - name: Run the programs (this machine's page size is printed first)
+        run: sh run.sh built 3
+
+  # The tests that have to do with pages, under kernels with other page sizes, in QEMU on the runner: 16 KiB is
+  # Raspberry Pi 5's own kernel (but not its hardware), 64 KiB is Ubuntu's kernel for it. One boot each.
+  pages:
+    name: ${{ matrix.page }} pages in QEMU (experimental)
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         page: [16k, 64k]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          persist-credentials: false
-          sparse-checkout: rattle/tests/linux_arm64
+          name: linux-arm64-trial
+      - run: tar -xzf built.tar.gz
       - name: Install QEMU
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-arm cpio
+          sudo apt-get install -y -q qemu-system-arm cpio busybox-static
       - name: Get a kernel with ${{ matrix.page }} pages
         run: |
           mkdir kernel && cd kernel
@@ -61,5 +132,5 @@ jobs:
           sudo cp root/boot/vmlinuz-* image
           sudo chmod a+r image
           ls -l image
-      - name: Boot it with each program
-        run: bash rattle/tests/linux_arm64/boot.sh kernel/image
+      - name: Boot it and run the programs
+        run: bash boot.sh kernel/image
