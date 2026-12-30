@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The standard library for x86_64-windows, for build.sh. Sourced, from rattle/, with `rattle` set to the
+# The standard library for x86_64-windows, for build.sh and levels.sh. Sourced, from rattle/, with `rattle` set to the
 # compiler.
 
 say() { echo "$(date -u +%T) $*"; }

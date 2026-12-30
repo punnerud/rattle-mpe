@@ -79,6 +79,12 @@ jobs:
           path: |
             ${{ runner.temp }}/exe
             !${{ runner.temp }}/exe/tests
+            !${{ runner.temp }}/exe/linker
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-trial-linker
+          path: ${{ runner.temp }}/exe/linker
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -269,4 +275,92 @@ jobs:
         shell: pwsh
         run: |
           python -I run-tests.py . 5
+          exit $LASTEXITCODE
+
+  # The same tests again as dev builds (Quick) and at O3, which need the whole compiler. It is built as ci-proofs.yml
+  # builds it, and kept by the same sum as stage 1.
+  levels:
+    name: tests built with Quick and O3, on Linux (experimental)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The key of the cached compiler
+        id: keys
+        run: |
+          echo "full=windows-trial-full-$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh stage1)" >> "$GITHUB_OUTPUT"
+      - name: Restore the compiler
+        id: full
+        uses: actions/cache/restore@v4
+        with:
+          path: kept/full
+          key: ${{ steps.keys.outputs.full }}
+      - name: Free some disk
+        if: steps.full.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h /
+      - name: Rust, as antt/rust-toolchain.toml names it
+        if: steps.full.outputs.cache-hit != 'true'
+        run: |
+          cd antt
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build the whole compiler
+        if: steps.full.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$SEED_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$SEED" --dir "$RUNNER_TEMP"
+          echo "$SEED_SHA256  $RUNNER_TEMP/$SEED" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/$SEED"
+          # From a copy, since the script wants a tree with no rattle/build, and leaves a large one.
+          git worktree add --detach "$RUNNER_TEMP/tree" HEAD
+          "$RUNNER_TEMP/tree/rattle/tools/ci-proofs/build.sh" "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/tools"
+          mkdir -p kept/full
+          cp "$RUNNER_TEMP/tools/rattle" kept/full/
+      - name: Save the compiler
+        if: always() && steps.full.outputs.cache-hit != 'true' && hashFiles('kept/full/rattle') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: kept/full
+          key: ${{ steps.keys.outputs.full }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-trial-linker
+          path: linker
+      - name: Build the tests with Quick and O3
+        run: |
+          chmod +x kept/full/rattle linker/link_windows
+          rattle/tools/windows-trial/levels.sh kept/full/rattle linker/link_windows "$RUNNER_TEMP/levels"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-trial-tests-quick
+          path: ${{ runner.temp }}/levels/quick
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-trial-tests-o3
+          path: ${{ runner.temp }}/levels/o3
+
+  level-tests:
+    name: tests of the library, ${{ matrix.level }}, on windows-latest (experimental)
+    needs: levels
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [quick, o3]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-trial-tests-${{ matrix.level }}
+      - name: Run the tests
+        shell: pwsh
+        run: |
+          python -I run-tests.py .
           exit $LASTEXITCODE
