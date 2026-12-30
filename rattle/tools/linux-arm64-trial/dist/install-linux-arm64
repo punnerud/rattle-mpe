@@ -1,0 +1,110 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Installs Rattle MPE for arm64 Linux, EXPERIMENTAL AND NOT VERIFIED, for the user who runs it, without root.
+#
+# All it does is below, and nothing runs before the last line. It fetches one archive, checks its sha256 against the one
+# written here, unpacks it into PREFIX/share/rattle-mpe-arm64 (default PREFIX ~/.local) and makes one link,
+# PREFIX/bin/rattle. It uses no sudo and edits no shell file.
+
+set -eu
+
+# Where the archive is, and its sum. tools/linux-arm64-trial/package.sh writes the sum; nothing is published yet.
+ARCHIVE=rattle-linux-arm64-experimental.tar.gz
+FROM=
+SHA256=
+
+usage() {
+  cat << 'END'
+usage: install-linux-arm64 [--from FOLDER-OR-URL] [--prefix DIR] [--force]
+       install-linux-arm64 --uninstall [--prefix DIR]
+
+Experimental, not verified. DIR is ~/.local, or $RATTLE_MPE_PREFIX.
+END
+}
+say() { printf 'install-linux-arm64: %s\n' "$*"; }
+die() { printf 'install-linux-arm64: error: %s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" > /dev/null 2>&1; }
+
+check_system() {
+  [ "$(uname -s)-$(uname -m)" = Linux-aarch64 ] || die "this is for arm64 Linux, not $(uname -s) on $(uname -m)"
+  cpuinfo=${RATTLE_CPUINFO:-/proc/cpuinfo}
+  if [ -r "$cpuinfo" ] && ! grep -qw atomics "$cpuinfo"; then
+    die "this processor lacks LSE atomics (ARMv8.1). A Raspberry Pi 5 or newer has them; a Pi 4 doesn't"
+  fi
+  for tool in tar gzip mktemp readlink sha256sum; do have "$tool" || die "$tool is needed"; done
+}
+
+# Whether DIR/bin/rattle is the link that this script made.
+is_ours() { [ -L "$1" ] && case $(readlink "$1") in ../share/rattle-mpe-arm64/*) true ;; *) false ;; esac; }
+
+fetch() {
+  case $1 in
+    https://*)
+      if have curl; then curl --fail --location --silent --show-error --proto '=https' --output "$2" "$1"
+      elif have wget; then wget --quiet --https-only --output-document="$2" "$1"
+      else die "neither curl nor wget is here"
+      fi ;;
+    /*) cp "$1" "$2" ;;
+    *) die "not an https address or a full path: $1" ;;
+  esac
+}
+
+main() {
+  from=$FROM force= removing= prefix=${RATTLE_MPE_PREFIX:-}
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --help | -h) usage; return 0 ;;
+      --from) [ $# -ge 2 ] || die "--from needs a value"; from=$2; shift ;;
+      --prefix) [ $# -ge 2 ] || die "--prefix needs a folder"; prefix=$2; shift ;;
+      --force) force=yes ;;
+      --uninstall) removing=yes ;;
+      *) die "unknown option $1 (see --help)" ;;
+    esac
+    shift
+  done
+  if [ -z "$prefix" ]; then
+    [ -n "${HOME:-}" ] || die "HOME isn't set; give --prefix"
+    prefix=$HOME/.local
+  fi
+  case $prefix in /*) ;; *) prefix=$(pwd)/$prefix ;; esac
+  link=$prefix/bin/rattle
+  home=$prefix/share/rattle-mpe-arm64
+  if [ -n "$removing" ]; then
+    [ -d "$home" ] || die "nothing of it is in $prefix"
+    ! is_ours "$link" || rm -f "$link"
+    rm -rf "${prefix:?}/share/rattle-mpe-arm64"
+    say "removed from $prefix"
+    return
+  fi
+  check_system
+  [ -n "$SHA256" ] && [ -n "$from" ] || die "no release is written into this script yet: nothing is published"
+  if { [ -e "$link" ] || [ -L "$link" ]; } && ! is_ours "$link"; then
+    [ -n "$force" ] || die "$link is there already, and this script didn't make it. --force replaces it"
+    [ ! -d "$link" ] || die "$link is a folder"
+  fi
+  mkdir -p "$prefix/share" "$prefix/bin"
+  work=$(mktemp -d "$prefix/share/.rattle-new.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  trap 'exit 1' HUP INT TERM
+  fetch "$from/$ARCHIVE" "$work/$ARCHIVE" || die "the download failed. Nothing was changed"
+  found=$(sha256sum "$work/$ARCHIVE" | cut -d ' ' -f 1)
+  [ "$found" = "$SHA256" ] || die "the sha256 of $ARCHIVE is $found, and it has to be $SHA256. Nothing was changed"
+  mkdir "$work/in"
+  tar -xzf "$work/$ARCHIVE" -C "$work/in" || die "unpacking failed. Nothing was changed"
+  new=$work/in/rattle-linux-arm64-experimental
+  [ -x "$new/bin/rattle" ] && [ -x "$new/libexec/rattle-compiler" ] || die "the archive isn't laid out as expected"
+  rm -rf "${prefix:?}/share/rattle-mpe-arm64"
+  mv "$new" "$home"
+  rm -f "$link"
+  ln -s ../share/rattle-mpe-arm64/bin/rattle "$link"
+  rm -rf "$work"
+  trap - EXIT HUP INT TERM
+  say "installed in $home: EXPERIMENTAL, NOT VERIFIED. It checks no contract and no proof"
+  say "to remove it: install-linux-arm64 --uninstall --prefix $prefix"
+  case :$PATH: in
+    *:"$prefix/bin":*) say "try: rattle --help" ;;
+    *) say "add it to your PATH:"; printf '\n    export PATH="%s/bin:$PATH"\n\n' "$prefix" ;;
+  esac
+}
+
+main "$@"

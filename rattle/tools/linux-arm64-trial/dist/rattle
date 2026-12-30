@@ -1,0 +1,67 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# rattle: Rattle MPE for arm64 Linux. EXPERIMENTAL, NOT VERIFIED: nothing about this build is proved, and it proves
+# nothing about your program.
+set -eu
+
+self=$(readlink -f "$0")
+here=$(dirname "$(dirname "$self")")
+version=$(cat "$here/VERSION")
+libraries=core,os,access,global,alloc,heap,std
+
+usage() {
+  cat << 'END'
+usage: rattle build FILE [-o OUT]
+       rattle --version
+
+Compiles one file, with the standard library, to a static program for arm64 Linux.
+Experimental, not verified. --prove isn't there yet.
+END
+}
+die() { printf 'rattle: error: %s\n' "$*" >&2; exit 1; }
+
+[ $# -gt 0 ] || { usage >&2; exit 2; }
+for word in "$@"; do
+  case $word in --prove) die "--prove isn't there yet on arm64 Linux: this build checks no contract and no proof." ;; esac
+done
+case $1 in
+  --version | -V) echo "rattle (Rattle MPE) $version for arm64 Linux, experimental, not verified"; exit 0 ;;
+  --help | -h) usage; exit 0 ;;
+  build) shift ;;
+  *) die "unknown command $1 (see --help)" ;;
+esac
+
+source= out=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o) [ $# -ge 2 ] || die "-o needs a file"; out=$2; shift ;;
+    -*) die "unknown option $1" ;;
+    *) [ -z "$source" ] || die "one file at a time"; source=$1 ;;
+  esac
+  shift
+done
+[ -n "$source" ] || die "no file to build"
+[ -f "$source" ] || die "no such file: $source"
+name=$(basename "$source")
+name=${name%.*}
+name=$(printf '%s' "$name" | tr -c 'A-Za-z0-9_' _)
+case $name in [0-9]* | '') name=_$name ;; esac
+[ -n "$out" ] || out=$name
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+lib=$here/lib
+common="--library-crates $libraries --crate-name $name --target aarch64-linux"
+for library in core os access global alloc heap std; do
+  common="$common --interface $lib/$library.interface --codegen-interface $lib/$library.rtc"
+done
+threads=$(nproc 2> /dev/null || echo 1)
+# The words of `common` have no spaces but those between them: the folder's name is checked here.
+case $lib in *' '*) die "the folder of the installation has a space in its name: $lib" ;; esac
+"$here/libexec/rattle-compiler" interface $common --threads "$threads" --output "$work/app.interface" \
+  --codegen-output "$work/app.rtc" "$source"
+"$here/libexec/rattle-compiler" object $common --threads "$threads" --baseline --output "$work/app.object" "$source"
+"$here/libexec/rattle-link" link --unproved --target aarch64-linux --library-crates "$libraries" --crate-name "$name" \
+  --output "$out" "$lib"/access.object "$lib"/alloc.object "$lib"/core.object "$lib"/global.object "$lib"/heap.object \
+  "$lib"/os.object "$lib"/std.object "$work/app.object"

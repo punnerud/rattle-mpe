@@ -78,6 +78,18 @@ jobs:
           name: linux-arm64-trial
           path: ${{ runner.temp }}/exe/built.tar.gz
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-trial-compiler
+          path: |
+            ${{ runner.temp }}/exe/native.tar.gz
+            ${{ runner.temp }}/exe/tree.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-trial-install
+          path: ${{ runner.temp }}/exe/install
+          if-no-files-found: error
 
   # Every test three times on the runner's own kernel, to show unstable ones.
   run:
@@ -96,14 +108,19 @@ jobs:
   # The tests that have to do with pages, under kernels with other page sizes, in QEMU on the runner: 16 KiB is
   # Raspberry Pi 5's own kernel (but not its hardware), 64 KiB is Ubuntu's kernel for it. One boot each.
   pages:
-    name: ${{ matrix.page }} pages in QEMU (experimental)
+    name: ${{ matrix.page }} pages, ${{ matrix.cpu }}, in QEMU (experimental)
     needs: build
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        page: [16k, 64k]
+        # The processor of a Raspberry Pi 5 with its kernel, and a server's without FlagM with 64 KiB pages.
+        include:
+          - page: 16k
+            cpu: cortex-a76
+          - page: 64k
+            cpu: neoverse-n1
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -133,4 +150,82 @@ jobs:
           sudo chmod a+r image
           ls -l image
       - name: Boot it and run the programs
-        run: bash boot.sh kernel/image
+        run: bash boot.sh kernel/image ${{ matrix.cpu }}
+
+  # The compiler as an arm64 program compiles the standard library and itself, and every object and both programs have to
+  # be the bytes that the x86-64 compiler wrote.
+  itself:
+    name: the compiler on arm64 compiles itself (experimental)
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-trial-compiler
+      - name: Unpack
+        run: |
+          mkdir cross tree
+          tar -xzf native.tar.gz -C cross
+          tar -xzf tree.tar.gz -C tree
+      - name: Compile the standard library, the compiler and the linker
+        run: |
+          set -euo pipefail
+          chmod +x cross/rattle-compiler cross/rattle-link
+          start=$(date +%s)
+          RATTLE=$PWD/cross/rattle-compiler LINK=$PWD/cross/rattle-link python3 -I tree/tools/linux-arm64-trial/native.py tree native
+          echo "all of it: $(($(date +%s) - start)) s on $(nproc) processors"
+      - name: The same bytes as the x86-64 compiler wrote
+        run: |
+          diff cross/objects.sum native/objects.sum
+          cmp cross/rattle-compiler native/rattle-compiler
+          cmp cross/rattle-link native/rattle-link
+          echo "$(wc -l < native/objects.sum) objects and both programs are the same"
+      - name: Time the standard library and hello
+        run: |
+          set -euo pipefail
+          cd tree
+          start=$(date +%s.%N)
+          for library in core os access global alloc heap std; do
+            deps=
+            case $library in
+              os | global) below=core ;;
+              access) below="core os" ;;
+              alloc) below="core global" ;;
+              heap) below="core os access" ;;
+              std) below="core os access global alloc heap" ;;
+              *) below= ;;
+            esac
+            for d in $below; do deps="$deps --interface ../$d.interface --codegen-interface ../$d.rtc"; done
+            common="--library-crates core,os,access,global,alloc,heap,std --crate-name $library --target aarch64-linux --threads $(nproc) $deps"
+            ../cross/rattle-compiler interface $common --output ../$library.interface --codegen-output ../$library.rtc library/$library/src/lib.rt
+            ../cross/rattle-compiler object $common --baseline --output ../$library.object library/$library/src/lib.rt
+          done
+          echo "std: $(echo "$(date +%s.%N) - $start" | bc) s"
+          cd ..
+          mkdir unpacked && cp cross/rattle-compiler cross/rattle-link unpacked/
+          mkdir -p hello/bin hello/libexec && cp tree/tools/linux-arm64-trial/dist/rattle hello/bin/ && mv unpacked/* hello/libexec/
+          cp -R cross/lib hello/lib && echo experimental > hello/VERSION
+          echo 'fn main() -> u8 { println!("hello"); 0 }' > hello.rt
+          /usr/bin/time -f "hello: %e s, %M KB" hello/bin/rattle build hello.rt -o hello.out
+          ./hello.out
+
+  # The archive and the installer in clean containers, as a user without root.
+  install:
+    name: install in ${{ matrix.image }} (experimental)
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12']
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-trial-install
+          path: install
+      - name: Install, build hello, uninstall
+        run: |
+          chmod -R a+rX install
+          docker run --rm -v "$PWD/install:/t:ro" ${{ matrix.image }} sh /t/test-install.sh /t

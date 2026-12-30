@@ -79,4 +79,17 @@ say "the files for pages of 4, 16 and 64 KiB"
 python3 -I tools/linux-arm64-trial/check_pages.py "$out/work/built" | tail -5
 cp tools/linux-arm64-trial/run.sh tools/linux-arm64-trial/boot.sh "$out/work/"
 tar -czf "$out/built.tar.gz" -C "$out/work" built run.sh boot.sh
+
+say "the compiler itself as a program for aarch64-linux"
+# The crates that name their targets get aarch64-macos too, so that they can be compiled for arm64 (native.py).
+for top in compiler/cli/bootstrap compiler/cli/link_linux_arm64; do bash tools/arm64-port/M4.2/gen-crates.sh "$PWD" "$top"; done |
+  awk '!seen[$1]++' | while read -r line; do set -- $line; [ ! -f "${2:-}" ] || echo "$line"; done > "$out/sources.crates"
+python3 -I tools/arm64-port/M4.2/add-a64-targets.py "$PWD" "$out/sources.crates" "$out/targets.txt"
+RATTLE=$rattle LINK=$linker python3 -I tools/linux-arm64-trial/native.py "$PWD" "$out/native"
+tar -czf "$out/native.tar.gz" -C "$out/native" rattle-compiler rattle-link lib objects.sum
+# What the arm64 machine needs to compile all of it again.
+tar -czf "$out/tree.tar.gz" BUILD.bazel compiler library bootstrap build/compiler tools/arm64-port/M4.2 tools/linux-arm64-trial
+version=experimental-$(git rev-parse --short HEAD)
+tools/linux-arm64-trial/package.sh "$out/native" "$version" "$out/install"
+cp tools/linux-arm64-trial/test-install.sh "$out/install/"
 say "done"

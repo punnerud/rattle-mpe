@@ -1,5 +1,5 @@
 #!/bin/bash
-# boot.sh KERNEL: boots KERNEL once in QEMU (no hardware help) with BusyBox, which runs run.sh on built/ beside this,
+# boot.sh KERNEL CPU: boots KERNEL on a CPU (QEMU's name of it) once in QEMU (no hardware help) with BusyBox, which runs run.sh on built/ beside this,
 # the tests that have to do with pages. So they run on that kernel's size of page.
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
 kernel=$(realpath "$1") || exit 2
@@ -29,6 +29,6 @@ INIT
 chmod +x "$root/init"
 date +%s > "$root/now"
 (cd "$root" && find . | cpio -o -H newc --quiet -R 0:0) > "$root.cpio"
-timeout 2400 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 3072 -nographic -no-reboot -kernel "$kernel" \
+timeout 2400 qemu-system-aarch64 -M virt -cpu "${2:-max}" -smp 4 -m 3072 -nographic -no-reboot -kernel "$kernel" \
   -initrd "$root.cpio" -append "console=ttyAMA0 panic=-1 rdinit=/init loglevel=3" | tee boot.log
 grep -q "run.sh ended with 0" boot.log
