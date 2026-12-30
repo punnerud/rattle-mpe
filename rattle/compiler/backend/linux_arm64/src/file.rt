@@ -9,6 +9,7 @@
 //! The x86-64 writer (link's `elf.rt`, which a theorem covers) has pages of 4 KiB fixed in it.
 
 /// Where each segment starts, counted from the file's start and the image's.
+#[derive(Clone, Copy)]
 pub struct Places {
     pub text: u64,
     pub data: u64,
