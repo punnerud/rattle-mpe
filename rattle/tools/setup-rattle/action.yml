@@ -32,7 +32,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/rattle-download
-        key: rattle-package-${{ inputs.version }}-${{ steps.plan.outputs.system }}-prove-${{ inputs.prove }}
+        key: rattle-package-${{ inputs.version }}-${{ steps.plan.outputs.system }}-prove-${{ inputs.prove }}-${{ steps.plan.outputs.sums }}
     - shell: bash
       env:
         VERSION: ${{ inputs.version }}

@@ -29,7 +29,9 @@ if [ "$1" = plan ]; then
     linux-x64) [ "$PROVE" != true ] || reuses=yes ;;
     *) [ "$PROVE" != true ] || die "the release for $system can't prove: it checks no contract and no proof" ;;
   esac
-  printf 'system=%s\nreuses=%s\n' $system $reuses >> "$GITHUB_OUTPUT"
+  # The downloads' sums name their cache, so that a changed file of a version doesn't restore the old one.
+  sums=$(rows | awk '{ printf "%s%s", sep, substr($3 == "-" ? $2 : $3, 1, 64); sep = "-" }')
+  printf 'system=%s\nreuses=%s\nsums=%s\n' $system $reuses "$sums" >> "$GITHUB_OUTPUT"
   exit 0
 fi
 
