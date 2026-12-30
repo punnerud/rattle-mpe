@@ -1,0 +1,18 @@
+# EXPERIMENTAL: does the published ARM64 Linux package change a constant in fault/recipe_constants.rs?
+name: linux-arm64-fault
+on:
+  push:
+    branches: [linux-arm64-fault]
+permissions:
+  contents: read
+jobs:
+  fault:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSLO https://github.com/punnerud/rattle-mpe/releases/download/linux-arm64-2026-12-30/install-linux-arm64
+          sh install-linux-arm64
+          ~/.local/bin/rattle build fault/recipe_constants.rs -o fault/it || echo "RESULT: refused"
+          echo "RESULT: $(fault/it) (right: 38e08000d500401f)"
