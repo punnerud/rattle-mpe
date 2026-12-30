@@ -11,5 +11,9 @@ publish.workspace = true
 [dependencies]
 libc.workspace = true
 
+# the same calls on Windows
+[target.'cfg(windows)'.dependencies]
+antt-win = { path = "../antt-win" }
+
 [lints]
 workspace = true

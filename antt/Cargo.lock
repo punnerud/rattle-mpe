@@ -32,6 +32,7 @@ dependencies = [
 name = "antt-appendvec"
 version = "0.0.0"
 dependencies = [
+ "antt-win",
  "libc",
 ]
 
@@ -120,6 +121,7 @@ dependencies = [
 name = "antt-judge"
 version = "0.0.0"
 dependencies = [
+ "antt-win",
  "libc",
  "num-bigint",
 ]
@@ -234,9 +236,14 @@ name = "antt-values"
 version = "0.0.0"
 dependencies = [
  "antt-judge",
+ "antt-win",
  "libc",
  "num-bigint",
 ]
+
+[[package]]
+name = "antt-win"
+version = "0.0.0"
 
 [[package]]
 name = "autocfg"

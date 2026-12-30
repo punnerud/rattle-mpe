@@ -1,0 +1,259 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The part of `libc` that reserves memory, commits it, gives it back and asks for limits, with the same names and
+//! shapes, on Windows. A crate that uses it writes `use antt_win as libc;` under `cfg(windows)`. EXPERIMENTAL.
+//!
+//! Windows has no mapping that is writable at once and costs nothing until it is touched. A `MAP_NORESERVE` mapping is
+//! therefore reserved alone, and a vectored exception handler commits it, 64 KiB at a time, where it is first touched.
+//! Only the program's own reads and writes are served so: a system call that is handed an untouched page fails.
+#![cfg(windows)]
+#![allow(unsafe_code, non_camel_case_types, non_snake_case)]
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
+pub use std::ffi::{c_int, c_void};
+use std::sync::Once;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+
+pub type size_t = usize;
+
+pub const PROT_NONE: c_int = 0;
+pub const PROT_READ: c_int = 1;
+pub const PROT_WRITE: c_int = 2;
+pub const MAP_PRIVATE: c_int = 0x02;
+pub const MAP_ANON: c_int = 0x20;
+pub const MAP_ANONYMOUS: c_int = MAP_ANON;
+pub const MAP_NORESERVE: c_int = 0x4000;
+pub const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
+pub const MADV_FREE: c_int = 8;
+pub const RLIMIT_AS: c_int = 9;
+pub const RLIMIT_DATA: c_int = 2;
+pub const RLIM_INFINITY: u64 = u64::MAX;
+pub const _SC_PAGESIZE: c_int = 30;
+/// `ERROR_NOT_ENOUGH_MEMORY`: what `GetLastError`, and so `std::io::Error::last_os_error`, says.
+pub const ENOMEM: c_int = 8;
+
+#[repr(C)]
+pub struct rlimit {
+    pub rlim_cur: u64,
+    pub rlim_max: u64,
+}
+
+const MEM_COMMIT: u32 = 0x1000;
+const MEM_RESERVE: u32 = 0x2000;
+const MEM_DECOMMIT: u32 = 0x4000;
+const MEM_RELEASE: u32 = 0x8000;
+const PAGE_NOACCESS: u32 = 0x01;
+const PAGE_READWRITE: u32 = 0x04;
+const ACCESS_VIOLATION: u32 = 0xC000_0005;
+const CONTINUE_EXECUTION: i32 = -1;
+const CONTINUE_SEARCH: i32 = 0;
+/// What is committed at once where a lazy mapping is touched.
+const STEP: usize = 1 << 16;
+
+#[repr(C)]
+struct ExceptionRecord {
+    code: u32,
+    flags: u32,
+    record: *mut ExceptionRecord,
+    address: *mut c_void,
+    parameters: u32,
+    information: [usize; 15],
+}
+
+#[repr(C)]
+struct ExceptionPointers {
+    record: *mut ExceptionRecord,
+    context: *mut c_void,
+}
+
+#[repr(C)]
+struct SystemInfo {
+    architecture: u32,
+    page_size: u32,
+    lowest: *mut c_void,
+    highest: *mut c_void,
+    processor_mask: usize,
+    processors: u32,
+    processor_type: u32,
+    granularity: u32,
+    level: u16,
+    revision: u16,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn VirtualAlloc(at: *mut c_void, len: usize, how: u32, protect: u32) -> *mut c_void;
+    fn VirtualFree(at: *mut c_void, len: usize, how: u32) -> i32;
+    fn AddVectoredExceptionHandler(
+        first: u32,
+        handler: unsafe extern "system" fn(*mut ExceptionPointers) -> i32,
+    ) -> *mut c_void;
+    fn GetSystemInfo(info: *mut SystemInfo);
+}
+
+/// The lazy mappings. A slot is taken by its length and shows itself by its start; 0 and 0 is a free one. The handler
+/// reads them, so there is no lock and nothing is allocated.
+struct Slot {
+    start: AtomicUsize,
+    len: AtomicUsize,
+}
+
+static LAZY: [Slot; 4096] = [const {
+    Slot {
+        start: AtomicUsize::new(0),
+        len: AtomicUsize::new(0),
+    }
+}; 4096];
+
+/// The start and length of the lazy mapping that holds `address`.
+fn lazy_around(address: usize) -> Option<(usize, usize)> {
+    LAZY.iter().find_map(|slot| {
+        let start = slot.start.load(Acquire);
+        let len = slot.len.load(Acquire);
+        (start != 0 && address.wrapping_sub(start) < len).then_some((start, len))
+    })
+}
+
+unsafe extern "system" fn on_fault(pointers: *mut ExceptionPointers) -> i32 {
+    // SAFETY: the system hands a handler a valid record.
+    let record = unsafe { &*(*pointers).record };
+    if record.code != ACCESS_VIOLATION || record.parameters < 2 {
+        return CONTINUE_SEARCH;
+    }
+    let address = record.information[1];
+    let Some((start, len)) = lazy_around(address) else {
+        return CONTINUE_SEARCH;
+    };
+    let from = start + (address - start) / STEP * STEP;
+    let bytes = STEP.min(start + len - from);
+    // SAFETY: committing pages of a reservation changes no committed page's content, whoever else does so too.
+    let done = unsafe { VirtualAlloc(from as *mut c_void, bytes, MEM_COMMIT, PAGE_READWRITE) };
+    if done.is_null() {
+        CONTINUE_SEARCH
+    } else {
+        CONTINUE_EXECUTION
+    }
+}
+
+fn remember(start: usize, len: usize) -> bool {
+    static HANDLER: Once = Once::new();
+    HANDLER.call_once(|| {
+        // SAFETY: the handler lives as long as the program, and touches `LAZY` alone.
+        let added = unsafe { AddVectoredExceptionHandler(1, on_fault) };
+        assert!(!added.is_null(), "no exception handler could be added");
+    });
+    for slot in &LAZY {
+        if slot.len.compare_exchange(0, len, AcqRel, Acquire).is_ok() {
+            slot.start.store(start, Release);
+            return true;
+        }
+    }
+    false
+}
+
+fn forget(start: usize) {
+    if let Some(slot) = LAZY.iter().find(|slot| slot.start.load(Acquire) == start) {
+        slot.start.store(0, Release);
+        slot.len.store(0, Release);
+    }
+}
+
+/// Anonymous private mappings only, as the callers make them.
+///
+/// # Safety
+/// As `mmap(2)`'s.
+pub unsafe fn mmap(
+    hint: *mut c_void,
+    len: usize,
+    protect: c_int,
+    flags: c_int,
+    _fd: c_int,
+    _offset: i64,
+) -> *mut c_void {
+    let lazy = protect != PROT_NONE && flags & MAP_NORESERVE != 0;
+    let (how, access) = if protect == PROT_NONE || lazy {
+        (MEM_RESERVE, PAGE_NOACCESS)
+    } else {
+        (MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+    };
+    // SAFETY: a fresh region, which aliases nothing.
+    let mut at = unsafe { VirtualAlloc(hint, len, how, access) };
+    if at.is_null() && !hint.is_null() {
+        // SAFETY: the same, wherever the system likes.
+        at = unsafe { VirtualAlloc(std::ptr::null_mut(), len, how, access) };
+    }
+    if at.is_null() {
+        return MAP_FAILED;
+    }
+    // With no slot left the whole mapping is committed at once, if the system has so much.
+    if lazy && !remember(at.addr(), len) {
+        // SAFETY: the region was reserved just now.
+        if unsafe { VirtualAlloc(at, len, MEM_COMMIT, PAGE_READWRITE) }.is_null() {
+            // SAFETY: nobody else knows of it.
+            unsafe { VirtualFree(at, 0, MEM_RELEASE) };
+            return MAP_FAILED;
+        }
+    }
+    at
+}
+
+/// Makes pages of a mapping readable and writable, which is all that the callers ask for.
+///
+/// # Safety
+/// As `mprotect(2)`'s.
+pub unsafe fn mprotect(at: *mut c_void, len: usize, _protect: c_int) -> c_int {
+    // SAFETY: the caller's pages.
+    let done = unsafe { VirtualAlloc(at, len, MEM_COMMIT, PAGE_READWRITE) };
+    if done.is_null() { -1 } else { 0 }
+}
+
+/// Unmaps a whole mapping, which is all that the callers do.
+///
+/// # Safety
+/// As `munmap(2)`'s, and `at` is where a mapping begins.
+pub unsafe fn munmap(at: *mut c_void, _len: usize) -> c_int {
+    forget(at.addr());
+    // SAFETY: the caller's mapping.
+    if unsafe { VirtualFree(at, 0, MEM_RELEASE) } == 0 { -1 } else { 0 }
+}
+
+/// `MADV_FREE`, on a lazy mapping: the pages are given back, and read as zero when they are touched again.
+///
+/// # Safety
+/// The caller holds the pages alone and may set them to zero.
+pub unsafe fn madvise(at: *mut c_void, len: usize, how: c_int) -> c_int {
+    if how != MADV_FREE || lazy_around(at.addr()).is_none() {
+        return -1;
+    }
+    // SAFETY: the caller's pages, inside one reservation.
+    if unsafe { VirtualFree(at, len, MEM_DECOMMIT) } == 0 { -1 } else { 0 }
+}
+
+/// Windows limits neither: both are infinite.
+///
+/// # Safety
+/// `limit` may be written to.
+pub unsafe fn getrlimit(_resource: c_int, limit: *mut rlimit) -> c_int {
+    // SAFETY: the caller's.
+    unsafe {
+        limit.write(rlimit {
+            rlim_cur: RLIM_INFINITY,
+            rlim_max: RLIM_INFINITY,
+        });
+    }
+    0
+}
+
+/// The page size, which is all that the callers ask for.
+///
+/// # Safety
+/// None; `unsafe` as `libc`'s is.
+pub unsafe fn sysconf(_name: c_int) -> i64 {
+    // SAFETY: the struct holds plain numbers, for which zero is a value.
+    let mut info: SystemInfo = unsafe { std::mem::zeroed() };
+    // SAFETY: it writes to `info` alone.
+    unsafe { GetSystemInfo(&mut info) };
+    i64::from(info.page_size)
+}

@@ -1,0 +1,14 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Memory that is reserved and committed as it is touched, and limits, on Windows: the calls that antt-appendvec,
+# antt-judge and antt-values make of libc elsewhere. Empty on every other system. EXPERIMENTAL; no dependencies.
+[package]
+name = "antt-win"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

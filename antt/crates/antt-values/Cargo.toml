@@ -13,6 +13,10 @@ libc.workspace = true
 # numerals that no word holds
 num-bigint.workspace = true
 
+# the same calls on Windows
+[target.'cfg(windows)'.dependencies]
+antt-win = { path = "../antt-win" }
+
 [dev-dependencies]
 antt-judge = { path = "../../kernels/judge" }
 

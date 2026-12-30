@@ -6,8 +6,8 @@ name: windows-antt
 on:
   workflow_dispatch:
   push:
-    branches: [windows-trial]
-    paths: [.github/workflows/windows-antt.yml]
+    branches: [windows-trial, windows-antt]
+    paths: [.github/workflows/windows-antt.yml, antt/**]
 
 permissions:
   contents: read

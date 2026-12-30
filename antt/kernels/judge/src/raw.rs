@@ -3,6 +3,8 @@
 
 //! The file with the `unsafe` code, four calls of which term.rs answers for: memory that is reserved whole and committed as it is touched.
 
+#[cfg(windows)]
+use antt_win as libc;
 use crate::globals::Globals;
 use crate::limit::{Limit, Meter, limit, stack_address};
 use crate::machine::{Machine, Memory};
