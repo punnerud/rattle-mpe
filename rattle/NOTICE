@@ -1782,3 +1782,6 @@ From the same commit, for the same target:
 - The rule that NAME.windows.rt stands in for NAME.rt (compiler/driver/src/modules.rt, from its commit 6f48a50a7),
   and the dropping of unused declarations of foreign functions (compiler/backend/windows/src/imports.rt,
   `without_unused`), follow its code.
+- The `.windows.rt` twins of library/std/src/path, path/{buffer,components,key,queries}, fs/{control,links,working}
+  and env/strings, and of library/core/src/ffi (several link to files in library/third_party/rust/std/src). Changed:
+  `extern "win64"` is written `extern "C"`; path.windows.rt is without the module `name`.
