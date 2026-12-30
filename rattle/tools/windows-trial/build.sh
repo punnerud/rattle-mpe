@@ -72,38 +72,16 @@ else
 fi
 
 # The programs. Each library has the interfaces of those that it uses, directly or through another.
+source tools/windows-trial/libraries.sh
 say "the library for x86_64-windows"
 lib=$PWD/build/windows
-libraries=core,os,access,global,alloc,heap,std
-deps_of() {
-  case $1 in
-    core) ;;
-    os | global) echo core ;;
-    access) echo core os ;;
-    alloc) echo core global ;;
-    heap) echo core os access ;;
-    std) echo core os access global alloc heap ;;
-    app) echo core os access global alloc heap std ;;
-  esac
-}
-# one CRATE ROOT STEM
-one() {
-  local dependency options=(--library-crates "$libraries" --crate-name "$1" --target x86_64-windows)
-  for dependency in $(deps_of "$1"); do
-    options+=(--interface "$lib/$dependency.interface" --codegen-interface "$lib/$dependency.rtc")
-  done
-  "$rattle" interface "${options[@]}" --output "$lib/$3.interface" --codegen-output "$lib/$3.rtc" "$2"
-  "$rattle" object "${options[@]}" --baseline --output "$lib/$3.object" "$2"
-}
-for crate in core os access global alloc heap std; do
-  one "$crate" "$PWD/library/$crate/src/lib.rt" "$crate"
-done
+build_libraries "$lib" baseline
 # From their own folder, so that no path of this machine gets into a program.
 cd tools/windows-trial
 for source in *.rs *.rt; do
   program=${source%.*}
   say "$program.exe"
-  one app "$source" "$program"
+  one "$lib" baseline app "$source" "$program"
   "$linker" link --unproved --target x86_64-windows --library-crates "$libraries" --crate-name app \
     --output "$out/$program.exe" "$lib"/{access,alloc,core,global,heap,os,std}.object "$lib/$program.object"
 done
@@ -111,5 +89,7 @@ cd ../..
 say "the original's tests of the library"
 python3 -B tools/windows-trial/tests.py --rattle "$rattle" --linker "$linker" --lib "$lib" --out "$out/tests"
 cp tools/windows-trial/run-tests.py "$out/tests/"
+mkdir -p "$out/linker"
+cp "$linker" "$out/linker/"
 say "done"
 (cd "$out" && sha256sum ./*.exe)

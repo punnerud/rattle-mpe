@@ -1,0 +1,24 @@
+// EXPERIMENTAL: whether a descriptor's number is used again at once after it is closed. Only our programs can ask it
+// (Rust on Windows has no std::os::fd). Nothing about Windows is verified.
+#![dialect(Rust)]
+
+use std::io;
+use std::os::fd::{AsFd, AsRawFd};
+
+fn main() -> io::Result<()> {
+    let (mut again, mut another) = (0, 0);
+    for _ in 0..1000 {
+        let first = io::stdout().as_fd().try_clone_to_owned()?;
+        let second = first.try_clone()?;
+        let number = first.as_raw_fd();
+        drop(first);
+        let third = second.try_clone()?;
+        if third.as_raw_fd() == number {
+            again += 1;
+        } else {
+            another += 1;
+        }
+    }
+    println!("of 1000 closed numbers, the next copy took the same one {again} times and another {another} times");
+    Ok(())
+}

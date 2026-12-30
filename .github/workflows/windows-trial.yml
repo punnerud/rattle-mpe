@@ -260,7 +260,7 @@ jobs:
     name: tests of the library on windows-latest (experimental)
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -268,5 +268,5 @@ jobs:
       - name: Run the tests
         shell: pwsh
         run: |
-          python -I run-tests.py .
+          python -I run-tests.py . 5
           exit $LASTEXITCODE

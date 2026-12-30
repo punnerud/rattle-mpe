@@ -8,62 +8,25 @@ whether ours prints the same: an answer from outside.
 EXPERIMENTAL: nothing about Windows is verified."""
 import json, os, pathlib, subprocess, sys, tempfile
 
-folder = pathlib.Path(sys.argv[1]).resolve()
-
-
-def ask_rust(folder, test, ours):
-    """Builds the test's source with `rustc`, runs it as ours was run, and says what it did and whether ours agrees."""
-    name = test["name"]
+def run(folder, test, program=None):
+    """One run of a test's program in an empty folder; None if it did not end in two minutes."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
-        program = pathlib.Path(scratch) / "reference.exe"
-        built = subprocess.run(["rustc", "--edition", "2024", "--crate-name", "reference", "-o", str(program),
-                                str(folder / test["reference"])], cwd=scratch, capture_output=True, timeout=300)
-        if built.returncode:
-            return f"== {name}: rustc does not build it\n{built.stderr.decode(errors='replace')[-1500:]}"
         stdin = (folder / test["input"]).read_bytes() if "input" in test else b""
         try:
-            done = subprocess.run([str(program), *(test["arguments"] or [scratch])], cwd=scratch, input=stdin,
-                                  capture_output=True, timeout=120, env=os.environ | test["variables"])
+            return subprocess.run([str(program or folder / test["exe"]), *(test["arguments"] or [scratch])], cwd=scratch,
+                                  input=stdin, capture_output=True, timeout=120, env=os.environ | test["variables"])
         except subprocess.TimeoutExpired:
-            return f"== {name}: Rust's program did not end"
-    same = done.stdout == ours.stdout and done.returncode % 2**32 == ours.returncode % 2**32
-    text = f"== {name}: status {done.returncode % 2**32:#x}; ours is {'the same' if same else 'different'}\n"
-    text += "-- Rust\n" + done.stdout.decode(errors="replace")
-    if not same:
-        text += f"-- ours, status {ours.returncode % 2**32:#x}\n" + ours.stdout.decode(errors="replace")
-    return text
+            return None
 
 
-passed, own, failed, skipped, outside = [], [], [], [], []
-for test in json.loads((folder / "tests.json").read_text()):
-    name = test["name"]
-    if "skipped" in test:
-        skipped.append(f"{name}: {test['skipped']}")
-        continue
-    if "not_built" in test:
-        failed.append(f"{name}: not built: {test['not_built']}")
-        continue
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
-        stdin = open(folder / test["input"], "rb") if "input" in test else subprocess.DEVNULL
-        try:
-            done = subprocess.run([str(folder / test["exe"]), *(test["arguments"] or [scratch])], cwd=scratch,
-                                  stdin=stdin, capture_output=True, timeout=120, env=os.environ | test["variables"])
-        except subprocess.TimeoutExpired:
-            failed.append(f"{name}: not ended after two minutes")
-            continue
-        finally:
-            if "input" in test:
-                stdin.close()
-    if "reference" in test:
-        outside.append(ask_rust(folder, test, done))
+def judge(folder, test, done):
+    """None if the run is as expected, and else why not."""
+    if done is None:
+        return "not ended after two minutes"
     status = done.returncode % 2**32
     want = (folder / test["output"]).read_bytes() if "output" in test else b""
     if status == test["status"] and done.stdout == want:
-        if "windows" in test:
-            own.append(f"{name}: {test['windows']}")
-        else:
-            passed.append(name)
-        continue
+        return None
     why = f"status {status:#x}, not {test['status']:#x}" if status != test["status"] else "other output"
     if done.stdout != want:
         got, expected = done.stdout.split(b"\n"), want.split(b"\n")
@@ -72,16 +35,83 @@ for test in json.loads((folder / "tests.json").read_text()):
     errors = done.stderr.decode(errors="replace").strip().splitlines()
     if errors:
         why += f"; standard error: {errors[-1][:200]}"
-    failed.append(f"{name}: {why}")
+    return why
+
+
+def ask_rust(folder, test, ours):
+    """Builds the test's source with `rustc`, runs it as ours was run, and says where ours differs."""
+    name = test["name"]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+        program = pathlib.Path(scratch) / "reference.exe"
+        built = subprocess.run(["rustc", "--edition", "2024", "--crate-name", "reference", "-o", str(program),
+                                str(folder / test["reference"])], cwd=scratch, capture_output=True, timeout=300)
+        if built.returncode:
+            text = f"== {name}: rustc does not build it\n{built.stderr.decode(errors='replace')[-800:]}"
+            return text + "-- ours\n" + ours.stdout.decode(errors="replace") if "probe" in test else text
+        done = run(folder, test, program)
+    if done is None or ours is None:
+        return f"== {name}: Rust's program or ours did not end"
+    theirs = done.stdout.decode(errors="replace").splitlines()
+    mine = ours.stdout.decode(errors="replace").splitlines()
+    differ = [i for i in range(max(len(theirs), len(mine)))
+              if i >= len(theirs) or i >= len(mine) or theirs[i] != mine[i]]
+    status = (done.returncode % 2**32, ours.returncode % 2**32)
+    text = f"== {name}: status of Rust {status[0]:#x}, of ours {status[1]:#x}; {len(theirs)} and {len(mine)} lines, "
+    text += f"{len(differ)} differ\n"
+    for i in differ[:6]:
+        text += f"line {i + 1}\n  Rust {theirs[i:i + 1]}\n  ours {mine[i:i + 1]}\n"
+    return text
+
+
+folder = pathlib.Path(sys.argv[1]).resolve()
+repeat = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+passed, own, failed, unstable, skipped, outside = [], [], [], [], [], []
+tests = json.loads((folder / "tests.json").read_text())
+probes = [test for test in tests if test.get("probe")]
+tests = [test for test in tests if not test.get("probe")]
+for test in tests:
+    name = test["name"]
+    if "skipped" in test:
+        skipped.append(f"{name}: {test['skipped']}")
+        continue
+    if "not_built" in test:
+        failed.append(f"{name}: not built: {test['not_built']}")
+        continue
+    runs = [run(folder, test) for _ in range(repeat)]
+    if "reference" in test:
+        outside.append(ask_rust(folder, test, runs[0]))
+    whys = [judge(folder, test, done) for done in runs]
+    faults = [why for why in whys if why]
+    if not faults:
+        if "windows" in test:
+            own.append(f"{name}: {test['windows']}")
+        else:
+            passed.append(name)
+    elif len(faults) < len(whys):
+        unstable.append(f"{name}: failed {len(faults)} of {repeat} runs: {faults[0]}")
+    else:
+        failed.append(f"{name}: {faults[0]}")
+
+for test in probes:
+    if "not_built" in test:
+        outside.append(f"== {test['name']}: ours is not built: {test['not_built']}")
+    else:
+        outside.append(ask_rust(folder, test, run(folder, test)))
+
+# The one test that has been seen to answer both ways, many times.
+for test in tests:
+    if test["name"] == "tests/library/io:descriptors" and "exe" in test:
+        faults = [why for why in (judge(folder, test, run(folder, test)) for _ in range(200)) if why]
+        outside.append(f"== {test['name']}, 200 runs: {len(faults)} failed" + (f": {faults[0]}" if faults else ""))
 
 report = [f"passed {len(passed)}, passed with Windows' own expectation {len(own)}, failed {len(failed)}, "
-          f"skipped {len(skipped)} (experimental, nothing is verified)",
-          "", "failed:", *failed, "", "passed with Windows' own expectation:", *own, "", "skipped:", *skipped]
+          f"unstable {len(unstable)}, skipped {len(skipped)}; each run {repeat} times (experimental, nothing is verified)",
+          "", "failed:", *failed, "", "unstable:", *unstable, "", "passed with Windows' own expectation:", *own, "", "skipped:", *skipped]
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 print("\n".join(report))
-print("\nWhat Rust on this machine prints for the tests with an expectation of Windows' own:")
+print("\nBeside Rust on this machine, and other questions:")
 print("\n".join(outside))
 if "GITHUB_STEP_SUMMARY" in os.environ:
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("\n".join(["```", *report, "```", ""]))
-sys.exit(1 if failed else 0)
+sys.exit(1 if failed or unstable else 0)

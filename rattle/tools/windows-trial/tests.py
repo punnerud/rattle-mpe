@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""tests.py --rattle R --linker L --lib DIR --out OUT [--jobs N]: builds the original's program tests of the standard
-library (tests/library) for x86_64-windows, as their BUILD.bazel files name them, with the baseline generator.
+"""tests.py --rattle R --linker L --lib DIR --out OUT [--level baseline|quick|o3] [--jobs N]: builds the original's program tests of the standard
+library (tests/library) for x86_64-windows, as their BUILD.bazel files name them, with the baseline generator, or
+as levels.sh asks: `quick` is a dev build, `o3` the fastest code; DIR then has the libraries built at O3.
 
 EXPERIMENTAL: nothing about Windows is verified. DIR has the library's interfaces, layouts and objects for that
 target, as build.sh leaves them. OUT gets the programs, the files that they are compared with, and tests.json, which
@@ -26,7 +27,8 @@ WINDOWS = {
     "tests/library/io:vectored": {"why": "a read of a pipe or a file into several buffers may stop after the first that "
                                   "holds bytes, as std's on Windows does (std::io::Read::read_vectored)"},
     "tests/library/net:options": {"why": "the time to live of a new socket is the system's, 128 on Windows (ttl gives "
-                                  "the IP_TTL option, std::net::UdpSocket::ttl)"},
+                                  "the IP_TTL option, std::net::UdpSocket::ttl), and the exchange with an IPv4 group over "
+                                  "the loopback ends in an error there, in Rust's std too"},
     "tests/library/paths:every_short_path": {"why": SEPARATOR},
     "tests/library/paths:listing": {"why": SEPARATOR},
     "tests/library/paths:own_path": {"why": SEPARATOR},
@@ -92,6 +94,7 @@ def main():
         parser.add_argument("--" + name, required=True, type=lambda p: pathlib.Path(p).resolve())
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     parser.add_argument("--threads", type=int, default=2, help="of one compiler")
+    parser.add_argument("--level", choices=["baseline", "quick", "o3"], default="baseline")
     parser.add_argument("--only", help="a regular expression of names")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -117,9 +120,21 @@ def main():
         if not roots:
             return entry | {"not_built": "no root file"}
         root = roots[0].relative_to(ROOT).as_posix()
+        interface = [args.rattle, "interface", *common, "--output", work / "app.interface",
+                     "--codegen-output", work / "app.rtc", root]
+        if args.level == "baseline":
+            code = [[args.rattle, "object", *common, "--baseline", "--output", work / "app.object", root]]
+        else:
+            # `bodies`, then `object`: a dev build takes the bodies that the crates below export, and O3 all of theirs.
+            own = work / "app.rtb"
+            words = ["--library-crates", ",".join(LIBRARIES), "--crate-name", common[3], "--target", "x86_64-windows",
+                     "--threads", str(args.threads), "--output", work / "app.object"]
+            below = [args.lib / f"{library}.{'rtg' if args.level == 'quick' else 'rtb'}" for library in libraries]
+            code = [[args.rattle, "bodies", *common, "--export-output", work / "app.rtg", "--output", own, root],
+                    [args.rattle, "object", *words, *(["-O3"] if args.level == "o3" else []), own, *below]]
         steps = [
-            [args.rattle, "interface", *common, "--output", work / "app.interface", "--codegen-output", work / "app.rtc", root],
-            [args.rattle, "object", *common, "--baseline", "--output", work / "app.object", root],
+            interface,
+            *code,
             [args.linker, "link", "--library-crates", ",".join(LIBRARIES), "--crate-name", common[3], "--unproved",
              "--target", "x86_64-windows", "--output", args.out / f"{stem}.exe",
              *[args.lib / f"{library}.object" for library in sorted(libraries, key=lambda l: l + ".object")],
@@ -140,6 +155,9 @@ def main():
             if attributes.get(key):
                 shutil.copy(folder / attributes[key], args.out / f"{stem}.{key}")
                 entry[key] = f"{stem}.{key}"
+        if name.startswith("probes:"):
+            (args.out / f"{stem}.reference.rs").write_text((ROOT / root).read_text())
+            return entry | {"probe": True, "reference": f"{stem}.reference.rs"}
         if name in WINDOWS:
             own = folder / f"{name.split(':')[1]}.windows.out"
             if "status" in WINDOWS[name]:
@@ -153,13 +171,19 @@ def main():
             entry["reference"] = f"{stem}.reference.rs"
         return entry
 
-    chosen = [t for t in targets() if not args.only or re.search(args.only, t[0])]
+    # probes/: small programs that run-tests.py compares with what Rust on Windows makes of the same source.
+    probes = []
+    for source in sorted((ROOT / "tools/windows-trial/probes").glob("*.r[st]")):
+        attributes = {"root": source.name, "deps": ["//library/std"]}
+        probes.append((f"probes:{source.stem}", source.parent, attributes))
+
+    chosen = [t for t in [*targets(), *probes] if not args.only or re.search(args.only, t[0])]
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         entries = list(pool.map(build, chosen))
     shutil.rmtree(args.out / "work", ignore_errors=True)
     (args.out / "tests.json").write_text(json.dumps(entries, indent=1) + "\n")
     built = sum("exe" in e for e in entries)
-    print(f"{len(entries)} tests: {built} built, {sum('not_built' in e for e in entries)} not built, "
+    print(f"{args.level}: {len(entries)} tests: {built} built, {sum('not_built' in e for e in entries)} not built, "
           f"{sum('skipped' in e for e in entries)} skipped")
     for entry in entries:
         if "not_built" in entry:
