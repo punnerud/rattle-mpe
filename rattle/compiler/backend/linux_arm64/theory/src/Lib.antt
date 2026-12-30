@@ -1,14 +1,16 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- What the link puts in place of CFINV on a processor without it. From memory, a branch there, three words and the
--- branch back leave everything as CFINV does but X18, the link's scratch register (`replaced_step`). So a run of a
--- program is matched by a run of the program with the replacements (`followed`), if each of its other steps is: that
--- those words read no X18 and no byte of the changed code is `followed`'s premise, and isn't proved here.
--- The model is the arm64 backend's (`../../arm64/model`). Nothing here is used by another crate.
+-- What the link puts in place of CFINV on a processor without it, and what the runtime asks of the kernel. From
+-- memory, a branch there, three words and the branch back leave everything as CFINV does but X18, the link's scratch
+-- register (`replaced_step`). So a run of a program is matched by a run of the program with the replacements
+-- (`followed`), if each of its other steps is. `Image.run_matched` says what a word has to pass for that; the other
+-- pieces that the link adds are premises there. `Kernel` is what is assumed of arm64 Linux for `write` and
+-- `exit_group`. The model is the arm64 backend's (`../../arm64/model`). Nothing here is used by another crate.
 
 pub mod Poke
 pub mod Reach
 pub mod Image
+pub mod Kernel
 
 from Arm64.Decode use branch, decode, decode_more
 from Arm64.Richer use decode_richer, logical_constant, repeated

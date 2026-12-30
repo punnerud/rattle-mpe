@@ -1,5 +1,1 @@
-{
-  "name": "LinuxArm64",
-  "mounts": {"std": "../../../../../antt/lib", "native": "../../../../../antt/lib/native", "Arm64": "../../arm64/model", "RattleIntegers": "../../../../logic/semantics/integers", "RattleIeee": "../../../../logic/semantics/ieee"},
-  "native-extensions": ["nat"]
-}
+{"name": "LinuxArm64", "mounts": {"std": "../../../../../antt/lib", "native": "../../../../../antt/lib/native", "Arm64": "../../arm64/model", "RattleIntegers": "../../../../logic/semantics/integers", "RattleIeee": "../../../../logic/semantics/ieee", "RattleThreads": "../../refinement/threads", "RattleBehavior": "../../refinement/behavior", "RattleFunction": "../../refinement/function", "RattleInstances": "../../refinement/instances", "RattleDenotation": "../../../../logic/semantics/denotation", "RattleLanguage": "../../../../logic/semantics/language", "RattleMachine": "../../../../logic/semantics/machine", "RattleMemory": "../../../../logic/semantics/memory", "RattleTrees": "../../../../logic/semantics/trees"}, "native-extensions": ["nat", "char", "string"]}

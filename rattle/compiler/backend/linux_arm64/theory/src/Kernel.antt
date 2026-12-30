@@ -1,0 +1,208 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the runtime needs of arm64 Linux, for `write` and `exit_group`: the shape of `../../../arm64/darwin`'s
+-- `IsDarwin`, with a request due where the pc is at an `SVC #0` and not at a function of libSystem. Nothing here is
+-- proved of Linux: it is what is assumed of it.
+
+from LinuxArm64 use step, word_at
+from Arm64.Decode use decode, decode_more
+from Arm64.Richer use decode_richer, logical_constant, repeated
+from Arm64.Execute use Machine
+from Arm64.State use Registers
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use zero-bit_or
+from RattleBehavior.Behavior use exited, overflowed, panicked
+from RattleFunction.Processor use Processor
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Bytes use range
+from RattleThreads.Kernel use Kernel, Service, ends_process, finds_transfer
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.Logic use Empty
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub data Call : Type 0 where
+  exits writes_file : Call
+
+-- The numbers of arm64 Linux's table, which X8 holds.
+pub number_of : Call → ℕ
+number_of exits = 94  -- `exit_group`
+number_of writes_file = 64
+
+-- What a call with these registers asks for. The words of a `write`'s transfer are those of `IsDarwin`'s.
+pub service_for : Call → (x : ℕ → ℕ) → Service
+service_for exits x = ends_process (exited (x 0 % 256))
+service_for writes_file x =
+    finds_transfer λ _. some (record {
+      name = "write";
+      arguments = [ x 0 % 2 ^ 32, x 2 ];
+      sent = [ range (x 1) (x 2) ];
+      unshown = 0;
+      filled = [];
+      lent = none;
+    })
+
+-- What X0 holds after it: a count of at most as many bytes as were asked for, or an error's number taken from 0.
+-- `exit_group` doesn't come back.
+pub Gives : Call → (x : ℕ → ℕ) → (result : ℤ) → (x0 : ℕ) → Type 0
+Gives exits _ _ _ = Empty
+Gives writes_file x (pos count) x0 = (count ≤ x 2) × (x0 ≡ count)
+Gives writes_file _ (negsuc error) x0 = (error < 4095) × (x0 ≡ 2 ^ 64 - suc error)
+
+-- Linux goes on at the next word and changes X0 alone.
+pub record Returns (call : Call) (before : Registers) (result : ℤ) (after : Registers) : Type 0 where
+  pub to_next : after.pc ≡ (before.pc + 4) % 2 ^ 64
+  pub gives : Gives call before.x result (after.x 0)
+  pub keeps : (i : ℕ) → eqb i 0 ≡ false → after.x i ≡ before.x i
+  pub keeps_sp : after.sp ≡ before.sp
+  pub keeps_n : after.n ≡ before.n
+  pub keeps_z : after.z ≡ before.z
+  pub keeps_c : after.c ≡ before.c
+  pub keeps_v : after.v ≡ before.v
+  pub keeps_q : after.q ≡ before.q
+
+-- `SVC #0`, `BRK #0` (the runtime's overflow trap) and a word of zeros (its other trap).
+pub svc_word : ℕ
+svc_word = 0xD4000001
+
+pub break_word : ℕ
+break_word = 0xD4200000
+
+pub record IsLinuxArm64 (processor : Processor) (view : processor.Registers → Registers)
+    (kernel : Kernel processor) (text : ℕ → ℕ) : Type 0 where
+  -- No request is due where the processor runs a word.
+  pub is_not_run : (registers : processor.Registers)
+      → (instr : _) → decode (word_at text (view registers).pc) ≡ some instr
+      → kernel.service_at registers ≡ none
+  pub panics : (registers : processor.Registers)
+      → word_at text (view registers).pc ≡ 0
+      → kernel.service_at registers ≡ some (ends_process panicked)
+  pub overflows : (registers : processor.Registers)
+      → word_at text (view registers).pc ≡ break_word
+      → kernel.service_at registers ≡ some (ends_process overflowed)
+  pub serves : (registers : processor.Registers) (call : Call)
+      → word_at text (view registers).pc ≡ svc_word
+      → (view registers).x 8 ≡ number_of call
+      → kernel.service_at registers ≡ some (service_for call (view registers).x)
+  pub resumes : (before after : processor.Registers) (call : Call) (result : ℤ)
+      → word_at text (view before).pc ≡ svc_word
+      → (view before).x 8 ≡ number_of call
+      → kernel.Resumes before result after
+      → Returns call (view before) result (view after)
+
+-- ## The link's shim, up to its `SVC`
+--
+-- The words of `calls.rt` for a call with a number of its own: `BEFORE`, `movz x8`, `mov x3, x7`, `mov x17, x0`. The
+-- text is R+X, so they are run in order, whatever is stored. The runtime's registers are x86-64's by number: the
+-- call's arguments are in X7 (rdi), X6 (rsi) and X2 (rdx). The way back isn't shown.
+
+pub shim_to_call : (movz : ℕ) → Machine → Machine
+shim_to_call movz m =
+    step 0xAA0003F1 (step 0xAA0703E3 (step movz (step 0xAA0A03E7 (step 0xAA0903E5 (step 0xAA0803E4
+      (step 0xAA0603E1 (step 0xAA0703E0 (step 0xA9042BE2 (step 0xA90327E8 (step 0xA9021FE6 (step 0xA90117E4
+        (step 0xA9000FE1 (step 0xD10143FF m)))))))))))))
+
+pub record Asks (call : Call) (from after : Registers) : Type 0 where
+  pub number : after.x 8 ≡ number_of call
+  pub first : after.x 0 ≡ from.x 7 % 2 ^ 64
+  pub second : after.x 1 ≡ from.x 6 % 2 ^ 64
+  pub third : after.x 2 ≡ from.x 2
+
+pub asks_write : (m : Machine) → Asks writes_file m.registers (shim_to_call 0xD2800808 m).registers
+unfolding shim_to_call step decode decode_more decode_richer logical_constant repeated number_of
+asks_write m = record {
+  number = refl;
+  first = zero-bit_or (m.registers.x 7 % 2 ^ 64);
+  second = zero-bit_or (m.registers.x 6 % 2 ^ 64);
+  third = refl;
+}
+
+pub asks_exit : (m : Machine) → Asks exits m.registers (shim_to_call 0xD2800BC8 m).registers
+unfolding shim_to_call step decode decode_more decode_richer logical_constant repeated number_of
+asks_exit m = record {
+  number = refl;
+  first = zero-bit_or (m.registers.x 7 % 2 ^ 64);
+  second = zero-bit_or (m.registers.x 6 % 2 ^ 64);
+  third = refl;
+}
+
+-- ## A kernel that is as said, so that nothing above asks for what can't be
+
+pub due : (word : ℕ) (x : ℕ → ℕ) → Option Service
+due word x =
+    cond (eqb word 0) (some (ends_process panicked)) (
+      cond (eqb word break_word) (some (ends_process overflowed)) (
+        cond (eqb word svc_word) (
+          cond (eqb (x 8) 94) (some (service_for exits x))
+            (cond (eqb (x 8) 64) (some (service_for writes_file x)) none))
+          none))
+
+pub record Resumed (text : ℕ → ℕ) (before : Registers) (result : ℤ) (after : Registers) : Type 0 where
+  pub call : Call
+  pub number : before.x 8 ≡ number_of call
+  pub returns : Returns call before result after
+
+pub witness : (processor : Processor) (view : processor.Registers → Registers) (text : ℕ → ℕ) → Kernel processor
+witness processor view text = record {
+  service_at = λ registers. due (word_at text (view registers).pc) (view registers).x;
+  Resumes = λ before result after. Resumed text (view before) result (view after);
+  Forks = λ _ _. Empty;
+}
+
+-- `UDF #0`, `BRK #0` and `SVC #0` aren't words that the processor runs.
+pub zero_is_no_word : decode 0 ≡ none
+unfolding decode decode_more decode_richer logical_constant repeated
+zero_is_no_word = refl
+
+pub break_is_no_word : decode 0xD4200000 ≡ none
+unfolding decode decode_more decode_richer logical_constant repeated
+break_is_no_word = refl
+
+pub svc_is_no_word : decode 0xD4000001 ≡ none
+unfolding decode decode_more decode_richer logical_constant repeated
+svc_is_no_word = refl
+
+pub other_word : (word stop : ℕ) (instr : _) → decode stop ≡ none → decode word ≡ some instr
+    → (same : Bool) → eqb word stop ≡ same → same ≡ false
+other_word word stop instr no_word runs false is_same = refl
+other_word word stop instr no_word runs true is_same =
+    let equal : word ≡ stop = (eqb-eq-true_iff word stop).0 is_same in
+    let both : some instr ≡ none = sym runs ∙ ap decode equal ∙ no_word in
+    grind_qf only both
+
+pub not_due : (word : ℕ) (x : ℕ → ℕ) (instr : _) → decode word ≡ some instr → due word x ≡ none
+unfolding due break_word svc_word
+not_due word x instr runs =
+    let zero = other_word word 0 instr zero_is_no_word runs (eqb word 0) refl in
+    let break = other_word word 0xD4200000 instr break_is_no_word runs (eqb word 0xD4200000) refl in
+    let svc = other_word word 0xD4000001 instr svc_is_no_word runs (eqb word 0xD4000001) refl in
+    rw (zero, break, svc) refl
+
+pub served : (x : ℕ → ℕ) (call : Call) → x 8 ≡ number_of call → due 0xD4000001 x ≡ some (service_for call x)
+unfolding due number_of break_word svc_word
+served x exits number = rw number refl
+served x writes_file number = rw number refl
+
+pub same_call : (before after : Registers) (result : ℤ) (call other : Call) → before.x 8 ≡ number_of call
+    → before.x 8 ≡ number_of other → Returns other before result after → Returns call before result after
+unfolding number_of
+same_call before after result exits exits number other returns = returns
+same_call before after result writes_file writes_file number other returns = returns
+same_call before after result exits writes_file number other returns = grind_qf only (number, other)
+same_call before after result writes_file exits number other returns = grind_qf only (number, other)
+
+pub witness_is : (processor : Processor) (view : processor.Registers → Registers) (text : ℕ → ℕ)
+    → IsLinuxArm64 processor view (witness processor view text) text
+unfolding witness svc_word break_word due
+witness_is processor view text = record {
+  is_not_run = λ registers instr runs.
+    not_due (word_at text (view registers).pc) (view registers).x instr runs;
+  panics = λ registers there. ap (λ w. due w (view registers).x) there;
+  overflows = λ registers there. ap (λ w. due w (view registers).x) there;
+  serves = λ registers call there number.
+    ap (λ w. due w (view registers).x) there ∙ served (view registers).x call number;
+  resumes = λ before after call result there number resumed.
+    same_call (view before) (view after) result call resumed.call number resumed.number resumed.returns;
+}
