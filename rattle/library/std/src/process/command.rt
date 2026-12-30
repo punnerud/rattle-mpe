@@ -1,0 +1,379 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A program to run, built up as Rust's `Command` is. Nothing here makes a system call: `spawn.rt` is the one file
+//! that starts a process, so a Windows twin of that file is all that another platform needs. `launch.rt` has the three
+//! functions of `Command` that start one.
+//!
+//! Every function is partial. The clauses say what the builder holds, and the getters give that back.
+
+use crate::ffi::{AsOsStr, RefOsStr};
+use crate::fs::AsPath;
+use crate::io::{self, Error, message};
+use crate::path::RefPath;
+use crate::process::status::ExitStatus;
+use crate::slice::ToVec;
+use crate::vec::Vec;
+
+/// What a child's standard stream is joined to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Joined {
+    /// The parent's own stream.
+    Inherit,
+    /// `/dev/null`.
+    Null,
+    /// A pipe, of which the parent keeps the other end.
+    Piped,
+}
+
+/// How to set up one of a child's standard streams.
+#[derive(Drop)]
+pub struct Stdio(pub(crate) Joined);
+
+impl Stdio {
+    /// The parent gets one end of a new pipe.
+    pub fn piped() -> Stdio
+        ensures { result.field-0 ≡ types.Piped }
+    {
+        Stdio(Joined::Piped)
+    }
+
+    /// The child uses the parent's stream.
+    pub fn inherit() -> Stdio
+        ensures { result.field-0 ≡ types.Inherit }
+    {
+        Stdio(Joined::Inherit)
+    }
+
+    /// The child reads nothing from this, or its writes go nowhere.
+    pub fn null() -> Stdio
+        ensures { result.field-0 ≡ types.Null }
+    {
+        Stdio(Joined::Null)
+    }
+}
+
+/// What a finished program wrote, and how it ended.
+#[derive(Clone, PartialEq, Eq, Drop)]
+pub struct Output {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// A change to the environment that the child gets, in the order of the names.
+#[derive(Drop)]
+pub(crate) struct Change {
+    pub(crate) name: Vec<u8>,
+    /// `None` takes the variable away.
+    pub(crate) value: Option<Vec<u8>>,
+}
+
+#[derive(Drop)]
+pub struct Command {
+    pub(crate) program: Vec<u8>,
+    pub(crate) arguments: Vec<Vec<u8>>,
+    /// Sorted by name, with each name once.
+    pub(crate) changes: Vec<Change>,
+    pub(crate) clear: bool,
+    pub(crate) directory: Option<Vec<u8>>,
+    pub(crate) input: Option<Joined>,
+    pub(crate) output: Option<Joined>,
+    pub(crate) errors: Option<Joined>,
+}
+
+/// Whether `a` comes before `b`, as bytes do in a dictionary.
+#[partial]
+fn precedes(a: &[u8], b: &[u8]) -> bool {
+    let mut at = 0;
+    while at < a.len() && at < b.len() {
+        if a[at] != b[at] {
+            return a[at] < b[at];
+        }
+        at += 1;
+    }
+    a.len() < b.len()
+}
+
+#[partial]
+fn has_nul(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == 0 {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+impl Command {
+    #[partial]
+    pub fn new<S: AsOsStr + Drop>(program: S) -> Command
+        ensures named { (text : List ℕ) × S-AsOsStr.as_ref_gives program text × (result.program ≡ text) }
+        ensures empty { (result.arguments ≡ []) × (result.changes ≡ []) × (result.clear ≡ false) × (result.directory ≡ None) }
+        ensures inherits { (result.input ≡ None) × (result.output ≡ None) × (result.errors ≡ None) }
+    {
+        Command {
+            program: program.as_ref().bytes.to_vec(),
+            arguments: Vec::new(),
+            changes: Vec::new(),
+            clear: false,
+            directory: None,
+            input: None,
+            output: None,
+            errors: None,
+        }
+    }
+
+    #[partial]
+    pub fn arg<S: AsOsStr + Drop>(&mut self, argument: S) -> &mut Command
+        ensures lends {
+            (text : List ℕ) × S-AsOsStr.as_ref_gives argument text
+            × (result.old ≡ record self.old { arguments = self.old.arguments ++ [ text ] })
+        }
+        ensures kept { self.new ≡ result.new }
+    {
+        self.arguments.push(argument.as_ref().bytes.to_vec());
+        self
+    }
+
+    #[partial]
+    pub fn args<I, S>(&mut self, arguments: I) -> &mut Command
+    where
+        I: IntoIterator<Item = S> + Drop,
+        I::IntoIter: Drop,
+        S: AsOsStr + Drop,
+        ensures adds {
+            (made : I-IntoIter) × I-IntoIterator.into_iter_gives arguments made
+            × specs.extending.AddsEach
+                (λ before argument after. (text : List ℕ) × S-AsOsStr.as_ref_gives argument text × (after ≡ before ++ [ text ]))
+                I-IntoIter-Iterator.next_gives made self.old.arguments result.old.arguments
+        }
+        ensures only { result.old ≡ record self.old { arguments = result.old.arguments } }
+        ensures kept { self.new ≡ result.new }
+    {
+        let mut items = arguments.into_iter();
+        while let Some(argument) = items.next() {
+            self.arg(argument);
+        }
+        self
+    }
+
+    /// Sets a variable, or replaces what an earlier call set.
+    #[partial]
+    pub fn env<K: AsOsStr + Drop, V: AsOsStr + Drop>(&mut self, name: K, value: V) -> &mut Command {
+        let value = value.as_ref().bytes.to_vec();
+        self.change(name.as_ref().bytes, Some(value));
+        self
+    }
+
+    #[partial]
+    pub fn envs<I, K, V>(&mut self, variables: I) -> &mut Command
+    where
+        I: IntoIterator<Item = (K, V)> + Drop,
+        I::IntoIter: Drop,
+        K: AsOsStr + Drop,
+        V: AsOsStr + Drop,
+    {
+        for (name, value) in variables {
+            self.env(name, value);
+        }
+        self
+    }
+
+    /// The child doesn't get this variable, even if the parent has it.
+    #[partial]
+    pub fn env_remove<K: AsOsStr + Drop>(&mut self, name: K) -> &mut Command {
+        self.change(name.as_ref().bytes, None);
+        self
+    }
+
+    /// The child gets only the variables that `env` sets after this.
+    #[partial]
+    pub fn env_clear(&mut self) -> &mut Command
+        ensures { (result.old ≡ record self.old { changes = []; clear = true }) × (self.new ≡ result.new) }
+    {
+        self.changes.clear();
+        self.clear = true;
+        self
+    }
+
+    #[partial]
+    fn change(&mut self, name: &[u8], value: Option<Vec<u8>>) {
+        let mut at = 0;
+        while at < self.changes.len() && precedes(self.changes[at].name.as_slice(), name) {
+            at += 1;
+        }
+        if at < self.changes.len() && self.changes[at].name.as_slice() == name {
+            self.changes[at].value = value;
+        } else {
+            self.changes.insert(at, Change { name: name.to_vec(), value });
+        }
+    }
+
+    /// The directory that the child starts in. A relative path is the parent's, not the new program's.
+    #[partial]
+    pub fn current_dir<P: AsPath + Drop>(&mut self, directory: P) -> &mut Command
+        ensures { (result.old ≡ record self.old { directory = Some (P-AsPath.text directory) }) × (self.new ≡ result.new) }
+    {
+        self.directory = Some(directory.to_path());
+        self
+    }
+
+    #[partial]
+    pub fn stdin(&mut self, stream: Stdio) -> &mut Command
+        ensures { (result.old ≡ record self.old { input = Some stream.field-0 }) × (self.new ≡ result.new) }
+    {
+        self.input = Some(stream.0);
+        self
+    }
+
+    #[partial]
+    pub fn stdout(&mut self, stream: Stdio) -> &mut Command
+        ensures { (result.old ≡ record self.old { output = Some stream.field-0 }) × (self.new ≡ result.new) }
+    {
+        self.output = Some(stream.0);
+        self
+    }
+
+    #[partial]
+    pub fn stderr(&mut self, stream: Stdio) -> &mut Command
+        ensures { (result.old ≡ record self.old { errors = Some stream.field-0 }) × (self.new ≡ result.new) }
+    {
+        self.errors = Some(stream.0);
+        self
+    }
+
+    #[partial]
+    pub fn get_program(&self) -> RefOsStr<'_>
+        ensures { result.bytes.now ≡ self.now.program }
+    {
+        RefOsStr::from_bytes(self.program.as_slice())
+    }
+
+    #[partial]
+    pub fn get_args(&self) -> CommandArgs<'_>
+        ensures { result.rest.now ≡ self.now.arguments }
+    {
+        CommandArgs { rest: self.arguments.as_slice() }
+    }
+
+    /// The changes that were made, by name. A variable that was taken away has `None`. It says nothing of the
+    /// variables that the child inherits.
+    #[partial]
+    pub fn get_envs(&self) -> CommandEnvs<'_>
+        ensures { result.rest.now ≡ self.now.changes }
+    {
+        CommandEnvs { rest: self.changes.as_slice() }
+    }
+
+    #[partial]
+    pub fn get_current_dir(&self) -> Option<RefPath<'_>>
+        ensures {
+            elim self.now.directory [
+              | Some directory ↦ (path : _) × (result ≡ Some path) × (path.bytes.now ≡ directory)
+              | None ↦ result ≡ None
+            ]
+        }
+    {
+        match &self.directory {
+            Some(directory) => Some(RefPath::of(directory.as_slice())),
+            None => None,
+        }
+    }
+
+    /// Linux takes a string up to its first zero, so a zero inside one would start another program than the one
+    /// named. Rust refuses it, with `InvalidInput`.
+    #[partial]
+    pub(crate) fn check(&self) -> io::Result<()> {
+        let mut bad = has_nul(self.program.as_slice());
+        let mut at = 0;
+        while at < self.arguments.len() {
+            bad = bad || has_nul(self.arguments[at].as_slice());
+            at += 1;
+        }
+        at = 0;
+        while at < self.changes.len() {
+            let change = &self.changes[at];
+            bad = bad || has_nul(change.name.as_slice());
+            if let Some(value) = &change.value {
+                bad = bad || has_nul(value.as_slice());
+            }
+            at += 1;
+        }
+        if let Some(directory) = &self.directory {
+            bad = bad || has_nul(directory.as_slice());
+        }
+        if bad {
+            return Err(Error::with_message(message!(InvalidInput, "nul byte found in provided data")));
+        }
+        Ok(())
+    }
+}
+
+/// The arguments, after the program's name.
+#[derive(Drop)]
+pub struct CommandArgs<'a> {
+    rest: &'a [Vec<u8>],
+}
+
+impl<'a> Iterator for CommandArgs<'a> {
+    type Item = RefOsStr<'a>;
+
+    ghost next_gives = {
+        specs.iter.Lifted λ before item after.
+            elim item [
+              | Some argument ↦ before.rest.now ≡ argument.bytes.now ∷ after.rest.now
+              | None ↦ (before.rest.now ≡ []) × (after.rest.now ≡ [])
+            ]
+    };
+
+    #[partial]
+    fn next(&mut self) -> Option<RefOsStr<'a>> {
+        let rest = self.rest;
+        if rest.len() == 0 {
+            return None;
+        }
+        self.rest = rest.split_at(1).1;
+        Some(RefOsStr::from_bytes(rest[0].as_slice()))
+    }
+}
+
+/// The changes to the environment.
+#[derive(Drop)]
+pub struct CommandEnvs<'a> {
+    rest: &'a [Change],
+}
+
+impl<'a> Iterator for CommandEnvs<'a> {
+    type Item = (RefOsStr<'a>, Option<RefOsStr<'a>>);
+
+    ghost next_gives = {
+        specs.iter.Lifted λ before item after.
+            elim item [
+              | Some pair ↦
+                  (change : _) × (before.rest.now ≡ change ∷ after.rest.now) × (pair.0.bytes.now ≡ change.name)
+                  × elim change.value [
+                      | Some value ↦ (text : _) × (pair.1 ≡ Some text) × (text.bytes.now ≡ value)
+                      | None ↦ pair.1 ≡ None
+                    ]
+              | None ↦ (before.rest.now ≡ []) × (after.rest.now ≡ [])
+            ]
+    };
+
+    #[partial]
+    fn next(&mut self) -> Option<(RefOsStr<'a>, Option<RefOsStr<'a>>)> {
+        let rest = self.rest;
+        if rest.len() == 0 {
+            return None;
+        }
+        self.rest = rest.split_at(1).1;
+        let change = &rest[0];
+        let value = match &change.value {
+            Some(bytes) => Some(RefOsStr::from_bytes(bytes.as_slice())),
+            None => None,
+        };
+        Some((RefOsStr::from_bytes(change.name.as_slice()), value))
+    }
+}

@@ -198,5 +198,19 @@ jobs:
             "ok connect with a time limit"
           ) -join "`n"
           Check "sockets" "sockets.exe" @() 0 $want $null $null
+          # 6. Processes.
+          $want = @(
+            "ok arguments",
+            "ok environment",
+            "ok current folder",
+            "ok pipes both ways",
+            "ok much on both outputs",
+            "ok exit codes",
+            "ok kill",
+            "ok program not found",
+            "ok cmd by its name"
+          ) -join "`n"
+          $env:TRIAL_FROM_PARENT = "arvet"
+          Check "processes" "processes.exe" @() 0 $want $null $null
           if ($script:failed.Count) { throw ("failed: " + ($script:failed -join ", ")) }
           exit 0

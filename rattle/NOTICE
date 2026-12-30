@@ -1788,3 +1788,6 @@ From the same commit, for the same target:
   and env/strings, and of library/core/src/ffi (several link to files in library/third_party/rust/std/src). Changed:
   `extern "win64"` is written `extern "C"`; path.windows.rt is without the module `name`.
 - library/std/src/net/dns/settings.windows.rt and library/std/src/net/lookup.windows.rt (names on Windows). Unchanged.
+- library/std/src/process.windows.rt (a link to library/third_party/rust/std/src/process.windows.rt) and, in
+  library/std/src/process/, command.rt, launch.rt, child.windows.rt, spawn.windows.rt and status.windows.rt (starting
+  programs). Changed: `extern "win64"` is written `extern "C"`.

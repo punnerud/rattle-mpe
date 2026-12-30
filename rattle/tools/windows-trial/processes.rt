@@ -1,0 +1,156 @@
+// EXPERIMENTAL: processes on Windows. Nothing about Windows is verified.
+// .github/workflows/windows-trial.yml runs processes.exe, which starts itself again for most cases.
+#![dialect(Rust)]
+
+use std::env;
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::path::PathBuf;
+use std::process::{self, Command, Stdio};
+use std::thread;
+use std::time::Duration;
+
+fn check(name: &str, holds: bool) {
+    println!("{} {name}", if holds { "ok" } else { "FAILED" });
+}
+
+/// What a case gave, or a line that names it.
+fn ran(name: &str, result: io::Result<bool>) {
+    match result {
+        Ok(holds) => check(name, holds),
+        Err(error) => println!("FAILED {name}: {error}"),
+    }
+}
+
+/// What the program does when it is the one that was started.
+fn child(mode: &str, rest: &[String]) {
+    match mode {
+        "args" => {
+            for argument in rest {
+                println!("[{argument}]");
+            }
+        }
+        "env" => {
+            for name in rest {
+                match env::var(name) {
+                    Ok(value) => println!("{name}={value}"),
+                    Err(_) => println!("{name} is not set"),
+                }
+            }
+        }
+        "folder" => println!("{}", env::current_dir().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned())).unwrap_or_default()),
+        "copy" => {
+            let _ = io::copy(&mut io::stdin(), &mut io::stdout());
+        }
+        "both" => {
+            let block = [b'x'; 1000];
+            for _ in 0..300 {
+                let _ = io::stdout().write_all(&block);
+                let _ = io::stderr().write_all(&block);
+            }
+        }
+        "exit" => process::exit(rest.first().and_then(|c| c.parse().ok()).unwrap_or(1)),
+        "sleep" => {
+            println!("asleep");
+            let _ = io::stdout().flush();
+            thread::sleep(Duration::from_secs(60));
+        }
+        _ => process::exit(9),
+    }
+}
+
+fn myself(mode: &str) -> io::Result<Command> {
+    let mut command = Command::new(env::current_exe()?);
+    command.arg(mode);
+    Ok(command)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace('\r', "")
+}
+
+fn arguments() -> io::Result<bool> {
+    let given = ["two words", "blåbær på ski", "a \"quoted\" word", "back\\slash", "ends with\\", "\\\"both", "", "per%cent^&|<>"];
+    let output = myself("args")?.args(given).output()?;
+    let want: String = given.iter().map(|a| format!("[{a}]\n")).collect();
+    Ok(output.status.success() && text(&output.stdout) == want)
+}
+
+/// The workflow starts processes.exe with TRIAL_FROM_PARENT=arvet.
+fn environment() -> io::Result<bool> {
+    let names = ["TRIAL_SET", "TRIAL_FROM_PARENT"];
+    let added = myself("env")?.args(names).env("TRIAL_SET", "verdi med æøå og mellomrom").output()?;
+    let removed = myself("env")?.args(names).env_remove("TRIAL_FROM_PARENT").output()?;
+    let cleared = myself("env")?.args(names).env_clear().env("TRIAL_SET", "alene").output()?;
+    Ok(text(&added.stdout) == "TRIAL_SET=verdi med æøå og mellomrom\nTRIAL_FROM_PARENT=arvet\n"
+        && text(&removed.stdout) == "TRIAL_SET is not set\nTRIAL_FROM_PARENT is not set\n"
+        && text(&cleared.stdout) == "TRIAL_SET=alene\nTRIAL_FROM_PARENT is not set\n")
+}
+
+fn folder() -> io::Result<bool> {
+    let name = "barn mappe æ";
+    std::fs::create_dir(name)?;
+    let output = myself("folder")?.current_dir(PathBuf::from(name)).output();
+    std::fs::remove_dir(name)?;
+    Ok(text(&output?.stdout) == format!("{name}\n"))
+}
+
+fn pipes() -> io::Result<bool> {
+    let mut child = myself("copy")?.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let sent: Vec<u8> = (0..500_000u32).map(|i| (i % 251) as u8).collect();
+    let mut input = child.stdin.take().ok_or(ErrorKind::BrokenPipe)?;
+    let copy = sent.clone();
+    let writer = thread::spawn(move || input.write_all(&copy));
+    let output = child.wait_with_output()?;
+    let _ = writer.join();
+    Ok(output.status.success() && output.stdout == sent)
+}
+
+fn both_outputs() -> io::Result<bool> {
+    let output = myself("both")?.output()?;
+    Ok(output.status.success() && output.stdout.len() == 300_000 && output.stderr.len() == 300_000)
+}
+
+fn exit_code(code: &str) -> io::Result<Option<i32>> {
+    Ok(myself("exit")?.arg(code).stdin(Stdio::null()).stdout(Stdio::null()).status()?.code())
+}
+
+fn exit_codes() -> io::Result<bool> {
+    Ok(exit_code("0")? == Some(0) && exit_code("3")? == Some(3) && exit_code("255")? == Some(255))
+}
+
+fn kill() -> io::Result<bool> {
+    let mut child = myself("sleep")?.stdout(Stdio::piped()).spawn()?;
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().ok_or(ErrorKind::BrokenPipe)?).read_line(&mut line)?;
+    let running = child.try_wait()?.is_none();
+    let other = child.id() != process::id();
+    child.kill()?;
+    let status = child.wait()?;
+    Ok(line.trim_end() == "asleep" && running && other && !status.success() && child.try_wait()?.is_some())
+}
+
+fn not_found() -> io::Result<bool> {
+    Ok(matches!(Command::new("no-such-program-here").status(), Err(e) if e.kind() == ErrorKind::NotFound))
+}
+
+fn shell() -> io::Result<bool> {
+    let output = Command::new("cmd").args(["/C", "echo", "from-cmd"]).output()?;
+    Ok(output.status.success() && text(&output.stdout) == "from-cmd\n")
+}
+
+fn main() {
+    let words: Vec<String> = env::args().skip(1).collect();
+    if let Some((mode, rest)) = words.split_first() {
+        child(mode, rest);
+        return;
+    }
+    ran("arguments", arguments());
+    ran("environment", environment());
+    ran("current folder", folder());
+    ran("pipes both ways", pipes());
+    ran("much on both outputs", both_outputs());
+    ran("exit codes", exit_codes());
+    ran("kill", kill());
+    ran("program not found", not_found());
+    ran("cmd by its name", shell());
+}
