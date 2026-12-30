@@ -12,34 +12,60 @@ fn check(name: &str, holds: bool) {
 
 fn names(folder: &Path) -> Vec<String> {
     let mut names = Vec::new();
-    for entry in fs::read_dir(folder).unwrap() {
-        names.push(entry.unwrap().file_name().into_string().unwrap());
+    for entry in ran("read folder", fs::read_dir(folder)).into_iter().flatten() {
+        if let Some(entry) = ran("read an entry", entry) {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
     }
     names.sort();
     names
 }
 
+/// What a step gave, or a line that names the step.
+fn ran<T>(step: &str, result: std::io::Result<T>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            println!("FAILED {step}: {error}");
+            None
+        }
+    }
+}
+
+/// Each step is tried, whatever the ones before it gave.
 fn basics() -> std::io::Result<()> {
     let folder = Path::new("mappe med mellomrom æøå");
-    fs::create_dir(folder)?;
+    ran("create folder", fs::create_dir(folder));
     let file = folder.join("blåbær fil.txt");
-    fs::write(&file, "første\n")?;
-    OpenOptions::new().append(true).open(&file)?.write_all("andre\n".as_bytes())?;
-    check("write, append and read", fs::read_to_string(&file)? == "første\nandre\n");
-    let metadata = fs::metadata(&file)?;
-    check("size and kind", metadata.len() == 14 && metadata.is_file() && fs::metadata(folder)?.is_dir());
+    ran("write", fs::write(&file, "første\n"));
+    ran(
+        "append",
+        OpenOptions::new().append(true).open(&file).and_then(|mut it| it.write_all("andre\n".as_bytes())),
+    );
+    check("write, append and read", ran("read", fs::read_to_string(&file)).is_some_and(|text| text == "første\nandre\n"));
+    check(
+        "size and kind",
+        ran("metadata of the file", fs::metadata(&file)).is_some_and(|it| it.len() == 14 && it.is_file())
+            && ran("metadata of the folder", fs::metadata(folder)).is_some_and(|it| it.is_dir()),
+    );
 
-    let mut open = File::open(&file)?;
-    open.seek(SeekFrom::Start(8))?;
     let mut rest = String::new();
-    open.read_to_string(&mut rest)?;
+    ran(
+        "open, seek and read",
+        File::open(&file).and_then(|mut open| {
+            open.seek(SeekFrom::Start(8))?;
+            open.read_to_string(&mut rest)
+        }),
+    );
     check("seek", rest == "andre\n");
-    drop(open);
 
-    fs::copy(&file, folder.join("kopi.txt"))?;
-    fs::rename(folder.join("kopi.txt"), folder.join("flyttet ø.txt"))?;
-    check("copy and rename", names(folder) == ["blåbær fil.txt", "flyttet ø.txt"]);
-    check("rename over a file", fs::rename(folder.join("flyttet ø.txt"), &file).is_ok() && names(folder).len() == 1);
+    check("copy", ran("copy", fs::copy(&file, folder.join("kopi.txt"))) == Some(14));
+    check("rename", ran("rename", fs::rename(folder.join("kopi.txt"), folder.join("flyttet ø.txt"))).is_some());
+    check("the names after them", names(folder) == ["blåbær fil.txt", "flyttet ø.txt"]);
+    check(
+        "rename over a file",
+        ran("rename over a file", fs::rename(folder.join("flyttet ø.txt"), &file)).is_some() && names(folder).len() == 1,
+    );
 
     check("not found", File::open("finnes ikke").map_err(|e| e.kind()).err() == Some(ErrorKind::NotFound));
     check(
@@ -47,9 +73,9 @@ fn basics() -> std::io::Result<()> {
         OpenOptions::new().write(true).create_new(true).open(&file).map_err(|e| e.kind()).err()
             == Some(ErrorKind::AlreadyExists),
     );
-    fs::remove_file(&file)?;
+    ran("remove file", fs::remove_file(&file));
     check("remove file", !file.exists());
-    fs::remove_dir(folder)?;
+    ran("remove folder", fs::remove_dir_all(folder));
     check("remove folder", !folder.exists());
     Ok(())
 }

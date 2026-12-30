@@ -206,7 +206,13 @@ pub fn object(
     let mut answered = Vec::new();
     for (call, function) in answers {
         let symbol = Runtime::SystemCall(ItemId::root(call.as_str()));
-        definitions.push(routine(symbol, "_system_call", jump(function.symbol())));
+        // A system call passes six words at most, and `renameat2` alone has a seventh: the size of the new name.
+        let code = if call.as_str() == "renameat2" {
+            with_unbounded_seventh(function.symbol())
+        } else {
+            jump(function.symbol())
+        };
+        definitions.push(routine(symbol, "_system_call", code));
         answered.push(call.as_str());
     }
     // `std`'s `write` speaks to a console in UTF-16. Without `std`, the runtime's writes the bytes.
@@ -288,6 +294,19 @@ fn start(main: Symbol, before_main: Option<Symbol>, tables: u64, reserve: i32, f
 fn jump(to: Symbol) -> Code {
     let mut asm = Assembler::new();
     asm.refer(Jump, to);
+    asm.finish_short()
+}
+
+/// Calls `to` with a seventh word, which Rattle takes on the stack. It is a size that ends no name: each name ends
+/// with its zero, and the function reads no further than that.
+fn with_unbounded_seventh(to: Symbol) -> Code {
+    let mut asm = Assembler::new();
+    asm.emit(MovAbs(Rax, i64::MAX as u64));
+    asm.emit(Lea(Rsp, at(Rsp, -8)));
+    asm.emit(Store(Width::Bits64, at(Rsp, 0), Rax));
+    asm.refer(Call, to);
+    asm.emit(Lea(Rsp, at(Rsp, 8)));
+    asm.emit(Ret);
     asm.finish_short()
 }
 
