@@ -4,7 +4,7 @@ name: windows-wsl
 
 on:
   push:
-    branches: [windows-trial]
+    branches: [windows-trial, windows-wsl]
     paths: [.github/workflows/windows-wsl.yml, rattle/tools/windows-trial/wsl-check.sh]
 
 permissions:
