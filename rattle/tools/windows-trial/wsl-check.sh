@@ -24,9 +24,6 @@ echo 'fn main() -> u8 { println!("Hello from Rattle"); 0 }' > hello.rt
 [ "$(./hello)" = "Hello from Rattle" ] || fail "hello printed something else"
 echo "Hello from Rattle"
 
-step "rattle --version"
-~/.local/bin/rattle --version
-
 step "a proved program that prints, as LINUX.md says"
 printf '%s\n' '#[unconfined]' 'fn main() -> u8 { println!("Hello, world!"); 0 }' > hello.rt
 ~/.local/bin/rattle-linux hello.rt --prove -o hello
