@@ -15,18 +15,23 @@
 //! no other load or store between the two, and DMB ISH after it, as Linux has it: x86-64's locked instructions,
 //! which these stand for, are full barriers. The test is an ADRP, an ADD, a load and a CBZ before each one.
 //!
+//! A link for processors that have FEAT_LSE (`Atomics::Required`) leaves these three as they are: no test, no loop.
+//! Its program dies of SIGILL on a processor without it, such as a Raspberry Pi 4's.
+//!
 //! x18 is the scratch register: the assembler never uses it, and Linux leaves it to programs.
 
 use crate::calls;
 use base::{ItemId, Name};
 use object::{Code, Contents, Declaration, Definition, Field, Object, Relocation, Symbol};
 
-/// How a program does its locked instructions. Only `Detected` is for use: the others are for the test of their
-/// order (tools/linux-arm64-trial/ordering).
+/// How a program does its locked instructions. `Detected` and `Required` are for use: the others are for the test
+/// of their order (tools/linux-arm64-trial/ordering).
 #[derive(Clone, Copy)]
 pub enum Atomics {
     /// LSE where the processor has it, else the loops.
     Detected,
+    /// LSE as it was written, on processors of ARMv8.1 and later only.
+    Required,
     /// The loops on any processor.
     Loops,
     /// The loops with their order taken out, on any processor: **wrong on purpose**.
@@ -292,7 +297,7 @@ fn is_placed(code: &Code, at: usize, size: usize) -> bool {
 
 /// The routine for any of the processors, and with the start's check of the processor if the program starts here.
 /// `flag` is the byte that says whether it has LSE. `None` if the routine needs no change.
-fn changed(code: &Code, starts: bool, checks: bool, flag: Symbol, is_weak: bool) -> Result<Option<Code>, ()> {
+fn changed(code: &Code, starts: bool, checks: bool, keeps_lse: bool, flag: Symbol, is_weak: bool) -> Result<Option<Code>, ()> {
     let mut bytes = code.bytes().to_vec();
     let length = bytes.len() / 4 * 4;
     let mut relocations = code.relocations().to_vec();
@@ -303,7 +308,7 @@ fn changed(code: &Code, starts: bool, checks: bool, flag: Symbol, is_weak: bool)
     let mut at = 0;
     while at < code_end {
         let word = word_at(&bytes, at);
-        if word == CFINV || word == AXFLAG || is_lse(word) {
+        if word == CFINV || word == AXFLAG || is_lse(word) && !keeps_lse {
             // A relocation's place is filled after this, so its word isn't an instruction yet, whatever it looks like.
             let size = if word == AXFLAG { 8 } else { 4 };
             if is_placed(code, at, size) {
@@ -371,6 +376,7 @@ pub fn flag(main_crate: &str) -> (Declaration, Object) {
 /// Without the check at the start, the flag stays 0 and the loops run.
 pub fn in_object(object: Object, start: Symbol, flag: &Declaration, atomics: &Atomics) -> Result<Object, Name> {
     let (checks, is_weak) = (matches!(atomics, Atomics::Detected), matches!(atomics, Atomics::WeakLoops));
+    let keeps_lse = matches!(atomics, Atomics::Required);
     let mut imports = object.imports().to_vec();
     let mut definitions: Vec<Definition> = Vec::new();
     let mut uses_flag = false;
@@ -384,7 +390,7 @@ pub fn in_object(object: Object, start: Symbol, flag: &Declaration, atomics: &At
             }
             let new = match definition.contents() {
                 Contents::Code(code) => {
-                    let changed = changed(code, definition.symbol() == start, checks, flag.symbol(), is_weak);
+                    let changed = changed(code, definition.symbol() == start, checks, keeps_lse, flag.symbol(), is_weak);
                     changed.map_err(|()| definition.declaration().name().clone())?
                 }
                 _ => None,

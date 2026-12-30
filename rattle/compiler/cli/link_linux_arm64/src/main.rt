@@ -27,8 +27,10 @@ fn main() -> ExitCode {
 
 #[unconfined]
 fn run(words: &[String]) -> Result<(), String> {
-    // For the test of the atomics' order (tools/linux-arm64-trial/ordering), and no other use.
+    // `--needs-armv8.1` leaves the locked instructions as they are. The `--test-` options are for the test of their
+    // order (tools/linux-arm64-trial/ordering), and no other use.
     let (atomics, words) = match words.first().map(String::as_str) {
+        Some("--needs-armv8.1") => (Atomics::Required, &words[1..]),
         Some("--test-atomics=loops") => (Atomics::Loops, &words[1..]),
         Some("--test-atomics=weak-loops") => (Atomics::WeakLoops, &words[1..]),
         _ => (Atomics::Detected, words),
