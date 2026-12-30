@@ -1,0 +1,29 @@
+# EXPERIMENTAL: installs the published Windows release as its page says, builds a program, and removes it again.
+name: windows-release
+on:
+  push:
+    branches: [windows-release]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Install
+        run: |
+          Invoke-WebRequest -UseBasicParsing https://github.com/punnerud/rattle-mpe/releases/download/windows-x64-2026-12-30/install.ps1 -OutFile install.ps1
+          powershell -ExecutionPolicy RemoteSigned -File install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: The first program, with the PATH of a new terminal
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          Set-Content hello.rt 'fn main() -> u8 { println!("Hello from Rattle"); 0 }'
+          rattle hello.rt -o hello.exe
+          if ((.\hello.exe) -ne 'Hello from Rattle') { exit 1 }
+          powershell -ExecutionPolicy RemoteSigned -File "$env:LOCALAPPDATA\rattle-mpe\install.ps1" -Uninstall
+          if (Test-Path "$env:LOCALAPPDATA\rattle-mpe") { exit 1 }
+          Write-Host 'installed from the release, built, ran and removed'
