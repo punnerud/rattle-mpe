@@ -54,6 +54,45 @@ Refused when the program is built, with the reason: `getdents`, `select`, `utime
 `semctl_stat` (`targets.py`). Not there either, as on the other targets of this study: coroutines, `dyn` tables opened
 at run time and most vector operations. Rust and C crates aren't linked.
 
+### What GitHub ran
+
+[Run 52837285938](https://github.com/punnerud/rattle-mpe/actions/runs/52837285938), 30 December 2026, commit
+`fd6284561`, with the `stage2` compiler of 19 December: the nine programs of `tests/expected.tsv` answered as the table
+says under `qemu-riscv64`, and 138 of the 156 programs of the ladder's m1 rungs passed. Of the other 18, 12 end in a
+trap and 6 don't build. 17 of them are exactly the 17 that also fail on arm64 (`ladder-m1-results.tsv`): tables opened
+at run time, table constants and types that nest deeply. **These are gaps of this prototype, not of RISC-V.** The
+18th, `tests/dialect/skipped`, fails in the compiler's `mir` step, before this folder's code runs.
+
+## Tables at run time: a `dyn`'s methods
+
+The run above stopped 12 programs at a method called through a `dyn` (62 such functions) or a `dyn` in a static (4).
+
+**Rattle's own back ends** compile generic code once. A table is a key and what a recipe worked out: a function's
+slots, a type's layout, an impl's parts or a vtable's methods. A runtime
+([`abi/tables`](../../compiler/backend/abi/tables/README.md)) builds each table on first use, and a method is called by
+a pointer from the table.
+
+**`mir2ll.py`** compiles a copy of each function for each list of generic arguments, and it has the whole program. So
+the tables that a program can ever hold are those that it names, in a `TablePointer`, a constant, or a part of one of
+those. It now makes each a global of its own, and:
+
+- a method through a table becomes a call of one function for each (trait, method, signature), which compares the
+  table's address with each table that implements the trait and calls that one's copy. Any other address traps;
+- a part of a table (`TablePart`, such as a supertrait) is found the same way, and `size_of`, `align_of` and `is_same`
+  read or compare the tables themselves;
+- making these functions can make new copies and new tables, so it repeats until nothing is new;
+- polymorphic recursion would never end. A copy whose generic arguments nest deeper than twice `max_type_depth` is a
+  trap, as MIR aborts on a type that nests too deep.
+
+It costs a chain of compares for each call, as long as the number of impls, and it can't take a `dyn` from another
+binary. Reusing the table runtime would be the other route (weeks, in the table below), and it isn't needed for a whole
+program. Still not lowered: a `dyn` opened by a statement (`WithWitness`, which none of these programs or the library's
+MIR has), and a generic argument from a table anywhere but as the called method's witness (not found either).
+
+With this, the 12 programs and `deep_part` (which the ladder lists as not runnable) built for arm64 macOS on an M3 Pro
+with the compiler `dev6dd348666720a`, and all 13 gave their expected status and output. On riscv64 they compile to
+objects here; they haven't run there yet.
+
 ## Answers in short
 
 | Question | Answer |
@@ -320,7 +359,7 @@ Sizes are for this design: an external tool, with textual IR and its own small r
 
 | Part | Where the prototype stands | What is left | Size |
 |---|---|---|---|
-| **Generics laid out at run time; the table runtime** | Everything is monomorphized from `main`. Layouts come from `layout.py`, the same rules the tables compute. Not lowered: `WithWitness` (a `dyn` opened at run time), `FromTable` generic arguments (31 sites in core's MIR, 138 in std's), `constant Table`. | Monomorphizing is a valid implementation for nearly all programs. It fails on polymorphic recursion and on a `dyn`'s generic methods, which are what tables are for. The route that keeps MIR's meaning is to reuse the table runtime: its procedures are a small structured language that "doesn't depend on x86" (`abi/tables/README.md`), with one compiler to x86 (`assembly/Compile`). A second lowering of those procedures to LLVM IR, with the recipes emitted as constant data by the existing `recipes` crate, would keep its proof of the procedures but not of their compilation. The recipe emission and calling convention must match `abi/tables/model`. | 3 to 5 weeks |
+| **Generics laid out at run time; the table runtime** | (Since 30 December, a `dyn`'s methods are lowered: see [above](#tables-at-run-time-a-dyns-methods).) Everything is monomorphized from `main`. Layouts come from `layout.py`, the same rules the tables compute. Not lowered: `WithWitness` (a `dyn` opened at run time), `FromTable` generic arguments (31 sites in core's MIR, 138 in std's), `constant Table`. | Monomorphizing is a valid implementation for nearly all programs. It fails on polymorphic recursion and on a `dyn`'s generic methods, which are what tables are for. The route that keeps MIR's meaning is to reuse the table runtime: its procedures are a small structured language that "doesn't depend on x86" (`abi/tables/README.md`), with one compiler to x86 (`assembly/Compile`). A second lowering of those procedures to LLVM IR, with the recipes emitted as constant data by the existing `recipes` crate, would keep its proof of the procedures but not of their compilation. The recipe emission and calling convention must match `abi/tables/model`. | 3 to 5 weeks |
 | **Linear types and drops** | Nothing to do in the backend. Linearity is checked before MIR, and drops are explicit calls in MIR. `vec` and `hello` run their drops. | Nothing in the backend. LLVM keeps calls with effects, so drops are neither duplicated nor removed. | 0 |
 | **SIMD** | `Vector` operations (`EachLane`, `AllOnesIf`, `Select`, `Shuffle`, `FromArray`/`ToArray`, `ToBitmask`, `Fold`, `LaneIndices`) are lowered lane by lane, as scalar code. Core has 781 vector statements, used in `str`, `slice` and `cmp`. | Lower them to `<N x iK>` vector types, `shufflevector`, `select`, `icmp` and `llvm.vector.reduce.*`. Map `TopBits` to a sign compare and `ToBitmask` to a compare plus bitcast. Float lanes need MIR's NaN rules, checked against LLVM's `fadd` and friends. `GetLane` and the float `AllOnesIf` are not done. | 1 to 2 weeks |
 | **Atomics and the memory model** | MIR has only acquire, release, acquire-release and SeqCst; it has no Relaxed (`logic/semantics`). These map one to one onto LLVM's `acquire`/`release`/`acq_rel` and `seq_cst`, and `fetch_*` onto `atomicrmw`. AArch64 is given LSE (`apple-m1`, or `-march=armv8.1-a -mno-outline-atomics`), because MIR's model has one-instruction atomics and no LL/SC loops. | A written argument is needed that MIR's per-operation acquire/release is at least as strong as C++11's for each mapping. Threads also need testing (the ladder's m2.6: 123 programs). | 1 week |

@@ -24,10 +24,16 @@ How MIR maps to LLVM:
     and `unreachable` for MIR's unreachable, both of which MIR's semantics justify.
   - A panic (abort user_abort) is an illegal instruction, so the process dies by SIGILL as with
     Rattle's own backends; the other aborts are a breakpoint (SIGTRAP).
+  - A table (a witness or type as a run-time value) is a global of its own for each concrete witness or type
+    that the program makes one of. The program is all there, so those are all the tables that a `dyn` can
+    carry: a method called through a table compares the table's address with each that implements the
+    trait, and calls that one's monomorphic copy. A generic function that calls itself with ever larger types
+    stops at MIR's limit on how deep a type may nest.
   - System calls go to the C runtime (rt/), which answers them per OS.
 
 What is not lowered (the function gets a trap and a note on stderr, and --strict makes it an error):
-dyn tables opened at run time (WithWitness, FromTable/TablePart), coroutines (Entry::Resume), most of
+a dyn opened by a statement (WithWitness), generic arguments from a table other than the witness of a
+called method, coroutines (Entry::Resume), most of
 the vector operations, and a few rare operators. See README.md.
 """
 import argparse
@@ -338,6 +344,10 @@ class Module:
         self.statics = {}
         self.tls = {}
         self.cfuncs = {}
+        self.tables = {}        # concrete witness or type -> its table's global
+        self.dispatchers = {}   # (trait, method, known args, signature) -> a function that calls by table
+        self.selectors = {}     # part index -> a function from a witness's table to that of its part
+        self.depths = {}
         self.notes = []
         self.strings = {}
         self.unsupported = {}
@@ -503,6 +513,9 @@ class Module:
         if kind == "Static":
             out.append((at, ("ptr", "getelementptr (i8, ptr %s, i64 %d)" % (self.static(k[1]), k[2]))))
             return
+        if kind == "Table":
+            out.append((at, ("ptr", self.table(self.p.look(env, k[1])))))
+            return
         if kind == "Function":
             args = [self.p.look(env, i) for i in k[2]]
             out.append((at, ("ptr", "@" + self.function(k[1], args))))
@@ -549,6 +562,110 @@ class Module:
         flush()
         return "<{ %s }> <{ %s }>" % (", ".join(tys), ", ".join(elems))
 
+    # ---- tables as run-time values
+
+    def table(self, c):
+        """A table as a value: a unique, never freed global per witness or type (so equal tables have
+        equal addresses, as MIR's `is_same`, `TypeId` and dispatch need: none is `unnamed_addr`). It holds
+        the size and alignment, or alignment 0 where there is no layout."""
+        if c not in self.tables:
+            name = "@" + mangle("table", ("table", c))
+            size, align = 0, 0
+            if c[0] != "wit":
+                try:
+                    lay = self.p.layout(c)
+                    size, align = lay["size"], lay["align"]
+                except (NoLayout, Unsupported, KeyError):
+                    pass
+            self.globals.append("%s = internal constant [2 x i64] [i64 %d, i64 %d], align 8" % (name, size, align))
+            self.tables[c] = name
+        return self.tables[c]
+
+    def depth(self, c):
+        """How deep a concrete witness or type nests."""
+        if c is None or c[0] in ("s", "const"):
+            return 0
+        d = self.depths.get(c)
+        if d is None:
+            inner = c[2] if c[0] in ("inst", "wit") else (c[1],)
+            d = self.depths[c] = 1 + max([self.depth(a) for a in inner], default=0)
+        return d
+
+    def method(self, w, index, rest):
+        """The specialization that method `index` of the witness `w` means, with the method's own generic
+        arguments `rest`: its function and all its arguments."""
+        impl = self.p.impls[w[1]]
+        ienv = self.p.environment(impl["generics"], list(w[2]))
+        meth = impl["methods"][index]
+        return meth["function"], [self.p.look(ienv, i) for i in meth["arguments"]] + list(rest)
+
+    def dispatcher(self, trait, index, rest, result, params):
+        key = (trait, index, rest, result, params)
+        if key not in self.dispatchers:
+            self.dispatchers[key] = "@rattle_dyn_%d" % len(self.dispatchers)
+        return self.dispatchers[key]
+
+    def selector(self, index):
+        if index not in self.selectors:
+            self.selectors[index] = "@rattle_part_%d" % len(self.selectors)
+        return self.selectors[index]
+
+    def by_table(self, head, cases, answer):
+        """A function that compares `%t` with each of `cases`' tables and answers as `answer` says for the
+        one that it is. Any other table is a witness of another trait, which MIR says faults."""
+        lines = ["define internal %s #0 {" % head, "entry:"]
+        for n, (table, case) in enumerate(cases):
+            lines += ["  %%c%d = icmp eq ptr %%t, %s" % (n, table),
+                      "  br i1 %%c%d, label %%y%d, label %%n%d" % (n, n, n), "y%d:" % n]
+            lines += ["  " + l for l in answer(n, case)] + ["n%d:" % n]
+        self.declare("declare void @rattle_rt_overflow() noreturn nounwind")
+        return "\n".join(lines + ["  call void @rattle_rt_overflow()", "  unreachable", "}"]) + "\n"
+
+    def dispatch_text(self):
+        """The dispatchers and selectors, over the tables that there are by now. Making one may ask for more
+        specializations and more tables, so `run` repeats this until nothing is new."""
+        texts = []
+        for index, name in list(self.selectors.items()):
+            cases = []
+            for c, table in list(self.tables.items()):
+                if c[0] != "wit":
+                    continue
+                try:
+                    part = self.p.part_of(c, index, self.p.max_type_depth)
+                except (Unsupported, NoLayout, KeyError, IndexError):
+                    continue
+                if part is not None:
+                    cases.append((table, self.table(part)))
+            texts.append(self.by_table("ptr %s(ptr %%t)" % name, cases, lambda n, part: ["ret ptr " + part]))
+        for (trait, index, rest, result, params), name in list(self.dispatchers.items()):
+            cases = []
+            for c, table in list(self.tables.items()):
+                if c[0] != "wit" or c[1] not in self.p.impls or self.p.impls[c[1]]["trait_id"] != trait:
+                    continue
+                try:
+                    fid, args = self.method(c, index, rest)
+                    callee = self.function(fid, args)
+                    # A copy whose signature isn't the call's can't be the one that is meant.
+                    of_callee = Fn(self, (fid, tuple(args)))
+                    of_callee.env = self.p.environment(of_callee.f["generics"], of_callee.args)
+                    sig = of_callee.llsig(*of_callee.signature())
+                except (Unsupported, NoLayout, KeyError, IndexError, TypeError) as e:
+                    self.notes.append("a method of a table isn't lowered: %s: %s" % (type(e).__name__, e))
+                    if self.args.strict:
+                        sys.exit("mir2ll: " + self.notes[-1])
+                    continue
+                if sig == (result, list(params)):
+                    cases.append((table, "@" + callee))
+            values = ", ".join("%s %%a%d" % (t, i) for i, t in enumerate(params))
+            head = "%s %s(%s)" % (result, name, ", ".join(x for x in ("ptr %t", values) if x))
+
+            def answer(n, callee, result=result, values=values):
+                if result == "void":
+                    return ["call void %s(%s)" % (callee, values), "ret void"]
+                return ["%%r%d = call %s %s(%s)" % (n, result, callee, values), "ret %s %%r%d" % (result, n)]
+            texts.append(self.by_table(head, cases, answer))
+        return texts
+
     # ---- driving
 
     def run(self, main_id):
@@ -561,9 +678,15 @@ class Module:
             self.queue.append((fid, ()))
             self.exported.add(cname)
         entry = self.function(main_id, [])
-        while self.queue:
-            key = self.queue.pop()
-            Fn(self, key).emit()
+        while True:
+            while self.queue:
+                key = self.queue.pop()
+                Fn(self, key).emit()
+            before = len(self.tables), len(self.done), len(self.dispatchers), len(self.selectors)
+            texts = self.dispatch_text()
+            if not self.queue and before == (len(self.tables), len(self.done), len(self.dispatchers), len(self.selectors)):
+                break
+        self.out += texts
         return entry
 
 
@@ -629,6 +752,11 @@ class Fn:
             return
         try:
             self.env = self.p.environment(self.f["generics"], self.args)
+            # Polymorphic recursion makes ever larger types. MIR aborts where one nests too deep, and this
+            # stops there: twice the limit, which is where Rattle's own tables give up on a function.
+            if any(self.m.depth(a) > 2 * self.p.max_type_depth for a in self.args):
+                self.emit_stub("a type that nests too deep: MIR aborts", "rattle_rt_overflow")
+                return
             self.lower()
         except (Unsupported, NoLayout, KeyError, IndexError) as e:
             why = "%s: %s" % (type(e).__name__, e)
@@ -638,7 +766,7 @@ class Fn:
                 sys.exit("mir2ll: unsupported %s: %s" % (self.p.names.get(self.fid), why))
             self.emit_stub(why)
 
-    def emit_stub(self, why):
+    def emit_stub(self, why, abort="llvm.trap"):
         # Keep the signature so callers stay well typed, and trap if it runs.
         try:
             params, result = self.signature()
@@ -646,9 +774,9 @@ class Fn:
         except Exception:
             sig = ("void", [])
         ret, ps = sig
-        self.m.declare("declare void @llvm.trap()")
-        self.m.out.append("; unsupported: %s\ndefine internal %s @%s(%s) {\n  call void @llvm.trap()\n  unreachable\n}\n" % (
-            why.replace("\n", " "), ret, self.name, ", ".join(ps)))
+        self.m.declare("declare void @%s()%s" % (abort, "" if abort == "llvm.trap" else " noreturn nounwind"))
+        self.m.out.append("; stub: %s\ndefine internal %s @%s(%s) {\n  call void @%s()\n  unreachable\n}\n" % (
+            why.replace("\n", " "), ret, self.name, ", ".join(ps), abort))
 
     def llsig(self, params, result):
         ps = []
@@ -1238,6 +1366,33 @@ class Fn:
             return self.p.look(self.env, g[1])
         raise Unsupported("generic argument from a table (dyn)")
 
+    def table_value(self, g):
+        """A generic argument as the pointer to its table, known or not."""
+        if g[0] == "Known":
+            return self.m.table(self.p.look(self.env, g[1]))
+        _, v = self.scalar(g[1])
+        if g[0] == "FromTable":
+            return v
+        r = self.tmp()
+        self.emit_line("%s = call ptr %s(ptr %s)" % (r, self.m.selector(g[2]), v))
+        return r
+
+    def from_table(self, k, g):
+        """`size_of` or `align_of` a type that only its table knows."""
+        table = self.table_value(g)
+        word = {}
+        for name, offset in (("size", 0), ("align", 8)):
+            v = self.tmp()
+            self.emit_line("%s = load i64, ptr %s, align 8" % (v, self.gep(table, offset)))
+            word[name] = v
+        bad, stop, on = self.tmp(), self.label("nolayout"), self.label("layout")
+        self.emit_line("%s = icmp eq i64 %s, 0" % (bad, word["align"]))
+        self.term("br i1 %s, label %%%s, label %%%s" % (bad, stop, on))
+        self.start_block(stop)
+        self.trap("TypeOverflow")
+        self.start_block(on)
+        return word["size" if k == "SizeFrom" else "align"]
+
     def resolve(self, fref):
         """(LLVM callee, concrete params, result) of a FunctionRef."""
         k = fref[0]
@@ -1250,11 +1405,8 @@ class Fn:
             w = self.generic_arg(fref[1])
             if w is None or w[0] != "wit":
                 raise Unsupported("method on a non-witness")
-            impl = self.p.impls[w[1]]
-            ienv = self.p.environment(impl["generics"], list(w[2]))
-            meth = impl["methods"][fref[3]]
-            args = [self.p.look(ienv, i) for i in meth["arguments"]] + [self.generic_arg(g) for g in fref[4]]
-            return "@" + self.m.function(meth["function"], args), (meth["function"], args)
+            fid, args = self.m.method(w, fref[3], [self.generic_arg(g) for g in fref[4]])
+            return "@" + self.m.function(fid, args), (fid, args)
         if k in ("Indirect", "IndirectC"):
             _, v = self.scalar(fref[1])
             return v, None
@@ -1268,6 +1420,9 @@ class Fn:
             callee = self.load_scalar(self.m.c_scalar(c, "a call of a pointer"), self.operand_ptr(operands[0], c),
                                       self.p.layout(c)["align"])
             operands = operands[1:]
+        elif fref[0] == "Method" and fref[1][0] != "Known":
+            callee = None   # by the table, once the arguments are there
+            table = self.table_value(fref[1])
         else:
             callee, _ = self.resolve(fref)
             if fref[0] == "Function" and self.p.names.get(fref[1]) == BLACK_BOX:
@@ -1314,6 +1469,11 @@ class Fn:
                 # A `()` marks where the variadic arguments start (compiler/backend/abi/ffi/foreign/src/c.rt).
                 fixed = [a.split(" ")[0] for a in args]
         cc = ""
+        if callee is None:
+            rest = tuple(self.generic_arg(g) for g in fref[4])
+            params = tuple(a.split(" ")[0] for a in args)
+            callee = self.m.dispatcher(fref[2], fref[3], rest, rt, params)
+            args = ["ptr " + table] + args
         types = ", ".join([a.split(" ")[0] for a in args] if fixed is None else fixed + ["..."])
         if is_import:
             self.m.imported[callee] = "declare %s %s(%s)" % (rt, callee, types)
@@ -1460,12 +1620,20 @@ class Fn:
             lay = self.p.layout(self.ctype(rv[1]))
             self.set_local(dest, dc, str(lay["size"] if k == "SizeOf" else lay["align"]))
             return
+        if k in ("SizeFrom", "AlignFrom") and rv[1][0] != "Known":
+            self.set_local(dest, dc, self.from_table(k, rv[1]))
+            return
         if k in ("SizeFrom", "AlignFrom"):
             lay = self.p.layout(self.generic_arg(rv[1]))
             self.set_local(dest, dc, str(lay["size"] if k == "SizeFrom" else lay["align"]))
             return
         if k == "ConstValue":
             self.set_local(dest, dc, str(self.p.look(self.env, rv[1])[1]))
+            return
+        if k == "IsSame" and (rv[1][0] != "Known" or rv[2][0] != "Known"):
+            a, b, v = self.table_value(rv[1]), self.table_value(rv[2]), self.tmp()
+            self.emit_line("%s = icmp eq ptr %s, %s" % (v, a, b))
+            self.set_local(dest, dc, v)
             return
         if k == "IsSame":
             a, b = self.generic_arg(rv[1]), self.generic_arg(rv[2])
@@ -1489,7 +1657,7 @@ class Fn:
             self.set_local(dest, dc, v)
             return
         if k == "TablePointer":
-            self.set_local(dest, dc, self.table(self.p.look(self.env, rv[1])))
+            self.set_local(dest, dc, self.m.table(self.p.look(self.env, rv[1])))
             return
         if k == "Intrinsic":
             self.intrinsic(dest, dc, rv[1], rv[2])
@@ -1506,21 +1674,6 @@ class Fn:
         name = self.p.names.get(cid, "c%d" % cid).split("::")[-1]
         self.m.declare("declare void @%s()" % name)
         return "@" + name
-
-    def table(self, c):
-        """A table as a value: a unique, never freed global per witness or type (so equal tables have
-        equal addresses, as MIR's `is_same` and `TypeId` need). It holds the size and alignment."""
-        key = ("table", c)
-        if key not in self.m.strings:
-            name = "@" + mangle("table", key)
-            try:
-                lay = self.p.layout(c) if c[0] != "wit" else dict(size=0, align=1)
-            except (NoLayout, Unsupported, KeyError):
-                lay = dict(size=0, align=1)
-            self.m.globals.append("%s = internal constant [2 x i64] [i64 %d, i64 %d], align 8" % (
-                name, lay["size"], lay["align"]))
-            self.m.strings[key] = name
-        return self.m.strings[key]
 
     def read_variant(self, c, ptr, align):
         lay = self.p.layout(c)
