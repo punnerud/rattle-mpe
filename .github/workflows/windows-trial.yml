@@ -362,3 +362,84 @@ jobs:
         run: |
           python -I run-tests.py .
           exit $LASTEXITCODE
+
+  # The compiler itself as a Windows program: the bootstrap compiler (no prover) and `link_windows`, built for
+  # x86_64-windows on Linux by stage 1 (tools/windows-trial/native).
+  native:
+    name: the compiler as a Windows program, built on Linux (experimental)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The keys of the cached parts
+        id: keys
+        run: |
+          echo "stage1=windows-trial-stage1-$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh stage1)" >> "$GITHUB_OUTPUT"
+          echo "linker=windows-trial-linker-$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh linker)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: kept/stage1
+          key: ${{ steps.keys.outputs.stage1 }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: kept/linker
+          key: ${{ steps.keys.outputs.linker }}
+      - name: Build rattle.exe and link_windows.exe
+        run: rattle/tools/windows-trial/native/native.sh kept "$RUNNER_TEMP/native"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-trial-native
+          path: ${{ runner.temp }}/native
+          if-no-files-found: error
+
+  native-run:
+    name: compiling on windows-latest, with no Linux in between (experimental)
+    needs: native
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-trial-native
+      - name: std, to the same bytes as from Linux
+        shell: pwsh
+        run: |
+          cd tree
+          python -I native.py build "$env:GITHUB_WORKSPACE\rattle.exe" out core os access global alloc heap std
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -I native.py compare out ..\sums.txt
+          exit $LASTEXITCODE
+      - name: hello.rt, compiled, linked and run here
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          cd tree
+          python -I native.py build "$env:GITHUB_WORKSPACE\rattle.exe" out hello
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -I native.py link "$env:GITHUB_WORKSPACE\link_windows.exe" out hello hello.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $said = .\hello.exe
+          $said
+          if ($LASTEXITCODE -ne 0 -or $said -cne "Hello from Rattle") { Write-Host "hello.exe: not as expected"; exit 1 }
+      - name: The compiler and the linker compile themselves
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          cd tree
+          python -I native.py build "$env:GITHUB_WORKSPACE\rattle.exe" self
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -I native.py compare self ..\sums.txt
+          $same = $LASTEXITCODE
+          foreach ($pair in @(("bootstrap", "rattle"), ("link_windows", "link_windows"))) {
+            python -I native.py link "$env:GITHUB_WORKSPACE\link_windows.exe" self $pair[0] "$($pair[1])-again.exe"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            $first = (Get-FileHash "..\$($pair[1]).exe").Hash
+            $again = (Get-FileHash "$($pair[1])-again.exe").Hash
+            if ($first -eq $again) { Write-Host "$($pair[1]).exe: the same bytes" }
+            else { Write-Host "$($pair[1]).exe: other bytes"; $same = 1 }
+          }
+          exit $same
