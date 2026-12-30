@@ -56,6 +56,9 @@ fn link_program(arguments: &Arguments<'_>, atomics: &Atomics, pool: &Pool) -> Re
     let program = linux_arm64::link_linux_arm64(objects, arguments.crate_name, limits, config, atomics, pool)
         .map_err(|error| match error {
             linux_arm64::program::Error::Build(error) => steps::link_error(arguments, &error),
+            linux_arm64::program::Error::Routine => String::from(
+                "error: a routine can't be linked for arm64 Linux: where its instructions end isn't certain, or one of its locked instructions has a form that this linker can't replace",
+            ),
             linux_arm64::program::Error::Runtime => {
                 String::from("error: the runtime has a system call that can't be rewritten for arm64 Linux")
             }

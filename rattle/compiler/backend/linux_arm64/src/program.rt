@@ -27,6 +27,8 @@ pub enum Error {
     Build(BuildError),
     /// The runtime has a system call that this crate can't rewrite.
     Runtime,
+    /// A routine's code can't be changed for every arm64 processor: see `processor`.
+    Routine,
 }
 
 /// The executable's bytes. `objects` are compiled for aarch64-linux, and have what `main` reaches.
@@ -59,7 +61,7 @@ pub fn link_linux_arm64(
     let (has_lse, its_object) = processor::flag(main_crate);
     let mut ready = Vec::new();
     for object in objects {
-        ready.push(processor::in_object(object, start, &has_lse, atomics).map_err(|()| Error::Runtime)?);
+        ready.push(processor::in_object(object, start, &has_lse, atomics).map_err(|()| Error::Routine)?);
     }
     ready.push(its_object);
     let objects = ready;
