@@ -352,3 +352,31 @@ pub fn identity(file: &File) -> io::Result<Identity> {
         made: file.metadata()?.creation_time(),
     })
 }
+
+/// `mmap`, `munmap` and `madvise` under their C names, for code that declares them `extern "C"` itself (the proved
+/// kernel's store). An address is a `usize` there.
+///
+/// What differs from Linux: a mapping that grew by mappings beside it is several to Windows, and `munmap` releases the
+/// one that begins at the address; the rest stays until the process ends. `MADV_DONTNEED` gives nothing back.
+mod c_names {
+    use std::ffi::{c_int, c_void};
+
+    #[unsafe(export_name = "mmap")]
+    unsafe extern "C" fn mmap(at: usize, len: usize, protect: c_int, flags: c_int, fd: c_int, offset: i64) -> usize {
+        let hint = std::ptr::with_exposed_provenance_mut::<c_void>(at);
+        // SAFETY: the caller's, as for `mmap(2)`.
+        unsafe { super::mmap(hint, len, protect, flags, fd, offset) }.expose_provenance()
+    }
+
+    #[unsafe(export_name = "munmap")]
+    unsafe extern "C" fn munmap(at: usize, len: usize) -> c_int {
+        // SAFETY: the caller's.
+        unsafe { super::munmap(std::ptr::with_exposed_provenance_mut(at), len) }
+    }
+
+    #[unsafe(export_name = "madvise")]
+    unsafe extern "C" fn madvise(at: usize, len: usize, how: c_int) -> c_int {
+        // SAFETY: the caller's.
+        unsafe { super::madvise(std::ptr::with_exposed_provenance_mut(at), len, how) }
+    }
+}

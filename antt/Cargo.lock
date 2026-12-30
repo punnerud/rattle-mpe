@@ -179,6 +179,9 @@ dependencies = [
 [[package]]
 name = "antt-proved-store"
 version = "0.0.0"
+dependencies = [
+ "antt-win",
+]
 
 [[package]]
 name = "antt-proved-wide"

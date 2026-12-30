@@ -717,3 +717,7 @@ pub fn forget(t: &mut Memo) {
     empty(&mut t.spilt);
     empty(&mut t.table);
 }
+
+// Windows has no C library with the calls that raw.rs declares: antt-win exports them, and this links it in.
+#[cfg(windows)]
+use antt_win as _;

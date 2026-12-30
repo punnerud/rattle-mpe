@@ -39,8 +39,12 @@ jobs:
           mv antt/crates/antt-refiner/src/con.rs antt/crates/antt-refiner/src/con_file.rs
           sed -i 's/^mod con;$/#[path = "con_file.rs"]\nmod con;/' antt/crates/antt-refiner/src/lib.rs
           grep -q 'con_file.rs' antt/crates/antt-refiner/src/lib.rs
-          tar -czhf "$RUNNER_TEMP/antt.tar.gz" antt/Cargo.toml antt/Cargo.lock antt/rust-toolchain.toml antt/crates \
-            antt/kernels antt/tools antt/lib antt/fixtures rattle/antt/lib rattle/tools/arm64-model-cases \
+          # The tests read `docs`, `port`, `bench` and one file of `third_party`. A name with `*` is left out: Windows
+          # can't have it (port/cubical/overrides has one).
+          tar -czhf "$RUNNER_TEMP/antt.tar.gz" --exclude='*[*]*' antt/Cargo.toml antt/Cargo.lock antt/rust-toolchain.toml \
+            antt/crates antt/kernels antt/tools antt/lib antt/fixtures antt/docs antt/port antt/bench antt/editors \
+            antt/README.md antt/NOTICE.md antt/LICENSE antt/devloop.sh antt/third_party/smalltt/deep_recursion.core.antt \
+            rattle/antt/lib rattle/tools/arm64-model-cases \
             rattle/compiler/backend/arm64/model rattle/logic/semantics rattle/tools/windows-trial/antt-verdicts.py
       - uses: actions/upload-artifact@v4
         with:
@@ -107,18 +111,37 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows-antt-sources
-      - name: cargo test
+      # `cargo test` has no `--keep-going`: one target that doesn't compile ends it before any test runs. So every
+      # target is built first, which shows each one that doesn't, and then each package is tested by itself.
+      - name: Every target, built
         run: |
           set -euo pipefail
           mkdir all
           tar -xzf antt.tar.gz -C all
           cd all/antt
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-          cargo test --workspace --no-fail-fast 2>&1 | tee ../../tests.txt
+          cargo build --workspace --all-targets --keep-going 2>&1 | tee ../../build.txt
+      - name: cargo test, package by package
+        if: ${{ !cancelled() }}
+        run: |
+          set -uo pipefail
+          cd all/antt
+          status=0
+          packages=$(cargo metadata --no-deps --format-version 1 \
+            | python -I -c 'import json, sys; print(" ".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))' | tr -d '\r')
+          [ -n "$packages" ] || exit 1
+          : > ../../tests.txt
+          for package in $packages; do
+            echo "== $package" | tee -a ../../tests.txt
+            cargo test -p "$package" --no-fail-fast 2>&1 | tee -a ../../tests.txt || status=1
+          done
+          exit $status
       - name: What failed
         if: ${{ !cancelled() }}
         run: |
-          touch tests.txt
+          touch build.txt tests.txt
+          echo "== targets that did not build"
+          grep -E '^error: could not compile|unresolved external symbol|^error(\[E[0-9]+\])?:' build.txt | sed 's/\r$//' | cut -c 1-300 | sort | uniq -c || true
           grep -E '^test result:' tests.txt | awk '{ p += $4; f += $6; i += $8 } END { print "passed " p ", failed " f ", ignored " i }'
           grep -E '^test .* \.\.\. FAILED|^error: (test failed|could not compile)|^error(\[E[0-9]+\])?:|process didn.t exit successfully' tests.txt \
             | sed 's/\r$//' | sort | uniq -c > failed.txt || true
@@ -130,6 +153,7 @@ jobs:
         with:
           name: tests-${{ matrix.os }}
           path: |
+            build.txt
             tests.txt
             failed.txt
 
