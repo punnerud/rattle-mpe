@@ -483,7 +483,7 @@ unfoldable pub Alike : (bytes others : ℕ → ℕ) → Span → Type 0
 Alike bytes others it = (j : ℕ) → j < it.count → bytes (it.at + j) ≡ others (it.at + j)
 
 -- The address is not in the span.
-pub Apart : (address : ℕ) → Span → Type 0
+unfoldable pub Apart : (address : ℕ) → Span → Type 0
 Apart address it = (j : ℕ) → j < it.count → eqb address (it.at + j) ≡ false
 
 pub record Both (first second : Type 0) : Type 0 where

@@ -208,8 +208,9 @@ replaced_word code differs before after old new related it =
 
 -- ## A run
 
--- What stands where the old program is. A piece (the words of a locked instruction, the `clone` shim) has its own
--- proof that the new program matches one step of it.
+-- What stands where the old program is. A piece (the words for AXFLAG, the `clone` shim, and the loops for locked
+-- instructions) has its own proof that the new program matches one step of it, and none of them is proved. A link for
+-- ARMv8.1 (`Atomics::Required`) has no loops: a locked instruction stays where it was and is a plain word.
 pub data Kind (code differs : ℕ → Bool) (before after : ℕ → ℕ) (now : Machine) : Type 0 where
   plain : IsPlain code differs before after now → Kind code differs before after now
   cfinv_word : IsAtCfinv code before after now → Kind code differs before after now

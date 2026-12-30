@@ -5,12 +5,13 @@
 -- register (`replaced_step`). So a run of a program is matched by a run of the program with the replacements
 -- (`followed`), if each of its other steps is. `Image.run_matched` says what a word has to pass for that; the other
 -- pieces that the link adds are premises there. `Kernel` is what is assumed of arm64 Linux for `write` and
--- `exit_group`. The model is the arm64 backend's (`../../arm64/model`). Nothing here is used by another crate.
+-- `exit_group`, and `Back` is the way back from `write`'s shim. The model is the arm64 backend's (`../../arm64/model`). Nothing here is used by another crate.
 
 pub mod Poke
 pub mod Reach
 pub mod Image
 pub mod Kernel
+pub mod Back
 
 from Arm64.Decode use branch, decode, decode_more
 from Arm64.Richer use decode_richer, logical_constant, repeated

@@ -98,7 +98,7 @@ pub record IsLinuxArm64 (processor : Processor) (view : processor.Registers → 
 -- text is R+X, so they are run in order, whatever is stored. The runtime's registers are x86-64's by number: the
 -- call's arguments are in X7 (rdi), X6 (rsi) and X2 (rdx). The way back isn't shown.
 
-pub shim_to_call : (movz : ℕ) → Machine → Machine
+unfoldable pub shim_to_call : (movz : ℕ) → Machine → Machine
 shim_to_call movz m =
     step 0xAA0003F1 (step 0xAA0703E3 (step movz (step 0xAA0A03E7 (step 0xAA0903E5 (step 0xAA0803E4
       (step 0xAA0603E1 (step 0xAA0703E0 (step 0xA9042BE2 (step 0xA90327E8 (step 0xA9021FE6 (step 0xA90117E4

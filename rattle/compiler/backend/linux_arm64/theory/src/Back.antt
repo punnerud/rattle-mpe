@@ -1,0 +1,498 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The way back from the `SVC` of the link's shim for `write` (`calls.rt`): from what `Kernel.Returns` leaves, the
+-- words `mov x6, x0; mov x0, x17; mov x0, x6`, the five `ldp` and the `add` end with the result in X0, which is
+-- rax's place, and the other registers, SP and the flags as before the shim. Not so of X17, which the shim uses for
+-- itself, and X18 is as free as everywhere. In memory, only the 80 bytes below SP have changed. The last word, a
+-- branch back, moves the pc alone and isn't here.
+
+from LinuxArm64 use step
+from LinuxArm64.Kernel use Returns, shim_to_call, writes_file
+from LinuxArm64.Reach use Alike, Apart, load_same_r, span, stored_apart_r
+from Arm64.Decode use decode, decode_more
+from Arm64.Richer use decode_richer, logical_constant, repeated
+from Arm64.Execute use Machine
+from Arm64.RicherRuns use load_bytes, stored
+use Arm64.RicherRuns as Runs
+from Arm64.State use Registers
+from Prim.Native.Nat use bit_or, ℕ, suc, zero, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use ℤ
+from native.Bits use zero-bit_or
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Loading what was stored
+
+pub low : (count word : ℕ) → ℕ
+low zero _ = 0
+low (suc count) word = word % 256 + 256 * low count (word / 256)
+
+pub low_all : (word : ℕ) → word < 2 ^ 64 → low 8 word ≡ word
+unfolding low
+low_all word fits = omega fits
+
+pub below : (x a n : ℕ) → x < a → Apart x (span a n)
+unfolding Apart span
+below x a n h = λ j inside. (eqb-eq-false_iff x (a + j)).1 (λ same. omega only (same, h))
+
+pub above : (x a n : ℕ) → a + n ≤ x → Apart x (span a n)
+unfolding Apart span
+above x a n h = λ j inside. (eqb-eq-false_iff x (a + j)).1 (λ same. omega only (same, h, inside))
+
+pub alike_above : (n a word : ℕ) (bytes : ℕ → ℕ)
+    → Alike (Runs.stored (suc n) a word bytes) (Runs.stored n (a + 1) (word / 256) bytes) (span (a + 1) n)
+unfolding Alike span Runs.stored
+alike_above n a word bytes = λ j inside.
+    ap (λ t. cond t (word % 256) (Runs.stored n (a + 1) (word / 256) bytes (a + 1 + j)))
+      ((eqb-eq-false_iff (a + 1 + j) a).1 (λ same. omega only same))
+
+pub first_stored : (n a word : ℕ) (bytes : ℕ → ℕ) → Runs.stored (suc n) a word bytes a ≡ word % 256
+unfolding Runs.stored
+first_stored n a word bytes =
+    ap (λ t. cond t (word % 256) (Runs.stored n (a + 1) (word / 256) bytes a))
+      ((eqb-eq-true_iff a a).1 refl)
+
+pub alike_off : (n a m b word : ℕ) (bytes : ℕ → ℕ) → ((j : ℕ) → j < n → Apart (a + j) (span b m))
+    → Alike (Runs.stored m b word bytes) bytes (span a n)
+unfolding Alike span
+alike_off n a m b word bytes apart = λ j inside. stored_apart_r m b word bytes (a + j) (apart j inside)
+
+pub mod_twice : (word : ℕ) → (word % 256) % 256 ≡ word % 256
+mod_twice word = omega
+
+pub load_back : (n a word : ℕ) (bytes : ℕ → ℕ) → load_bytes n a (Runs.stored n a word bytes) ≡ low n word
+unfolding load_bytes Runs.stored low span
+load_back zero a word bytes = refl
+load_back (suc n) a word bytes =
+    let whole = Runs.stored (suc n) a word bytes in
+    let rest = Runs.stored n (a + 1) (word / 256) bytes in
+    let same : load_bytes n (a + 1) whole ≡ load_bytes n (a + 1) rest =
+          load_same_r n (a + 1) whole rest (alike_above n a word bytes) in
+    let first : whole a ≡ word % 256 = first_stored n a word bytes in
+    ap (λ v. v % 256 + 256 * load_bytes n (a + 1) whole) first
+    ∙ ap (λ v. (word % 256) % 256 + 256 * v) (same ∙ load_back n (a + 1) (word / 256) bytes)
+    ∙ ap (λ v. v + 256 * low n (word / 256)) (mod_twice word)
+
+pub load_off : (n a m b word : ℕ) (bytes : ℕ → ℕ) → ((j : ℕ) → j < n → Apart (a + j) (span b m))
+    → load_bytes n a (Runs.stored m b word bytes) ≡ load_bytes n a bytes
+load_off n a m b word bytes apart =
+    load_same_r n a (Runs.stored m b word bytes) bytes (alike_off n a m b word bytes apart)
+
+-- ## The five pairs below SP
+
+pub slot : (sp offset : ℕ) → ℕ
+slot sp offset = (sp % 2 ^ 64 + offset) % 2 ^ 64
+
+pub pair_in : (a offset first second : ℕ) → (ℕ → ℕ) → ℕ → ℕ
+pair_in a offset first second bytes =
+    Runs.stored 8 (a + offset + 8) second (Runs.stored 8 (a + offset) first bytes)
+
+pub get_first : (a offset first second : ℕ) (bytes : ℕ → ℕ) → first < 2 ^ 64
+    → load_bytes 8 (a + offset) (pair_in a offset first second bytes) ≡ first
+unfolding pair_in
+get_first a offset first second bytes fits =
+    load_off 8 (a + offset) 8 (a + offset + 8) second (Runs.stored 8 (a + offset) first bytes)
+      (λ j inside. below (a + offset + j) (a + offset + 8) 8 (omega only inside))
+    ∙ load_back 8 (a + offset) first bytes ∙ low_all first fits
+
+pub get_second : (a offset first second : ℕ) (bytes : ℕ → ℕ) → second < 2 ^ 64
+    → load_bytes 8 (a + offset + 8) (pair_in a offset first second bytes) ≡ second
+unfolding pair_in
+get_second a offset first second bytes fits =
+    load_back 8 (a + offset + 8) second (Runs.stored 8 (a + offset) first bytes) ∙ low_all second fits
+
+pub skip : (p a offset first second : ℕ) (bytes : ℕ → ℕ) → p + 8 ≤ a + offset ⊎ a + offset + 16 ≤ p
+    → load_bytes 8 p (pair_in a offset first second bytes) ≡ load_bytes 8 p bytes
+unfolding pair_in
+skip p a offset first second bytes (inl under) =
+    load_off 8 p 8 (a + offset + 8) second (Runs.stored 8 (a + offset) first bytes)
+      (λ j inside. below (p + j) (a + offset + 8) 8 (omega only (under, inside)))
+    ∙ load_off 8 p 8 (a + offset) first bytes
+      (λ j inside. below (p + j) (a + offset) 8 (omega only (under, inside)))
+skip p a offset first second bytes (inr over) =
+    load_off 8 p 8 (a + offset + 8) second (Runs.stored 8 (a + offset) first bytes)
+      (λ j inside. above (p + j) (a + offset + 8) 8 (omega only (over, inside)))
+    ∙ load_off 8 p 8 (a + offset) first bytes
+      (λ j inside. above (p + j) (a + offset) 8 (omega only (over, inside)))
+
+pub pair_keeps : (x a offset first second : ℕ) (bytes : ℕ → ℕ) → x < a + offset ⊎ a + offset + 16 ≤ x
+    → pair_in a offset first second bytes x ≡ bytes x
+unfolding pair_in
+pair_keeps x a offset first second bytes (inl under) =
+    stored_apart_r 8 (a + offset + 8) second (Runs.stored 8 (a + offset) first bytes) x
+      (below x (a + offset + 8) 8 (omega only under))
+    ∙ stored_apart_r 8 (a + offset) first bytes x (below x (a + offset) 8 under)
+pair_keeps x a offset first second bytes (inr over) =
+    stored_apart_r 8 (a + offset + 8) second (Runs.stored 8 (a + offset) first bytes) x
+      (above x (a + offset + 8) 8 (omega only over))
+    ∙ stored_apart_r 8 (a + offset) first bytes x (above x (a + offset) 8 (omega only over))
+
+pub saved : (a : ℕ) (x : ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ
+saved a x bytes = pair_in a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))))
+
+pub small : (w : ℕ) → w % 2 ^ 64 < 2 ^ 64
+small w = omega
+
+pub saved_1 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 0) (saved a x bytes) ≡ x 1 % 2 ^ 64
+unfolding saved
+saved_1 a x bytes =
+    skip (a + 0) a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (inl (omega only))
+    ∙ skip (a + 0) a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (inl (omega only))
+    ∙ skip (a + 0) a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))) (inl (omega only))
+    ∙ skip (a + 0) a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)) (inl (omega only))
+    ∙ get_first a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes) (small (x 1))
+
+pub saved_3 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 0 + 8) (saved a x bytes) ≡ x 3 % 2 ^ 64
+unfolding saved
+saved_3 a x bytes =
+    skip (a + 0 + 8) a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (inl (omega only))
+    ∙ skip (a + 0 + 8) a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (inl (omega only))
+    ∙ skip (a + 0 + 8) a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))) (inl (omega only))
+    ∙ skip (a + 0 + 8) a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)) (inl (omega only))
+    ∙ get_second a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes) (small (x 3))
+
+pub saved_4 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 16) (saved a x bytes) ≡ x 4 % 2 ^ 64
+unfolding saved
+saved_4 a x bytes =
+    skip (a + 16) a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (inl (omega only))
+    ∙ skip (a + 16) a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (inl (omega only))
+    ∙ skip (a + 16) a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))) (inl (omega only))
+    ∙ get_first a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)) (small (x 4))
+
+pub saved_5 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 16 + 8) (saved a x bytes) ≡ x 5 % 2 ^ 64
+unfolding saved
+saved_5 a x bytes =
+    skip (a + 16 + 8) a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (inl (omega only))
+    ∙ skip (a + 16 + 8) a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (inl (omega only))
+    ∙ skip (a + 16 + 8) a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))) (inl (omega only))
+    ∙ get_second a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)) (small (x 5))
+
+pub saved_6 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 32) (saved a x bytes) ≡ x 6 % 2 ^ 64
+unfolding saved
+saved_6 a x bytes =
+    skip (a + 32) a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (inl (omega only))
+    ∙ skip (a + 32) a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (inl (omega only))
+    ∙ get_first a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))) (small (x 6))
+
+pub saved_7 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 32 + 8) (saved a x bytes) ≡ x 7 % 2 ^ 64
+unfolding saved
+saved_7 a x bytes =
+    skip (a + 32 + 8) a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (inl (omega only))
+    ∙ skip (a + 32 + 8) a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (inl (omega only))
+    ∙ get_second a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))) (small (x 7))
+
+pub saved_8 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 48) (saved a x bytes) ≡ x 8 % 2 ^ 64
+unfolding saved
+saved_8 a x bytes =
+    skip (a + 48) a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (inl (omega only))
+    ∙ get_first a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (small (x 8))
+
+pub saved_9 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 48 + 8) (saved a x bytes) ≡ x 9 % 2 ^ 64
+unfolding saved
+saved_9 a x bytes =
+    skip (a + 48 + 8) a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (inl (omega only))
+    ∙ get_second a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (small (x 9))
+
+pub saved_2 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 64) (saved a x bytes) ≡ x 2 % 2 ^ 64
+unfolding saved
+saved_2 a x bytes =
+    get_first a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (small (x 2))
+
+pub saved_10 : (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → load_bytes 8 (a + 64 + 8) (saved a x bytes) ≡ x 10 % 2 ^ 64
+unfolding saved
+saved_10 a x bytes =
+    get_second a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (small (x 10))
+
+pub out_of : (z a offset : ℕ) → z < a ⊎ a + 80 ≤ z → offset + 16 ≤ 80 → z < a + offset ⊎ a + offset + 16 ≤ z
+out_of z a offset (inl under) _ = inl (omega only under)
+out_of z a offset (inr over) room = inr (omega only (over, room))
+
+pub saved_keeps : (z a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → z < a ⊎ a + 80 ≤ z → saved a x bytes z ≡ bytes z
+unfolding saved
+saved_keeps z a x bytes apart =
+    pair_keeps z a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (out_of z a 64 apart (omega only))
+    ∙ pair_keeps z a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (out_of z a 48 apart (omega only))
+    ∙ pair_keeps z a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))) (out_of z a 32 apart (omega only))
+    ∙ pair_keeps z a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)) (out_of z a 16 apart (omega only))
+    ∙ pair_keeps z a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes) (out_of z a 0 apart (omega only))
+
+pub down : (a : ℕ) → a + 80 < 2 ^ 64
+    → ((a + 80) % 2 ^ 64 + 18446744073709551535 + 1) % 2 ^ 64 ≡ a
+down a fits = omega fits
+
+pub at_slot : (a offset : ℕ) → a + 80 < 2 ^ 64 → offset < 80 → slot a offset ≡ a + offset
+unfolding slot
+at_slot a offset fits inside = omega (fits, inside)
+
+pub at_next : (a offset : ℕ) → a + 80 < 2 ^ 64 → offset + 8 < 80 → (slot a offset + 8) % 2 ^ 64 ≡ a + offset + 8
+unfolding slot
+at_next a offset fits inside = omega (fits, inside)
+
+-- ## Up to the `SVC`
+
+pub at_call : (m : Machine) (a : ℕ) → m.registers.sp ≡ a + 80 → a + 80 < 2 ^ 64
+    → (shim_to_call 0xD2800808 m).registers.sp ≡ a
+unfolding shim_to_call step decode decode_more decode_richer logical_constant repeated
+at_call m a is_sp fits = ap (λ s. (s % 2 ^ 64 + 18446744073709551535 + 1) % 2 ^ 64) is_sp ∙ down a fits
+
+-- As the machine has it, with the addresses that the words compute.
+pub pair_raw : (p offset first second : ℕ) → (ℕ → ℕ) → ℕ → ℕ
+pair_raw p offset first second bytes =
+    Runs.stored 8 ((slot p offset + 8) % 2 ^ 64) second (Runs.stored 8 (slot p offset) first bytes)
+
+pub raw_in : (p a offset first second : ℕ) (b c : ℕ → ℕ) → p ≡ a → a + 80 < 2 ^ 64 → offset + 8 < 80
+    → offset < 80 → b ≡ c → pair_raw p offset first second b ≡ pair_in a offset first second c
+unfolding pair_raw pair_in
+raw_in p a offset first second b c is_p fits next inside same =
+    let here : slot p offset ≡ a + offset = ap (λ q. slot q offset) is_p ∙ at_slot a offset fits inside in
+    let after : (slot p offset + 8) % 2 ^ 64 ≡ a + offset + 8 =
+          ap (λ q. (slot q offset + 8) % 2 ^ 64) is_p ∙ at_next a offset fits next in
+    ap (λ t. Runs.stored 8 t second (Runs.stored 8 (slot p offset) first b)) after
+    ∙ ap (λ t. Runs.stored 8 (a + offset + 8) second (Runs.stored 8 t first b)) here
+    ∙ ap (λ t. Runs.stored 8 (a + offset + 8) second (Runs.stored 8 (a + offset) first t)) same
+
+pub saved_raw : (p : ℕ) (x : ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ
+saved_raw p x bytes = pair_raw p 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_raw p 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_raw p 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_raw p 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_raw p 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))))
+
+pub at_call_raw : (m : Machine)
+    → (shim_to_call 0xD2800808 m).bytes
+      ≡ saved_raw (((m.registers.sp % 2 ^ 64 + 18446744073709551535) + 1) % 2 ^ 64) m.registers.x m.bytes
+unfolding shim_to_call step decode decode_more decode_richer logical_constant repeated stored saved_raw pair_raw slot
+at_call_raw m = refl
+
+pub raw_saved : (p a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → p ≡ a → a + 80 < 2 ^ 64 → saved_raw p x bytes ≡ saved a x bytes
+unfolding saved_raw saved
+raw_saved p a x bytes is_p fits =
+    raw_in p a 64 (x 2 % 2 ^ 64) (x 10 % 2 ^ 64) (pair_raw p 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_raw p 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_raw p 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_raw p 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) (pair_in a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))))) is_p fits (omega only) (omega only)
+      (raw_in p a 48 (x 8 % 2 ^ 64) (x 9 % 2 ^ 64) (pair_raw p 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_raw p 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_raw p 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) (pair_in a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)))) is_p fits (omega only) (omega only)
+      (raw_in p a 32 (x 6 % 2 ^ 64) (x 7 % 2 ^ 64) (pair_raw p 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_raw p 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))) (pair_in a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes))) is_p fits (omega only) (omega only)
+      (raw_in p a 16 (x 4 % 2 ^ 64) (x 5 % 2 ^ 64) (pair_raw p 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)) (pair_in a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes)) is_p fits (omega only) (omega only)
+      (raw_in p a 0 (x 1 % 2 ^ 64) (x 3 % 2 ^ 64) (bytes) (bytes) is_p fits (omega only) (omega only)
+      (refl)))))
+
+pub at_call_bytes : (m : Machine) (a : ℕ) → m.registers.sp ≡ a + 80 → a + 80 < 2 ^ 64
+    → (shim_to_call 0xD2800808 m).bytes ≡ saved a m.registers.x m.bytes
+at_call_bytes m a is_sp fits =
+    at_call_raw m ∙ raw_saved (((m.registers.sp % 2 ^ 64 + 18446744073709551535) + 1) % 2 ^ 64) a m.registers.x m.bytes
+      (ap (λ s. (s % 2 ^ 64 + 18446744073709551535 + 1) % 2 ^ 64) is_sp ∙ down a fits) fits
+
+-- ## From the `SVC`
+
+unfoldable pub shim_from_call : Machine → Machine
+shim_from_call k =
+    step 0x910143FF (step 0xA9442BE2 (step 0xA94327E8 (step 0xA9421FE6 (step 0xA94117E4 (step 0xA9400FE1
+      (step 0xAA0603E0 (step 0xAA1103E0 (step 0xAA0003E6 k))))))))
+
+pub back_1 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 1 ≡ x 1 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_1 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 1 ≡ load_bytes 8 (slot k.registers.sp 0) k.bytes = refl in
+    let there : slot k.registers.sp 0 ≡ a + 0 = ap (λ q. slot q 0) is_sp ∙ at_slot a 0 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 0) t) same ∙ saved_1 a x bytes
+
+pub back_3 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 3 ≡ x 3 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_3 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 3 ≡ load_bytes 8 ((slot k.registers.sp 0 + 8) % 2 ^ 64) k.bytes = refl in
+    let there : (slot k.registers.sp 0 + 8) % 2 ^ 64 ≡ a + 0 + 8 = ap (λ q. (slot q 0 + 8) % 2 ^ 64) is_sp ∙ at_next a 0 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 0 + 8) t) same ∙ saved_3 a x bytes
+
+pub back_4 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 4 ≡ x 4 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_4 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 4 ≡ load_bytes 8 (slot k.registers.sp 16) k.bytes = refl in
+    let there : slot k.registers.sp 16 ≡ a + 16 = ap (λ q. slot q 16) is_sp ∙ at_slot a 16 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 16) t) same ∙ saved_4 a x bytes
+
+pub back_5 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 5 ≡ x 5 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_5 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 5 ≡ load_bytes 8 ((slot k.registers.sp 16 + 8) % 2 ^ 64) k.bytes = refl in
+    let there : (slot k.registers.sp 16 + 8) % 2 ^ 64 ≡ a + 16 + 8 = ap (λ q. (slot q 16 + 8) % 2 ^ 64) is_sp ∙ at_next a 16 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 16 + 8) t) same ∙ saved_5 a x bytes
+
+pub back_6 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 6 ≡ x 6 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_6 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 6 ≡ load_bytes 8 (slot k.registers.sp 32) k.bytes = refl in
+    let there : slot k.registers.sp 32 ≡ a + 32 = ap (λ q. slot q 32) is_sp ∙ at_slot a 32 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 32) t) same ∙ saved_6 a x bytes
+
+pub back_7 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 7 ≡ x 7 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_7 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 7 ≡ load_bytes 8 ((slot k.registers.sp 32 + 8) % 2 ^ 64) k.bytes = refl in
+    let there : (slot k.registers.sp 32 + 8) % 2 ^ 64 ≡ a + 32 + 8 = ap (λ q. (slot q 32 + 8) % 2 ^ 64) is_sp ∙ at_next a 32 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 32 + 8) t) same ∙ saved_7 a x bytes
+
+pub back_8 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 8 ≡ x 8 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_8 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 8 ≡ load_bytes 8 (slot k.registers.sp 48) k.bytes = refl in
+    let there : slot k.registers.sp 48 ≡ a + 48 = ap (λ q. slot q 48) is_sp ∙ at_slot a 48 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 48) t) same ∙ saved_8 a x bytes
+
+pub back_9 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 9 ≡ x 9 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_9 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 9 ≡ load_bytes 8 ((slot k.registers.sp 48 + 8) % 2 ^ 64) k.bytes = refl in
+    let there : (slot k.registers.sp 48 + 8) % 2 ^ 64 ≡ a + 48 + 8 = ap (λ q. (slot q 48 + 8) % 2 ^ 64) is_sp ∙ at_next a 48 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 48 + 8) t) same ∙ saved_9 a x bytes
+
+pub back_2 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 2 ≡ x 2 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_2 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 2 ≡ load_bytes 8 (slot k.registers.sp 64) k.bytes = refl in
+    let there : slot k.registers.sp 64 ≡ a + 64 = ap (λ q. slot q 64) is_sp ∙ at_slot a 64 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 64) t) same ∙ saved_2 a x bytes
+
+pub back_10 : (k : Machine) (a : ℕ) (x : ℕ → ℕ) (bytes : ℕ → ℕ) → k.registers.sp ≡ a → a + 80 < 2 ^ 64
+    → k.bytes ≡ saved a x bytes → (shim_from_call k).registers.x 10 ≡ x 10 % 2 ^ 64
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated slot
+back_10 k a x bytes is_sp fits same =
+    let raw : (shim_from_call k).registers.x 10 ≡ load_bytes 8 ((slot k.registers.sp 64 + 8) % 2 ^ 64) k.bytes = refl in
+    let there : (slot k.registers.sp 64 + 8) % 2 ^ 64 ≡ a + 64 + 8 = ap (λ q. (slot q 64 + 8) % 2 ^ 64) is_sp ∙ at_next a 64 fits (omega only) in
+    raw ∙ ap (λ t. load_bytes 8 t k.bytes) there ∙ ap (λ t. load_bytes 8 (a + 64 + 8) t) same ∙ saved_10 a x bytes
+
+pub differs_from : (i n : ℕ) → n < i ⊎ i < n → eqb i n ≡ false
+differs_from i n (inl over) = (eqb-eq-false_iff i n).1 (λ same. omega only (over, same))
+differs_from i n (inr under) = (eqb-eq-false_iff i n).1 (λ same. omega only (under, same))
+
+-- ## The whole way
+
+pub record CameBack (a : ℕ) (before at_svc after : Machine) : Type 0 where
+  -- What Linux left in X0 is in rax's place.
+  pub result : after.registers.x 0 ≡ at_svc.registers.x 0 % 2 ^ 64
+  pub x1 : after.registers.x 1 ≡ before.registers.x 1 % 2 ^ 64
+  pub x2 : after.registers.x 2 ≡ before.registers.x 2 % 2 ^ 64
+  pub x3 : after.registers.x 3 ≡ before.registers.x 3 % 2 ^ 64
+  pub x4 : after.registers.x 4 ≡ before.registers.x 4 % 2 ^ 64
+  pub x5 : after.registers.x 5 ≡ before.registers.x 5 % 2 ^ 64
+  pub x6 : after.registers.x 6 ≡ before.registers.x 6 % 2 ^ 64
+  pub x7 : after.registers.x 7 ≡ before.registers.x 7 % 2 ^ 64
+  pub x8 : after.registers.x 8 ≡ before.registers.x 8 % 2 ^ 64
+  pub x9 : after.registers.x 9 ≡ before.registers.x 9 % 2 ^ 64
+  pub x10 : after.registers.x 10 ≡ before.registers.x 10 % 2 ^ 64
+  -- X11 and up, but X17.
+  pub high : (i : ℕ) → 11 ≤ i → eqb i 17 ≡ false → eqb i 31 ≡ false → after.registers.x i ≡ before.registers.x i
+  pub sp : after.registers.sp ≡ before.registers.sp
+  pub n : after.registers.n ≡ before.registers.n
+  pub z : after.registers.z ≡ before.registers.z
+  pub c : after.registers.c ≡ before.registers.c
+  pub v : after.registers.v ≡ before.registers.v
+  pub q : after.registers.q ≡ before.registers.q
+  -- Outside the 80 bytes below SP, memory is as before.
+  pub bytes : (address : ℕ) → address < a ⊎ a + 80 ≤ address → after.bytes address ≡ before.bytes address
+
+-- What the shim's words up to the `SVC` leave of what it doesn't use.
+pub record Untouched (before at_svc : Machine) : Type 0 where
+  pub high : (i : ℕ) → 11 ≤ i → eqb i 17 ≡ false → eqb i 31 ≡ false → at_svc.registers.x i ≡ before.registers.x i
+  pub n : at_svc.registers.n ≡ before.registers.n
+  pub z : at_svc.registers.z ≡ before.registers.z
+  pub c : at_svc.registers.c ≡ before.registers.c
+  pub v : at_svc.registers.v ≡ before.registers.v
+  pub q : at_svc.registers.q ≡ before.registers.q
+
+pub high_is_apart : (i n : ℕ) → 11 ≤ i → n < 11 → eqb i n ≡ false
+high_is_apart i n h small = differs_from i n (inl (omega only (h, small)))
+
+pub untouched_up_to : (m : Machine) → Untouched m (shim_to_call 0xD2800808 m)
+unfolding shim_to_call step decode decode_more decode_richer logical_constant repeated
+untouched_up_to m = record {
+  high = λ i h not_17 not_31.
+    rw (not_17, not_31, high_is_apart i 0 h (omega only), high_is_apart i 1 h (omega only),
+        high_is_apart i 3 h (omega only), high_is_apart i 4 h (omega only), high_is_apart i 5 h (omega only),
+        high_is_apart i 7 h (omega only), high_is_apart i 8 h (omega only)) refl;
+  n = refl;
+  z = refl;
+  c = refl;
+  v = refl;
+  q = refl;
+}
+
+pub record Left (k after : Machine) : Type 0 where
+  pub result : after.registers.x 0 ≡ k.registers.x 0 % 2 ^ 64
+  pub high : (i : ℕ) → 11 ≤ i → eqb i 31 ≡ false → after.registers.x i ≡ k.registers.x i
+  pub sp : after.registers.sp ≡ (k.registers.sp % 2 ^ 64 + 80) % 2 ^ 64
+  pub n : after.registers.n ≡ k.registers.n
+  pub z : after.registers.z ≡ k.registers.z
+  pub c : after.registers.c ≡ k.registers.c
+  pub v : after.registers.v ≡ k.registers.v
+  pub q : after.registers.q ≡ k.registers.q
+  pub bytes : after.bytes ≡ k.bytes
+
+pub twice_wrapped : (w : ℕ) → (w % 2 ^ 64) % 2 ^ 64 ≡ w % 2 ^ 64
+twice_wrapped w = omega
+
+pub from_call : (k : Machine) → Left k (shim_from_call k)
+unfolding shim_from_call step decode decode_more decode_richer logical_constant repeated
+from_call k = record {
+  result =
+    zero-bit_or (bit_or 0 (k.registers.x 0 % 2 ^ 64) % 2 ^ 64)
+    ∙ ap (λ t. t % 2 ^ 64) (zero-bit_or (k.registers.x 0 % 2 ^ 64))
+    ∙ twice_wrapped (k.registers.x 0);
+  high = λ i h not_31.
+    rw (not_31, high_is_apart i 0 h (omega only), high_is_apart i 1 h (omega only),
+        high_is_apart i 2 h (omega only), high_is_apart i 3 h (omega only), high_is_apart i 4 h (omega only),
+        high_is_apart i 5 h (omega only), high_is_apart i 6 h (omega only), high_is_apart i 7 h (omega only),
+        high_is_apart i 8 h (omega only), high_is_apart i 9 h (omega only), high_is_apart i 10 h (omega only)) refl;
+  sp = refl;
+  n = refl;
+  z = refl;
+  c = refl;
+  v = refl;
+  q = refl;
+  bytes = refl;
+}
+
+pub up_again : (a : ℕ) → a + 80 < 2 ^ 64 → (a % 2 ^ 64 + 80) % 2 ^ 64 ≡ a + 80
+up_again a fits = omega fits
+
+pub not_0 : (i : ℕ) → 11 ≤ i → eqb i 0 ≡ false
+not_0 i h = high_is_apart i 0 h (omega only)
+
+-- `write` of the runtime, from the shim's first word to its last but the branch back.
+pub came_back : (m k : Machine) (a : ℕ) (result : ℤ) → m.registers.sp ≡ a + 80 → a + 80 < 2 ^ 64
+    → Returns writes_file (shim_to_call 0xD2800808 m).registers result k.registers
+    → k.bytes ≡ (shim_to_call 0xD2800808 m).bytes
+    → CameBack a m k (shim_from_call k)
+came_back m k a result is_sp fits returns same_bytes =
+    let svc = shim_to_call 0xD2800808 m in
+    let at_svc : k.registers.sp ≡ a = returns.keeps_sp ∙ at_call m a is_sp fits in
+    let same : k.bytes ≡ saved a m.registers.x m.bytes = same_bytes ∙ at_call_bytes m a is_sp fits in
+    let up = untouched_up_to m in
+    let left = from_call k in
+    record {
+      result = left.result;
+      x1 = back_1 k a m.registers.x m.bytes at_svc fits same;
+      x2 = back_2 k a m.registers.x m.bytes at_svc fits same;
+      x3 = back_3 k a m.registers.x m.bytes at_svc fits same;
+      x4 = back_4 k a m.registers.x m.bytes at_svc fits same;
+      x5 = back_5 k a m.registers.x m.bytes at_svc fits same;
+      x6 = back_6 k a m.registers.x m.bytes at_svc fits same;
+      x7 = back_7 k a m.registers.x m.bytes at_svc fits same;
+      x8 = back_8 k a m.registers.x m.bytes at_svc fits same;
+      x9 = back_9 k a m.registers.x m.bytes at_svc fits same;
+      x10 = back_10 k a m.registers.x m.bytes at_svc fits same;
+      high = λ i h not_17 not_31.
+        left.high i h not_31 ∙ returns.keeps i (not_0 i h) ∙ up.high i h not_17 not_31;
+      sp = left.sp ∙ ap (λ t. (t % 2 ^ 64 + 80) % 2 ^ 64) at_svc ∙ up_again a fits ∙ sym is_sp;
+      n = left.n ∙ returns.keeps_n ∙ up.n;
+      z = left.z ∙ returns.keeps_z ∙ up.z;
+      c = left.c ∙ returns.keeps_c ∙ up.c;
+      v = left.v ∙ returns.keeps_v ∙ up.v;
+      q = left.q ∙ returns.keeps_q ∙ up.q;
+      bytes = λ address outside.
+        ap (λ b. b address) (left.bytes ∙ same) ∙ saved_keeps address a m.registers.x m.bytes outside;
+    }
