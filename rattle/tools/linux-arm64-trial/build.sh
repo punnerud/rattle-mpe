@@ -36,8 +36,10 @@ compile() {
 }
 
 say() { echo "$(date -u +%T) $*"; }
-# The assembler that both programs are made of is the A64 one (bootstrap/steps.sh).
-export RATTLE_TARGET=aarch64-macos
+# The assembler that both programs are made of is the proved A64 one (bootstrap/steps.sh), which goes over this
+# checkout's files, as for the Mac's build. It is proved for its words only; nothing about arm64 Linux is.
+export RATTLE_TARGET=aarch64-macos-proved
+python3 -I -c 'import pathlib, sys; sys.path.insert(0, "tools/arm64-port/M7-proved"); import enable; enable.enable(pathlib.Path.cwd())'
 mkdir -p build/cross build/linker build/cargo/release
 rattle=$PWD/build/cross/bootstrap
 linker=$PWD/build/linker/link_linux_arm64
@@ -93,7 +95,7 @@ RATTLE=$rattle LINK=$linker python3 -I tools/linux-arm64-trial/native.py "$PWD" 
 tar -czf "$out/native.tar.gz" -C "$out/native" rattle-compiler rattle-link lib objects.sum
 # What the arm64 machine needs to compile all of it again.
 # -h: some sources are links into third_party.
-tar -chzf "$out/tree.tar.gz" BUILD.bazel compiler library bootstrap build/compiler tools/arm64-port/M4.2 tools/linux-arm64-trial
+tar -chzf "$out/tree.tar.gz" BUILD.bazel compiler library bootstrap build/compiler tools/arm64-port/M4.2 tools/arm64-port/M7-proved tools/linux-arm64-trial
 version=experimental-$(git rev-parse --short HEAD)
 tools/linux-arm64-trial/package.sh "$out/native" "$version" "$out/install"
 cp tools/linux-arm64-trial/test-install.sh "$out/install/"

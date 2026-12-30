@@ -17,6 +17,7 @@
 //!
 //! x18 is the scratch register: the assembler never uses it, and Linux leaves it to programs.
 
+use crate::calls;
 use base::{ItemId, Name};
 use object::{Code, Contents, Declaration, Definition, Field, Object, Relocation, Symbol};
 
@@ -146,6 +147,33 @@ fn is_lse(word: u32) -> bool {
     kind == SWPAL || kind == LDADDAL || kind == CASAL
 }
 
+/// `stp xt, xu, [sp, #-16]!` and `ldp xt, xu, [sp], #16`.
+const PUSH_TWO: u32 = 0xA9BF_03E0;
+const POP_TWO: u32 = 0xA8C1_03E0;
+/// `cbnz w` without its register and distance.
+const CBNZ: u32 = 0x3500_0000;
+
+/// The loop for a swap or an add whose operand and result are one register, as the proved encoder writes them: the
+/// old value waits in x18, and two more registers are saved below sp, which that encoder's programs don't use.
+fn loop_in_one_register(bytes: &mut Vec<u8>, word: u32, load: u32, store: u32, barrier: u32) {
+    let (kind, size) = (word & LSE_MASK, word >> 30);
+    let (rn, r) = (word >> 5 & 31, word & 31);
+    // Two of x13 to x15 that are neither the value nor the address.
+    let first = if r != 13 && rn != 13 { 13 } else { 15 };
+    let second = if r != 14 && rn != 14 { 14 } else { 15 };
+    let status = (store & !(31 << 16)) | second << 16;
+    let save = PUSH_TWO | second << 10 | first;
+    let restore = POP_TWO | second << 10 | first;
+    if kind == SWPAL {
+        let again = CBNZ | (0x7_FFFE) << 5 | second;
+        add_words(bytes, &[save, load | 18, status | r, again, FROM_X18 | r, restore, barrier]);
+    } else {
+        let add = (if size == 3 { ADD_X } else { ADD_W }) | r << 16 | 18 << 5 | first;
+        let again = CBNZ | (0x7_FFFD) << 5 | second;
+        add_words(bytes, &[save, load | 18, add, status | first, again, FROM_X18 | r, restore, barrier]);
+    }
+}
+
 /// Appends what stands for the LSE instruction `word` where the processor has no LSE, and returns from it.
 fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize, is_weak: bool) -> Result<(), ()> {
     let (kind, size) = (word & LSE_MASK, word >> 30);
@@ -157,7 +185,10 @@ fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize, is_weak: bool) -> Resul
     if rs == 18 || rn == 18 || rt == 18 {
         return Err(());
     }
-    if kind == SWPAL {
+    if (kind == SWPAL || kind == LDADDAL) && rt == rs && rt != rn {
+        // `store` has x18 for its status and no value yet.
+        loop_in_one_register(bytes, word, load, store, barrier);
+    } else if kind == SWPAL {
         // The old value goes to rt, which the store must still find unchanged if it is rs or rn too.
         if rt == rs || rt == rn {
             return Err(());
@@ -207,7 +238,7 @@ fn loop_for(bytes: &mut Vec<u8>, word: u32, back: usize, is_weak: bool) -> Resul
 
 /// The routine for any of the processors, and with the start's check of the processor if the program starts here.
 /// `flag` is the byte that says whether it has LSE. `None` if the routine needs no change.
-fn changed(code: &Code, starts: bool, flag: Symbol, is_weak: bool) -> Result<Option<Code>, ()> {
+fn changed(code: &Code, starts: bool, checks: bool, flag: Symbol, is_weak: bool) -> Result<Option<Code>, ()> {
     let mut bytes = code.bytes().to_vec();
     let length = bytes.len() / 4 * 4;
     let mut relocations = code.relocations().to_vec();
@@ -250,8 +281,11 @@ fn changed(code: &Code, starts: bool, flag: Symbol, is_weak: bool) -> Result<Opt
         let first = word_at(&bytes, 0);
         let to = bytes.len();
         set_word(&mut bytes, 0, branch(0, to));
-        relocations.push(Relocation::new((to + 4 * START_ADRP) as u32, Field::AdrpAdd, flag));
-        add_words(&mut bytes, &START);
+        if checks {
+            relocations.push(Relocation::new((to + 4 * START_ADRP) as u32, Field::AdrpAdd, flag));
+            add_words(&mut bytes, &START);
+        }
+        add_words(&mut bytes, &calls::ENTRY);
         add_words(&mut bytes, &[first]);
         let end = bytes.len();
         add_words(&mut bytes, &[branch(end, 4)]);
@@ -282,7 +316,7 @@ pub fn in_object(object: Object, start: Symbol, flag: &Declaration, atomics: &At
         for definition in batch.definitions() {
             let new = match definition.contents() {
                 Contents::Code(code) => {
-                    changed(code, checks && definition.symbol() == start, flag.symbol(), is_weak)?
+                    changed(code, definition.symbol() == start, checks, flag.symbol(), is_weak)?
                 }
                 _ => None,
             };

@@ -6,7 +6,7 @@ name: linux-arm64-trial
 on:
   workflow_dispatch:
   push:
-    branches: [linux-arm64-trial]
+    branches: [linux-arm64-trial, linux-arm64-encoder]
 
 permissions:
   contents: read
