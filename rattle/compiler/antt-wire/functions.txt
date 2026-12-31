@@ -1,0 +1,142 @@
+# The functions of compiler/antt/src/facade.rt, in order: an opcode each. test_generate.py compares.
+type Path
+type Term
+type Level
+type Levels
+type Signature
+type Packer
+type Module
+type Parts
+type Files
+type Project
+type Fingerprint
+type Names
+type Product
+type Parsed
+type Report
+type Error
+silent new_path = Path::default() -> Path
+silent push_name = Path::push(path: &mut Path, name: &str)
+silent universe = Term::Universe(n: u32) -> Term
+silent universe_above_level = Term::UniverseAboveLevel(n: u32) -> Term
+silent universe_at = Term::UniverseAt(level: Level) -> Term
+silent number_of_level = Term::LevelNumber(level: Level) -> Term
+silent global_at = Term::global_at(path: Path, item: &str, levels: Levels) -> Term
+silent universe_of_body = Term::universe_of_body() -> Term
+silent own_universe = Term::own_universe() -> Term
+silent universe_above_both_levels = Term::universe_above_both_levels() -> Term
+silent snippet = Term::snippet(text: &str, column: usize, location_id: u32, level: &str) -> Term
+silent level_number = Level::number(constant: u32) -> Level
+silent blank_level = Level::blank() -> Level
+silent raise_to_logic = Level::raise_to_logic(level: &mut Level, steps: u32)
+silent raise_to_further = Level::raise_to_further(level: &mut Level, index: u32, steps: u32)
+silent new_levels = Levels::default() -> Levels
+silent push_level = Levels::push(levels: &mut Levels, level: Level)
+silent signature_above = Signature::above(least: Level) -> Signature
+silent push_parameter = Signature::push(signature: &mut Signature, name: &str, key: u64, least: Level)
+silent make_optional = Signature::make_optional(signature: &mut Signature)
+silent leave_out_level = Signature::leave_out_level(signature: &mut Signature)
+silent allow_empty = Signature::allow_empty(signature: &mut Signature)
+silent leave_out_instance = Signature::leave_out_instance(signature: &mut Signature)
+silent packer_of = Packer::of(module: &Module) -> Packer
+silent push_word = Packer::push_word(terms: &mut Packer, word: &str)
+silent push_node = Packer::push(terms: &mut Packer, node: Term)
+silent finish = Packer::finish(terms: &mut Packer)
+silent global = Packer::global(terms: &mut Packer, item: &str)
+silent innermost = Packer::innermost(terms: &mut Packer, index: usize)
+silent local = Packer::local(terms: &mut Packer, level: usize)
+silent number = Packer::number(terms: &mut Packer, high: u64, low: u64)
+silent variable = Packer::variable(terms: &mut Packer, name: &str)
+silent apply = Packer::apply(terms: &mut Packer)
+silent lambda = Packer::lambda(terms: &mut Packer, name: &str)
+silent pi = Packer::pi(terms: &mut Packer, name: &str)
+silent record_type = Packer::record_type(terms: &mut Packer)
+silent let_instance = Packer::let_instance(terms: &mut Packer)
+silent let_in = Packer::let_in(terms: &mut Packer, name: &str)
+silent telescope = Packer::telescope(terms: &mut Packer)
+silent record_value = Packer::record(terms: &mut Packer)
+silent project_field = Packer::project(terms: &mut Packer, field: &str)
+silent or_else = Packer::or_else(terms: &mut Packer)
+silent pair = Packer::pair(terms: &mut Packer)
+silent instance_pi = Packer::instance_pi(terms: &mut Packer, name: &str)
+silent opened_field = Packer::opened(terms: &mut Packer)
+silent tactic = Packer::tactic(terms: &mut Packer, name: &str)
+silent cases = Packer::cases(terms: &mut Packer, path_length: usize)
+silent declared = Packer::declared(terms: &mut Packer)
+silent data_type = Packer::data(terms: &mut Packer)
+silent new_module = Module::default() -> Module
+silent set_signature = Module::set_signature(module: &mut Module, signature: Signature)
+silent take_level = Module::take_level(module: &mut Module)
+silent take_instance = Module::take_instance(module: &mut Module, from: Path, item: &str)
+silent fingerprint = Module::fingerprint(module: &Module) -> Fingerprint
+silent open_module = Module::open(module: &mut Module, opened: Path)
+silent use_module = Module::use_module(module: &mut Module, used: Path)
+silent pass_on = Module::pass_on(module: &mut Module, from: Path, item: &str)
+silent unfold = Module::unfold(module: &mut Module, from: Path, item: &str)
+silent withhold = Module::withhold(module: &mut Module, location_id: u32, name: &str)
+silent import_line = Module::import_line(module: &mut Module, snippet: u32, text: &str, generics: &str, at: u32)
+silent define = Module::define_sent(module: &mut Module, name: &str, terms: &mut Packer, opaque: bool, location_id: u32)
+silent parts_of = Parts::of(module: &Module, total: usize) -> Parts
+silent begin_part = Parts::begin(parts: &Parts) -> Module
+silent finish_part = Parts::finish(parts: &Parts, position: usize, part: Module, location_count: u32)
+silent add_parts = Parts::add_to(parts: Parts, module: &mut Module, first_location_id: u32)
+silent new_files = Files::default() -> Files
+silent add_file = Files::add(files: &mut Files, path: &str, text: &str, location_id: u32)
+silent new_project = Project::default() -> Project
+silent add_folder = Project::add_folder(project: &mut Project, name: &str, folder: &str)
+silent hold_folder = Project::hold_folder(project: &mut Project, name: &str, paths: &str, bytes: &[u8])
+silent check_whole = Project::check_whole(project: &mut Project, library: &str)
+silent accept_axiom = Project::accept_axiom(project: &mut Project, name: &str)
+silent describe_axioms = Project::describe_axioms(project: &Project, cache: &str, threads: usize) -> Report
+silent add_cache = Project::add_cache(project: &mut Project, folder: &str)
+silent number_greater_level_by = Project::number_greater_level_by(project: &mut Project, module: Path, item: &str)
+silent type_by = Project::type_by(project: &mut Project, written: Path, generated: Path, suffix: &str)
+silent add_interface = Project::add_interface(project: &mut Project, bytes: &[u8])
+silent add_stored_interface = Project::add_stored_interface(project: &mut Project, records: &[u8], path: &str, start: u64, length: u64, checksum: &[u8], is_shared: bool, is_passed_on: bool)
+silent add_files = Project::add_files(project: &mut Project, library: &Path, files: Files)
+silent redirect = Project::redirect(project: &mut Project, from: Path, to: Path)
+silent add_module = Project::add_module(project: &mut Project, library: &Path, module: Module)
+silent export = Project::export(project: &mut Project, library: &Path)
+silent report_alone = Project::report_alone(project: &mut Project, library: &Path)
+silent mark_indirect = Project::mark_indirect(project: &mut Project, library: &Path)
+silent compute = Project::compute(project: &mut Project, library: &Path, item: &str)
+silent check = check(project: Project, cache: &str, threads: usize) -> Report
+answers fingerprint_word = Fingerprint::word(fingerprint: &Fingerprint, index: usize) -> u64
+silent public_functions = public_functions(text: &str) -> Names
+silent given_fields = given_fields(text: &str) -> Names
+silent public_modules = public_modules(text: &str) -> Names
+silent named_paths = named_paths(text: &str) -> Names
+answers name_count = Names::count(names: &Names) -> usize
+answers name_at = Names::get(names: &Names, index: usize) -> &str
+silent product = Product::new(text: &str) -> Product
+answers product_variable = Product::variable(product: &Product) -> &str
+answers factor_count = Product::count(product: &Product) -> usize
+answers factor_head = Product::head(product: &Product, index: usize) -> &str
+answers factor_start = Product::start(product: &Product, index: usize) -> usize
+answers factor_end = Product::end(product: &Product, index: usize) -> usize
+answers binds_elsewhere = binds_elsewhere(text: &str, name: &str, position: usize) -> bool
+silent binders = binders(text: &str) -> Names
+silent arguments = arguments(text: &str, head: &str, index: usize) -> Names
+silent names_in_import = names_in_import(text: &str) -> Names
+silent whole_paths = whole_paths(import: &str, path: &str) -> Names
+silent parsed = Parsed::new(text: &str) -> Parsed
+answers part_count = Parsed::count(parsed: &Parsed) -> usize
+answers part_kind = Parsed::kind(parsed: &Parsed, part: usize) -> u32
+answers part_name = Parsed::name(parsed: &Parsed, part: usize) -> &str
+answers first_child = Parsed::first(parsed: &Parsed, part: usize) -> u32
+answers child_count = Parsed::child_count(parsed: &Parsed, part: usize) -> u32
+answers has_hash = has_hash(bytes: &[u8], hash: &str) -> bool
+answers records_length = records_length(interface: &[u8]) -> usize
+answers is_accepted = Report::is_accepted(report: &Report) -> bool
+answers interface = Report::interface(report: &Report) -> &[u8]
+silent described_axioms = Report::axioms(report: &Report) -> Names
+answers computed_count = Report::computed_count(report: &Report) -> usize
+answers computed_at = Report::computed(report: &Report, index: usize) -> &[u8]
+answers error_count = Report::error_count(report: &Report) -> usize
+silent error_at = Report::error(report: &Report, index: usize) -> Error
+answers location_id = Error::location_id(error: &Error) -> u32
+answers has_range = Error::has_range(error: &Error) -> bool
+answers start = Error::start(error: &Error) -> u32
+answers end = Error::end(error: &Error) -> u32
+answers is_undefined = Error::is_undefined(error: &Error) -> bool
+answers message = Error::message(error: &Error) -> &str
