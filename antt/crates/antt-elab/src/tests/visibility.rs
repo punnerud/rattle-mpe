@@ -1805,9 +1805,10 @@ fn a_module_asked_for_by_name_is_held_to_the_mod_lines() {
 fn a_refused_root_is_told_which_files_are_meant() {
     let dir = std::env::temp_dir().join(format!("antt-refused-root-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("src/X")).expect("a folder is made");
+    std::fs::create_dir_all(super::under(&dir, "src/X")).expect("a folder is made");
     for (file, text) in [("Lib", ""), ("A", ""), ("X", "mod Y\n"), ("X/Y", "")] {
-        std::fs::write(dir.join(format!("src/{file}.antt")), text).expect("a file is written");
+        std::fs::write(super::under(&dir, &format!("src/{file}.antt")), text)
+            .expect("a file is written");
     }
     let project = crate::project::Project {
         file: dir.join(crate::project::PROJECT_FILE),
@@ -1835,7 +1836,11 @@ fn a_refused_root_is_told_which_files_are_meant() {
             m.stopped.as_ref().expect("refused").message.finding()
         })
     };
-    let path = |file: &str| dir.join(format!("src/{file}.antt")).display().to_string();
+    let path = |file: &str| {
+        super::under(&dir, &format!("src/{file}.antt"))
+            .display()
+            .to_string()
+    };
     assert_eq!(
         said("l.A"),
         format!(
@@ -1845,7 +1850,7 @@ fn a_refused_root_is_told_which_files_are_meant() {
         )
     );
     // a header that does not parse is named by its file too
-    std::fs::write(dir.join("src/Lib.antt"), "mod (\n").expect("a file is written");
+    std::fs::write(super::under(&dir, "src/Lib.antt"), "mod (\n").expect("a file is written");
     let unread = said("l.X.Y");
     let begins = format!(
         "module `l.X.Y` could not be loaded: the header of module `l` ({}) cannot be read, so it is not known whether this file ({}) is a module: 1:5: Parse",
@@ -2023,7 +2028,7 @@ fn a_pipe_named_like_a_module_is_told_what_it_is() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("host")).expect("a folder is made");
     let made = std::process::Command::new("mkfifo")
-        .arg(dir.join("host/More.antt"))
+        .arg(super::under(&dir, "host/More.antt"))
         .status();
     assert!(made.is_ok_and(|s| s.success()), "mkfifo");
     let root = format!("host/{}.antt", crate::project::ROOT_FILE);

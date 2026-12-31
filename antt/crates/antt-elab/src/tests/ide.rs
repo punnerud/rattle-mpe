@@ -2139,7 +2139,10 @@ fn imports_resolve_across_files_in_the_editor() {
     let use_ = off(&src, "(double N.two)", "double");
     match a.definition(use_).as_slice() {
         [DefSite::OtherFile { path, .. }] => {
-            assert!(path.ends_with("Data/Nat/Double.antt"), "{path}");
+            assert!(
+                std::path::Path::new(&path.to_string()).ends_with("Data/Nat/Double.antt"),
+                "{path}"
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -2152,7 +2155,7 @@ fn imports_resolve_across_files_in_the_editor() {
     // the alias-qualified `N.two` leads to Data/Nat.antt; the module name in the import is a module
     let two = off(&src, "N.two))", "N.two");
     assert!(
-        matches!(a.definition(two).as_slice(), [DefSite::OtherFile { path, .. }] if path.ends_with("Data/Nat.antt"))
+        matches!(a.definition(two).as_slice(), [DefSite::OtherFile { path, .. }] if std::path::Path::new(&path.to_string()).ends_with("Data/Nat.antt"))
     );
     let modtok = off(&src, "from basic.Data.Nat.Double", "basic.Data.Nat.Double");
     assert_eq!(
@@ -2524,10 +2527,11 @@ fn a_host_says_which_module_a_text_is_and_no_project_file_is_asked() {
     let dir = std::env::temp_dir().join(format!("antt-ide-host-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("host")).expect("a folder is made");
-    let nat = dir.join("host/Nat.antt");
+    let nat = super::under(&dir, "host/Nat.antt");
     let text = "pub data ℕ : Type 0 where\n  zero : ℕ\n  suc : ℕ → ℕ\n";
     std::fs::write(&nat, text).expect("a file is written");
-    std::fs::write(dir.join("host/Lib.antt"), "pub mod Nat\n").expect("a file is written");
+    std::fs::write(super::under(&dir, "host/Lib.antt"), "pub mod Nat\n")
+        .expect("a file is written");
     let project = crate::project::Project {
         file: dir.join(crate::project::PROJECT_FILE),
         libraries: vec![crate::project::Library {
@@ -2542,7 +2546,7 @@ fn a_host_says_which_module_a_text_is_and_no_project_file_is_asked() {
         mounts: Vec::new(),
         unread: Vec::new(),
     };
-    let made_up = dir.join("generated/Z.antt").display().to_string();
+    let made_up = super::under(&dir, "generated/Z.antt").display().to_string();
     let project_file = dir.join(crate::project::PROJECT_FILE);
     antt_terms::with_large_stack(move |stack| {
         let src = "from host.Nat use ℕ, zero\n\npub z : ℕ\nz = zero\n";
@@ -2597,8 +2601,9 @@ fn the_name_on_a_mod_line_is_a_modules_name_and_leads_to_the_childs_file() {
     use TokenKind::{Comment, Keyword, Module};
     let dir = std::env::temp_dir().join(format!("antt-ide-mod-lines-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("src/A")).expect("a folder is made");
-    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).expect("written");
+    std::fs::create_dir_all(super::under(&dir, "src/A")).expect("a folder is made");
+    let write =
+        |file: &str, text: &str| std::fs::write(super::under(&dir, file), text).expect("written");
     write(crate::project::PROJECT_FILE, r#"{"name": "l"}"#);
     let root = "-- the root\npub mod A\nmod B\nmod Gone\n\npub x : Type 1\nx = Type 0\n";
     let (a, deep) = (
@@ -2610,13 +2615,13 @@ fn the_name_on_a_mod_line_is_a_modules_name_and_leads_to_the_childs_file() {
     write("src/B.antt", deep);
     write("src/A/Deep.antt", deep);
     let analyzed = |file: &str, text: &'static str| {
-        let path = dir.join(file);
+        let path = super::under(&dir, file);
         antt_terms::with_large_stack(move |stack| {
             crate::ide::analyze_path(&path, text, stack, None)
         })
     };
     let whole = |file: &str| DefSite::OtherFile {
-        path: dir.join(file).display().to_string(),
+        path: super::under(&dir, file).display().to_string(),
         span: Span::new(0, 0),
     };
     let mut lib = analyzed("src/Lib.antt", root);
@@ -2661,7 +2666,8 @@ fn the_name_on_a_mod_line_is_a_modules_name_and_leads_to_the_childs_file() {
     assert_eq!((refused.span, refused.kind.as_str()), (gone, "Scope"));
     assert!(refused.message.contains("it has no file"), "{refused:?}");
     // a writer of lines and columns is told of the children's files, and the analysis rests on none of them
-    let files = ["src/A.antt", "src/B.antt"].map(|file| dir.join(file).display().to_string());
+    let files =
+        ["src/A.antt", "src/B.antt"].map(|file| super::under(&dir, file).display().to_string());
     assert_eq!(lib.other_files(), files);
     write(
         "src/A.antt",
@@ -2700,7 +2706,8 @@ fn the_name_on_a_mod_line_is_a_modules_name_and_leads_to_the_childs_file() {
             "{line}"
         );
     }
-    let files = ["src/C.antt", "src/a_b.antt"].map(|file| dir.join(file).display().to_string());
+    let files =
+        ["src/C.antt", "src/a_b.antt"].map(|file| super::under(&dir, file).display().to_string());
     assert_eq!(twice.other_files(), files);
     // a line that is refused though a file lies where the child's would, here the root's own: the session's question decides, not what can be read
     let own = "mod Lib\n";
@@ -2883,7 +2890,7 @@ fn laid_out(tag: &str, name: &str, files: &[(&str, &str)]) -> std::path::PathBuf
     let project = format!(r#"{{"axioms": ["m.F.Inner.given"], "name": "{name}"}}"#);
     std::fs::write(dir.join(crate::project::PROJECT_FILE), project).expect("written");
     for (file, text) in files {
-        let path = dir.join(format!("src/{file}.antt"));
+        let path = super::under(&dir, &format!("src/{file}.antt"));
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder is made");
         std::fs::write(path, text).expect("written");
     }
@@ -2902,7 +2909,10 @@ fn analyzed_at(
     text: &str,
     cache: Option<crate::session::Cache>,
 ) -> crate::ide::SurfaceAnalysis {
-    let (path, given) = (dir.join(format!("src/{file}.antt")), text.to_string());
+    let (path, given) = (
+        super::under(&dir, &format!("src/{file}.antt")),
+        text.to_string(),
+    );
     antt_terms::with_large_stack(move |stack| crate::ide::analyze_path(&path, &given, stack, cache))
 }
 
@@ -2923,7 +2933,7 @@ fn an_analysis_near_an_edit_says_where_it_answers() {
     let dir = globbed("near");
     let text = "from l.F.B use ℕ, one\n\nabbrev pub a : ℕ\na = one\n\n-- c\nmod _ (n : ℕ) where\n  b : ℕ\n  b = n\n";
     let text = format!("{MODS_OF_F}{text}");
-    let path = dir.join("src/F.antt").display().to_string();
+    let path = super::under(&dir, "src/F.antt").display().to_string();
     let places = ["one\n\nab", "pub a", "a = ", "-- c", "n : ℕ", "b = "];
     let answers = antt_terms::with_large_stack(move |stack| {
         let at = |it: &str| text.find(it).expect("it is there") as u32;
@@ -2945,7 +2955,9 @@ fn placed_in(
 ) -> DefSite {
     let text = files.iter().find(|(f, _)| *f == file).expect("a file").1;
     DefSite::OtherFile {
-        path: dir.join(format!("src/{file}.antt")).display().to_string(),
+        path: super::under(&dir, &format!("src/{file}.antt"))
+            .display()
+            .to_string(),
         span: span(text, ctx, sub),
     }
 }
@@ -3211,7 +3223,10 @@ fn what_a_glob_brings_is_told_alike_over_the_cache() {
     assert_eq!(unfoldable, [true, false]);
     // the first analysis over the cache fills it, and the second loads every module from it
     assert_eq!(told(Some(cache())), from_source);
-    let (path, text) = (dir.join("src/F.antt"), format!("{MODS_OF_F}{lines}"));
+    let (path, text) = (
+        super::under(&dir, "src/F.antt"),
+        format!("{MODS_OF_F}{lines}"),
+    );
     let c = cache();
     let origins = antt_terms::with_large_stack(move |stack| {
         let options = crate::session::CheckOptions {
@@ -3261,7 +3276,7 @@ const MARKS: [&str; 4] = ["", "pub ", "unfoldable ", "unfoldable pub "];
 /// What `m.Probe`, which stands beside `m.F`, gets through `m.F` where that module's text is `f`: whether it may have the line `line`,
 /// so the row is `pub`, and whether it may also pass on the right to unfold it, so the row has that right too.
 fn seen_from_beside(dir: &std::path::Path, f: &str, line: &str) -> (bool, bool) {
-    std::fs::write(dir.join("src/F.antt"), f).expect("written");
+    std::fs::write(super::under(&dir, "src/F.antt"), f).expect("written");
     let taken = |marks: &str| {
         let line = format!("{marks}{line}\n");
         errors(&analyzed_at(dir, "Probe", &line, None)).is_empty()
@@ -3529,14 +3544,14 @@ fn an_analysis_names_the_imported_files_that_have_changed_on_disk() {
         }
     }
     copy(&fixture, &dir);
-    let path = dir.join("src/App/Main.antt");
+    let path = super::under(&dir, "src/App/Main.antt");
     let src = std::fs::read_to_string(&path).expect("fixture");
     let (p, s) = (path.clone(), src.clone());
     let mut a =
         antt_terms::with_large_stack(move |stack| crate::ide::analyze_path(&p, &s, stack, None));
     assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
     assert_eq!(a.changed_files(), Vec::new(), "nothing has changed yet");
-    let double = dir.join("src/Data/Nat/Double.antt");
+    let double = super::under(&dir, "src/Data/Nat/Double.antt");
     let was = std::fs::read_to_string(&double).unwrap();
     std::fs::write(&double, format!("{was}\n-- one more line\n")).unwrap();
     let changed = a.changed_files();
@@ -3544,7 +3559,10 @@ fn an_analysis_names_the_imported_files_that_have_changed_on_disk() {
         panic!("the one rewritten module, no other: {changed:?}");
     };
     assert_eq!(name, "basic.Data.Nat.Double", "{changed:?}");
-    assert!(path.ends_with("Data/Nat/Double.antt"), "{changed:?}");
+    assert!(
+        std::path::Path::new(&path.to_string()).ends_with("Data/Nat/Double.antt"),
+        "{changed:?}"
+    );
     assert_eq!(
         import.map(|s| s.start),
         Some(off(
@@ -3588,7 +3606,10 @@ fn an_analysis_names_the_project_file_that_has_changed() {
     let dir = std::env::temp_dir().join(format!("antt-ide-project-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    let (project, path) = (dir.join("antt-project.json"), dir.join("src/Lib.antt"));
+    let (project, path) = (
+        dir.join("antt-project.json"),
+        super::under(&dir, "src/Lib.antt"),
+    );
     let src = "abbrev keep : (A : Type 0) → A → A\nkeep A a = a\n";
     std::fs::write(&path, src).unwrap();
     let analyzed = || {
@@ -3647,7 +3668,10 @@ fn an_analysis_of_a_file_that_no_mod_line_names_sees_the_line_come() {
     let dir = std::env::temp_dir().join(format!("antt-ide-no-mod-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    let (root, path) = (dir.join("src/Lib.antt"), dir.join("src/Extra.antt"));
+    let (root, path) = (
+        super::under(&dir, "src/Lib.antt"),
+        super::under(&dir, "src/Extra.antt"),
+    );
     let project = r#"{"name": "p"}"#;
     std::fs::write(dir.join("antt-project.json"), project).unwrap();
     std::fs::write(&root, "").unwrap();
@@ -3694,10 +3718,10 @@ fn an_analysis_sees_the_file_of_a_module_come_or_go() {
         Vec::from_iter(a.changed_files().into_iter().map(name)).join(" ")
     };
     assert_eq!([named(&mut root), named(&mut user)], ["", ""]);
-    std::fs::write(dir.join("src/B.antt"), "").unwrap();
-    std::fs::create_dir(dir.join("src/A")).unwrap();
-    std::fs::write(dir.join("src/A/Lib.antt"), "").unwrap();
-    std::fs::remove_file(dir.join("src/C.antt")).unwrap();
+    std::fs::write(super::under(&dir, "src/B.antt"), "").unwrap();
+    std::fs::create_dir(super::under(&dir, "src/A")).unwrap();
+    std::fs::write(super::under(&dir, "src/A/Lib.antt"), "").unwrap();
+    std::fs::remove_file(super::under(&dir, "src/C.antt")).unwrap();
     assert_eq!(
         [named(&mut root), named(&mut user)],
         ["p.A p.B p.C", "p.A p.B"]
@@ -3727,8 +3751,11 @@ fn an_analysis_sees_a_file_come_or_go_while_it_runs() {
     ];
     for ((file, module), cached) in each.into_iter().flat_map(|it| [(it, false), (it, true)]) {
         let dir = laid_out("meanwhile", "p", &files);
-        symlink("../Aside.antt", dir.join("src/C/Link.antt")).unwrap();
-        let (path, moved) = (dir.join("src/C.antt"), dir.join(format!("src/{file}.antt")));
+        symlink("../Aside.antt", super::under(&dir, "src/C/Link.antt")).unwrap();
+        let (path, moved) = (
+            super::under(&dir, "src/C.antt"),
+            super::under(&dir, &format!("src/{file}.antt")),
+        );
         let cache = cached.then(|| crate::session::Cache {
             dir: dir.join("cache"),
             threads: 0,
@@ -3757,7 +3784,7 @@ fn an_import_that_is_not_admitted_is_a_diagnostic_of_its_own_kind() {
     let dir = std::env::temp_dir().join(format!("antt-ide-imports-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let write = |rel: &str, text: &str| {
-        let p = dir.join(rel);
+        let p = super::under(&dir, rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         super::tree::write(p, text).unwrap();
     };
@@ -3783,7 +3810,7 @@ fn an_import_that_is_not_admitted_is_a_diagnostic_of_its_own_kind() {
     );
     // each diagnostic: the text it stands at, its kind and severity, the message from its first `
     let seen = |main: &'static str| -> Vec<(String, String, antt_ide::Severity, String)> {
-        let p = dir.join("src/Main.antt");
+        let p = super::under(&dir, "src/Main.antt");
         super::tree::write(&p, main).unwrap();
         let a = antt_terms::with_large_stack(move |stack| {
             crate::ide::analyze_path(&p, main, stack, None)
@@ -4538,7 +4565,7 @@ fn the_members_of_a_module_a_type_or_a_value_are_listed() {
         ("A/Hid", "pub h : Type 1\nh = Type 0\n"),
     ];
     let dir = laid_out("members", "m", &files);
-    let path = dir.join("src/B.antt").display().to_string();
+    let path = super::under(&dir, "src/B.antt").display().to_string();
     let text = "use m.A as Q\n\nf : Q.R → Q.T\nf r = ?\n";
     let listed = |name: &'static str| {
         let path = path.clone();
@@ -4581,7 +4608,7 @@ fn the_members_of_an_item_that_is_not_used_yet_are_listed_over_a_cache() {
         ("U/W", values),
     ];
     let dir = laid_out("members_warm", "m", &files);
-    let path = dir.join("src/U.antt").display().to_string();
+    let path = super::under(&dir, "src/U.antt").display().to_string();
     let hole = "a : Type 1\na = ?\n";
     let all = "from m.B use r0, T, T2, t0, f, Hid, r1, K.rk\n";
     const NAMES: [&str; 12] = [
@@ -4647,7 +4674,7 @@ fn the_names_in_the_type_of_an_item_that_is_not_used_yet_are_found_over_a_cache(
     let dir = laid_out("names_warm", "m", &files);
     let told = |text: &str, cache: Option<std::path::PathBuf>| {
         let (path, text) = (
-            dir.join("src/U.antt").display().to_string(),
+            super::under(&dir, "src/U.antt").display().to_string(),
             text.to_string(),
         );
         let cache = cache.map(|dir| crate::session::Cache { dir, threads: 0 });
@@ -4895,7 +4922,7 @@ fn an_analysis_loads_by_need_and_reads_the_text_in_hand() {
     let dir = std::env::temp_dir().join(format!("antt-ide-need-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    let write = |rel: &str, text: &str| super::tree::write(dir.join(rel), text).unwrap();
+    let write = |rel: &str, text: &str| super::tree::write(super::under(&dir, rel), text).unwrap();
     write("antt-project.json", r#"{"name":"p"}"#);
     let two = "pub data Two : Type 0 where\n  ff tt : Two\n\nabbrev pub not : Two → Two\nnot ff = tt\nnot tt = ff\n";
     let deep = format!("{}ff{}", "not (".repeat(300), ")".repeat(300));
@@ -4906,7 +4933,7 @@ fn an_analysis_loads_by_need_and_reads_the_text_in_hand() {
     write("src/Main.antt", "on_disk : Type 1\non_disk = Type 0\n");
     let main = "from p.Two use Two, ff, not\n\ny : Two\ny = not ?h\n\nz : Two\nz = not ff\n";
     let seen = |cached: bool| {
-        let (path, dir) = (dir.join("src/Main.antt"), dir.join("cache"));
+        let (path, dir) = (super::under(&dir, "src/Main.antt"), dir.join("cache"));
         antt_terms::with_large_stack(move |stack| {
             let cache = cached.then_some(crate::session::Cache { dir, threads: 0 });
             let opts = crate::session::CheckOptions {
@@ -4932,7 +4959,7 @@ fn an_analysis_loads_by_need_and_reads_the_text_in_hand() {
     assert_eq!((whole.0, warm.0), (true, false));
     assert_eq!((&whole.1, &whole.2), (&cold.1, &cold.2));
     assert_eq!((&whole.1, &whole.2), (&warm.1, &warm.2));
-    assert!(!dir.join("cache/p.Main.oantt").exists());
+    assert!(!super::under(&dir, "cache/p.Main.oantt").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -4941,16 +4968,16 @@ fn an_analysis_loads_by_need_and_reads_the_text_in_hand() {
 fn a_text_in_hand_is_not_kept_for_the_next_check() {
     let dir = std::env::temp_dir().join(format!("antt-ide-kept-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("src/Q")).unwrap();
+    std::fs::create_dir_all(super::under(&dir, "src/Q")).unwrap();
     for (rel, text) in [
         ("antt-project.json", r#"{"name":"p"}"#),
         ("src/Lib.antt", "pub mod Q\n"),
         ("src/Q.antt", "k : Type 1\nk = Type 0\n"),
         ("src/Q/X.antt", ""),
     ] {
-        std::fs::write(dir.join(rel), text).unwrap();
+        std::fs::write(super::under(&dir, rel), text).unwrap();
     }
-    let (path, cache) = (dir.join("src/Q.antt"), dir.join("cache"));
+    let (path, cache) = (super::under(&dir, "src/Q.antt"), dir.join("cache"));
     antt_terms::with_large_stack(move |stack| {
         let (dir, threads) = (cache, 0);
         let opts = crate::session::CheckOptions {
@@ -4994,8 +5021,8 @@ far x = ?h
 near : Pick ff → Two
 near y = far y
 ";
-    super::tree::write(dir.join("src/Main.antt"), src).unwrap();
-    let path = dir.join("src/Main.antt");
+    super::tree::write(super::under(&dir, "src/Main.antt"), src).unwrap();
+    let path = super::under(&dir, "src/Main.antt");
     let cache = crate::session::Cache {
         dir: dir.join("cache"),
         threads: 0,
@@ -5054,8 +5081,8 @@ far x = ?h
 near : {A : Type 0} (y : A) → Is A (same y) → Is A (same y)
 near y p = p
 ";
-    super::tree::write(dir.join("src/Main.antt"), src).unwrap();
-    let path = dir.join("src/Main.antt").display().to_string();
+    super::tree::write(super::under(&dir, "src/Main.antt"), src).unwrap();
+    let path = super::under(&dir, "src/Main.antt").display().to_string();
     let cache = crate::session::Cache {
         dir: dir.join("cache"),
         threads: 0,
@@ -5085,7 +5112,7 @@ fn a_held_session_answers_as_a_new_one() {
     let dir = std::env::temp_dir().join(format!("antt-ide-held-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    let write = |rel: &str, text: &str| super::tree::write(dir.join(rel), text).unwrap();
+    let write = |rel: &str, text: &str| super::tree::write(super::under(&dir, rel), text).unwrap();
     let low =
         "pub data N : Type 0 where\n  z : N\n  s : N → N\n\nunfoldable pub one : N\none = s z\n";
     write("antt-project.json", r#"{"name":"p"}"#);
@@ -5096,7 +5123,7 @@ fn a_held_session_answers_as_a_new_one() {
     );
     write("src/New.antt", "from p.Low use N\n\npub new : N\nnew = ?\n");
     write("src/Main.antt", "");
-    let (path, cache) = (dir.join("src/Main.antt"), dir.join("cache"));
+    let (path, cache) = (super::under(&dir, "src/Main.antt"), dir.join("cache"));
     let top = "from p.Low use N, z, s, one\n\n";
     let is = "data Is (n : N) : N → Type 0 where\n  is : Is n n\n\n";
     let two = "data A : Type 0 where\n  c : A\n\ndata B : Type 0 where\n  c : B\n\n";
@@ -5146,7 +5173,7 @@ fn a_held_session_answers_as_a_new_one() {
         ),
         (format!("\n{top}X : N\nX = p.Main.X"), None, 6),
     ];
-    let below = dir.join("src/Low.antt");
+    let below = super::under(&dir, "src/Low.antt");
     antt_terms::with_large_stack(move |stack| {
         let path = path.display().to_string();
         let held = std::rc::Rc::new(crate::session::Held::new(true));
@@ -5260,7 +5287,7 @@ fn the_names_in_what_is_shown_lead_to_their_sites() {
     let dir = std::env::temp_dir().join(format!("antt-ide-shown-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    let write = |rel: &str, text: &str| super::tree::write(dir.join(rel), text).unwrap();
+    let write = |rel: &str, text: &str| super::tree::write(super::under(&dir, rel), text).unwrap();
     write("antt-project.json", r#"{"name":"p"}"#);
     write("src/W.antt", "pub data W : Type 0 where\n  w32 w64 : W\n");
     let fits = "\
@@ -5282,7 +5309,7 @@ a ≈ b = Fits a
     write("src/Fits.antt", fits);
     let main = "from p.Fits use Box, narrow, ◌≈◌\n\nf : (b : Box) → b.size ≈ b.size\nf c = narrow c ?h\n\ng : (b : Box) → b.size ≈ b.size\ng c = ?k\n";
     write("src/Main.antt", main);
-    let path = dir.join("src/Main.antt").display().to_string();
+    let path = super::under(&dir, "src/Main.antt").display().to_string();
     for _ in ["cold", "warm"] {
         let (path, dir) = (path.clone(), dir.join("cache"));
         antt_terms::with_large_stack(move |stack| {
@@ -5460,7 +5487,7 @@ fn past_holes_the_users_of_a_hole_have_goals() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     super::tree::write(dir.join("antt-project.json"), r#"{"name":"l"}"#).unwrap();
     let holed = "pub far : (A B C : Type 0) → Type 0\nfar A B C = ?\n";
-    super::tree::write(dir.join("src/Holed.antt"), holed).unwrap();
+    super::tree::write(super::under(&dir, "src/Holed.antt"), holed).unwrap();
     let main = "\
 from l.Holed use far
 
@@ -5475,7 +5502,7 @@ near = ?a
 both : (g : G) → near → far g.x g.y g.z
 both g n = ?b
 ";
-    let path = dir.join("src/Main.antt");
+    let path = super::under(&dir, "src/Main.antt");
     super::tree::write(&path, main).unwrap();
     let path = path.display().to_string();
     type Made = fn(antt_terms::StackBudget) -> crate::ide::Surface;
@@ -5534,7 +5561,7 @@ fn the_editor_shows_the_same_of_imports_loaded_from_the_cache() {
             "from par.Data.Par use ℕ, Box, nested\n\nabbrev pub again : Box (Box ℕ)\nagain = inner\n  where\n    inner : Box (Box ℕ)\n    inner = nested\n",
         ),
     ] {
-        let p = dir.join(rel);
+        let p = super::under(&dir, rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         super::tree::write(p, text).unwrap();
     }
@@ -5569,7 +5596,7 @@ fn the_editor_shows_the_same_of_imports_loaded_from_the_cache() {
             &["\"ℕ : Type 0\"", "\"ℕ-isSet : "],
         ),
         (
-            dir.join("par/src/App/UsePar.antt"),
+            super::under(&dir, "par/src/App/UsePar.antt"),
             // (an imported name's, the file's own, and a `where`-bound one's)
             &[
                 "(par.Data.Par) nested : Box (Box ℕ)\"",
@@ -5577,7 +5604,12 @@ fn the_editor_shows_the_same_of_imports_loaded_from_the_cache() {
                 "\"inner : Box (Box ℕ)\"",
                 // (a name in a printed type, placed in the imported module's file: `data Box`)
                 "instantiated: Some(\"Box (Box ℕ)\")",
-                "src/Data/Par.antt\", span: Span { start: 51, end: 54 } } }",
+                // (the path as it stands in what `Debug` prints of it)
+                if cfg!(windows) {
+                    "src\\\\Data\\\\Par.antt\", span: Span { start: 51, end: 54 } } }"
+                } else {
+                    "src/Data/Par.antt\", span: Span { start: 51, end: 54 } } }"
+                },
             ],
         ),
     ];
@@ -6295,7 +6327,7 @@ fn a_full_arena_while_an_import_s_cache_file_loads_stops_the_analysis_with_one_d
     let _ = std::fs::remove_dir_all(&dir);
     let nest = |depth: usize| format!("{}ff{}", "not (".repeat(depth), ")".repeat(depth));
     let write = |rel: &str, text: &str| {
-        let p = dir.join(rel);
+        let p = super::under(&dir, rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         super::tree::write(p, text).unwrap();
     };
@@ -6324,7 +6356,7 @@ fn a_full_arena_while_an_import_s_cache_file_loads_stops_the_analysis_with_one_d
     };
     let main = importing(0..MODULES);
     write("src/Main.antt", &main);
-    let path = dir.join("src/Main.antt");
+    let path = super::under(&dir, "src/Main.antt");
     let cache = || crate::session::Cache {
         dir: dir.join("cache"),
         threads: 0,

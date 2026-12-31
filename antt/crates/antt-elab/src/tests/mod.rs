@@ -3,6 +3,12 @@
 
 //! Unit tests of the front end's phases.
 
+/// `rel`, written here with `/`, below `dir`, joined as `antt` joins a path: with the system's separator.
+fn under(dir: &std::path::Path, rel: &str) -> std::path::PathBuf {
+    rel.split('/')
+        .fold(dir.to_path_buf(), |at, part| at.join(part))
+}
+
 mod a_blank_left_open;
 mod a_hosts_handle;
 mod a_lying_table_of_calls;

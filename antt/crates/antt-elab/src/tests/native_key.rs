@@ -143,7 +143,7 @@ pub(super) fn on_disk(tag: &str, app_key: &str, base_key: &str) -> std::path::Pa
             "from base use b\n\nabbrev pub a : Type 1\na = b\n".to_string(),
         ),
     ] {
-        let path = dir.join(file);
+        let path = super::under(&dir, file);
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
         std::fs::write(path, text).expect("written");
     }
@@ -157,7 +157,7 @@ pub(super) const KEY: &str = r#","native-extensions":["one"]"#;
 #[test]
 fn a_session_over_a_project_asks_for_itself() {
     let dir = on_disk("asks", KEY, "");
-    let file = dir.join("app/antt-project.json");
+    let file = super::under(&dir, "app/antt-project.json");
     antt_terms::with_large_stack(move |stack| {
         let project = Project::read(&file).expect("read");
         let with = |natives| CheckOptions {
@@ -227,8 +227,8 @@ fn a_session_over_a_project_asks_for_itself() {
 #[test]
 fn a_dependencys_key_is_not_inherited() {
     let dir = on_disk("inherit", "", KEY);
-    let app = Project::read(&dir.join("app/antt-project.json")).expect("read");
-    let base = Project::read(&dir.join("base/antt-project.json")).expect("read");
+    let app = Project::read(&super::under(&dir, "app/antt-project.json")).expect("read");
+    let base = Project::read(&super::under(&dir, "base/antt-project.json")).expect("read");
     let none = NativeSet::none_of(registry());
     assert_eq!(
         natives_of(none, Some(&base)).map(|s| s.names()),
