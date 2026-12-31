@@ -78,11 +78,13 @@ def main():
     with open(args.map, encoding="utf-8") as file:
         entries = [check.Entry(line) for line in file.read().split("\n") if line]
     windows = check.definitions(args.windows)
+    known = check.declared_imports(check.LINKER_SOURCES)
 
     def faults(data):
         try:
             checker = check.Check(check.Image(data), entries)
             checker.against_objects(windows)
+            checker.check_imports(known)
         except check.Wrong as error:
             return [str(error)]
         return checker.faults

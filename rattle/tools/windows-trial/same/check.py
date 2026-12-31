@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """check.py --exe PROGRAM.exe --map MAP --windows OBJECT... --linux OBJECT... [--crate app] [--verdict]
+         [--linker-sources compiler/backend/windows/src]
 
 Holds a program for x86_64-windows against the objects that it was linked from and against the machine code for Linux.
 A function of the .exe counts as the same code as Linux's if the file's bytes are Linux's but for the distances, each
@@ -10,13 +11,16 @@ RATTLE_LINK_MAP; nothing in it is trusted, and each line is held against the fil
 
 `--verdict` says that the --linux objects are the ones that a Linux verdict linked; without it, the words say that no
 verdict was run. This is no theorem about the .exe: that Windows loads it as its headers say, the runtime and the calls
-into Windows are only tested. The idea of comparing the .exe with Linux's code is from qubitpage/rattle-windows
+into Windows are only tested. The imports are printed, and each DLL and name is held against the lists in the
+linker's sources (known_imports.rt, and the runtime's in routines.rt); which call goes to which import is not checked. The idea of comparing the .exe with Linux's code is from qubitpage/rattle-windows
 (Apache-2.0); no code of theirs is used.
 
 Exit codes: 0 the file agrees with its objects and map, 1 it doesn't, 2 the check could not be made.
 EXPERIMENTAL: nothing about Windows is verified."""
 import argparse
 import bisect
+import pathlib
+import re
 import struct
 import sys
 
@@ -29,6 +33,8 @@ NEAR, WORD_LOW, WORD_HIGH, ADDRESS, NEAR_WORD = 0, 3, 4, 5, 16
 FIELDS = (NEAR, WORD_LOW, WORD_HIGH, ADDRESS, NEAR_WORD)  # the others are arm64's, or are in stubs
 RELATIVE = 8  # the kind of each entry in .ptrs
 PADDING = 0xCC
+# the linker's sources, which list what a program and the runtime may import
+LINKER_SOURCES = pathlib.Path(__file__).resolve().parents[3] / "compiler/backend/windows/src"
 
 
 class Wrong(Exception):
@@ -245,6 +251,41 @@ class Check:
         except struct.error:
             self.faults.append("a directory of the file ends in the middle")
 
+    def imports(self):
+        """(DLL, function) for each import that the file's directory of imports asks Windows for."""
+        image, found = self.image, []
+
+        def name(address):
+            end = image.bytes.find(0, address)
+            if address >= len(image.bytes) or end < 0:
+                raise Wrong("a name in the import tables has no end")
+            return image.bytes[address:end].decode("ascii", "replace")
+
+        try:
+            at = image.directories[1][0]
+            while at:
+                lookup, _, _, dll, thunks = struct.unpack_from("<IIIII", image.bytes, at)
+                if not thunks:
+                    break
+                entry = lookup or thunks
+                while True:
+                    value = struct.unpack_from("<Q", image.bytes, entry)[0]
+                    if not value:
+                        break
+                    found.append((name(dll), "by number" if value >> 63 else name(value + 2)))
+                    entry += 8
+                at += 20
+        except (struct.error, Wrong):
+            self.faults.append("the import tables can't be read")
+        return found
+
+    def check_imports(self, known):
+        found = self.imports()
+        for pair in found:
+            if pair not in known:
+                self.faults.append(f"the file imports {pair[1]} from {pair[0]}, which is not in the list of imports")
+        return found
+
     def unaccounted(self):
         """Bytes of the sections that no line of the map covers, and that aren't what fills the room between items."""
         for name, rva, memory, _ in self.image.sections:
@@ -317,7 +358,25 @@ def same_as_linux(check, windows, linux):
         found -= lost
 
 
-def report(check, windows, linux, crate, verdict, out=print):
+def declared_imports(folder):
+    """The (DLL, function) pairs that a program may import, as the linker's sources list them: the closed list of
+    `known_imports.rt`, and the runtime's two lists in `routines.rt`."""
+    folder = pathlib.Path(folder)
+    pairs = set(re.findall(r'^\s*\("([^"]+\.dll)", "(\w+)"\),', (folder / "known_imports.rt").read_text(encoding="utf-8"), re.M))
+    routines = (folder / "routines.rt").read_text(encoding="utf-8")
+    for dll, names in (("DLL", "IMPORTS"), ("SYNCH_DLL", "SYNCH_IMPORTS")):
+        library = re.search(rf'pub const {dll}: &str = "([^"]+)";', routines)
+        listed = re.search(rf'pub const {names}: \[&str; (\d+)\] = \[([^\]]*)\];', routines)
+        functions = re.findall(r'"(\w+)"', listed.group(2)) if listed else []
+        if not library or not functions or len(functions) != int(listed.group(1)):
+            raise Wrong(f"the runtime's list {names} can't be read from routines.rt")
+        pairs.update((library.group(1), function) for function in functions)
+    if not pairs:
+        raise Wrong(f"no list of imports in {folder}")
+    return pairs
+
+
+def report(check, windows, linux, crate, verdict, known, out=print):
     check.against_objects(windows)
     same = same_as_linux(check, windows, linux)
 
@@ -351,9 +410,15 @@ def report(check, windows, linux, crate, verdict, out=print):
     program, library, runtime = groups["program"], groups["library"], groups["runtime"]
     out(f"Of the program's own code, {program[0]} of {program[1]} functions ({program[2]} of {program[3]} bytes) are "
           f"the code {what}; of the library, {library[0]} of {library[1]} ({library[2]} of {library[3]} bytes). "
-          "Nothing about Windows' own parts is proved, and nothing is proved about the .exe as a whole.")
+          "Nothing about Windows' own parts is proved, and the .exe as a whole is neither proved nor checked.")
     out(f"Not from any object (the runtime and what joins it to Windows): {runtime[1]} functions, {runtime[3]} bytes. "
           f"Constants and variables the same as Linux's: {data[0]} of {data[1]} ({data[2]} of {data[3]} bytes).")
+    imports = check.check_imports(known)
+    by_dll = {}
+    for dll, function in imports:
+        by_dll.setdefault(dll, []).append(function)
+    out(f"Imported from Windows, each in the list of what may be imported ({len(imports)}; which call goes to which "
+        "is not checked): " + "; ".join(f"{dll}: {', '.join(sorted(names))}" for dll, names in sorted(by_dll.items())))
     return rest
 
 
@@ -365,6 +430,7 @@ def main():
     parser.add_argument("--linux", nargs="+", required=True)
     parser.add_argument("--crate", default="app")
     parser.add_argument("--verdict", action="store_true")
+    parser.add_argument("--linker-sources", default=LINKER_SOURCES)
     parser.add_argument("--not-covered", help="write the name, kind and size of each thing not covered here")
     args = parser.parse_args()
     try:
@@ -373,7 +439,7 @@ def main():
         with open(args.map, encoding="utf-8") as file:
             entries = [Entry(line) for line in file.read().split("\n") if line]
         check = Check(image, entries)
-        rest = report(check, definitions(args.windows), definitions(args.linux), args.crate, args.verdict)
+        rest = report(check, definitions(args.windows), definitions(args.linux), args.crate, args.verdict, declared_imports(args.linker_sources))
     except (Wrong, ValueError, OSError) as error:
         print(f"error: the check could not be made: {error}", file=sys.stderr)
         return 2
