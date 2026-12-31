@@ -220,6 +220,12 @@ unsafe fn limit_process(process: *mut c_void, bytes: usize) -> io::Result<()> {
     }
 }
 
+/// Committed for nothing when the handler is added, and given back where a commit is refused. A thread's stack is
+/// committed as it grows, so with no room left the next call would end the process with a stack overflow, and not with
+/// the status below.
+static SPARE: AtomicUsize = AtomicUsize::new(0);
+const SPARE_BYTES: usize = 1 << 20;
+
 /// Ends the process where a page of a lazy mapping can't be committed: a fault there has no caller to answer. It
 /// says why, and ends with a status that is no success. Nothing is allocated, and no handler or destructor runs.
 fn end_for_want_of_memory() {
@@ -229,6 +235,11 @@ is reached): stopped with no verdict\n";
     /// `STD_ERROR_HANDLE`
     const ERROR_OUTPUT: u32 = -12i32 as u32;
     let mut written = 0;
+    let spare = SPARE.swap(0, AcqRel);
+    if spare != 0 {
+        // SAFETY: a mapping that only this function knows, taken out of `SPARE` just now.
+        unsafe { VirtualFree(std::ptr::with_exposed_provenance_mut(spare), 0, MEM_RELEASE) };
+    }
     // SAFETY: a static text of the length that is said, and then the process ends.
     unsafe {
         WriteFile(
@@ -297,6 +308,16 @@ unsafe extern "system" fn on_fault(pointers: *mut ExceptionPointers) -> i32 {
 fn remember(start: usize, len: usize) -> bool {
     static HANDLER: Once = Once::new();
     HANDLER.call_once(|| {
+        // SAFETY: a fresh region, which aliases nothing. With none to be had the handler does without.
+        let spare = unsafe {
+            VirtualAlloc(
+                std::ptr::null_mut(),
+                SPARE_BYTES,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        SPARE.store(spare.expose_provenance(), Release);
         // SAFETY: the handler lives as long as the program, and touches `LAZY` alone.
         let added = unsafe { AddVectoredExceptionHandler(1, on_fault) };
         assert!(!added.is_null(), "no exception handler could be added");
