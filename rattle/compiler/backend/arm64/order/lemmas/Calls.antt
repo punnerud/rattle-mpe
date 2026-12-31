@@ -1176,9 +1176,9 @@ long_in bytes from =
 
 abbrev pub entry_registers : Registers → Bytes → Registers
 entry_registers s bytes =
-    record s { x = λ n. cond (ltb (n - entries_at) 2048 && leb entries_at n)
+    record s { q = λ n. cond (ltb (n - entries_at) 2048 && leb entries_at n)
           (cond (ltb (n - entries_at) (2 * int_at s 2)) (long_in bytes ((s.x 1 % 2 ^ 64 + 8 * (n - entries_at)) % 2 ^ 64)) 0)
-          (s.x n);
+          (s.q n);
       pc = s.pc + 2 ^ 64 }
 
 abbrev pub part_registers : NamedCall → (part : ℕ) → Registers → Bytes → Registers

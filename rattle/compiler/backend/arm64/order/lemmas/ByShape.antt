@@ -657,11 +657,14 @@ pub data PathWord : Type 0 where
   loads_byte : (at register k : ℕ) → PathWord
   loads_none : PathWord
   loads_whole : (at register : ℕ) → PathWord
+  -- The same, where the two numbers are in two of the registers that the list's word fills.
+  loads_listed : (at register : ℕ) → PathWord
 
 abbrev pub word_loads : PathWord → Registers → Option (ℕ × ℕ)
 word_loads (loads_byte at register k) s = path_byte_at at register k s
 word_loads loads_none _ = none
 word_loads (loads_whole at register) s = some (s.x register, s.x at)
+word_loads (loads_listed at register) s = some (s.q register, s.q at)
 
 abbrev pub two_paths_word : (first second k : ℕ) → PathWord
 two_paths_word first second k =
@@ -670,13 +673,14 @@ two_paths_word first second k =
         (cond (ltb k (path_limit + suc path_limit)) (loads_byte 118 second (k - suc path_limit)) (loads_whole 116 first)))
 
 -- **A call with a list of buffers.** The list's word loads the pairs of an address and a size whole and puts them in the
--- registers from `entries_at` on, two for each, and zeros for those past the count. So the word of buffer `k` loads what
--- two registers say, and past the count it loads no byte.
+-- model's registers from `entries_at` on, two for each, and zeros for those past the count. So the word of buffer `k`
+-- loads what two registers say, and past the count it loads no byte. The registers are of those that hold vectors, past
+-- the 32 that the machine has: no word of the program's and no call reads them.
 abbrev pub entries_at : ℕ
 entries_at = 1000
 
 abbrev pub list_word : (k : ℕ) → PathWord
-list_word k = loads_whole (entries_at + 2 * k + 1) (entries_at + 2 * k)
+list_word k = loads_listed (entries_at + 2 * k + 1) (entries_at + 2 * k)
 
 abbrev pub part_of : NamedCall → (part : ℕ) → Registers → Option (ℕ × ℕ)
 part_of c_sendto _ s = some (s.x 1, s.x 2)
