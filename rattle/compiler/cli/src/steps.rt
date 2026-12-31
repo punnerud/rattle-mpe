@@ -248,7 +248,7 @@ pub fn link_inputs(
             // declares, as std does for `os::darwin`'s processes. C reaches an export without `main`'s knowing.
             let calls_c = adapters::needs_image(&crossings).is_some() && {
                 let main = ItemId::root(arguments.crate_name).child("main");
-                names_foreign(&crossings, &stored::load_reached(&inputs, main, pool)?)
+                names_foreign(&crossings, &stored::load_reached(&inputs, vec![main], pool)?)
             };
             if calls_c || !adapters::exports(&crossings).is_empty() {
                 return link_hosted_mach_object(arguments, stored::load_whole(inputs, pool)?, pool);
@@ -262,7 +262,7 @@ pub fn link_inputs(
     }
 
     let main = ItemId::root(arguments.crate_name).child("main");
-    let needed = stored::load_reached(&inputs, main, pool)?;
+    let needed = stored::load_reached(&inputs, vec![main], pool)?;
     parallel::leave(pool, inputs);
 
     if is_mach_object {

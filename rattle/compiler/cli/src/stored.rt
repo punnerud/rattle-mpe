@@ -136,19 +136,9 @@ pub(crate) fn load_crossings(inputs: &[Input], pool: &Pool) -> Result<Vec<Object
     Ok(objects)
 }
 
-/// What `link_prune::prune` would keep of the whole objects.
+/// What `link_prune::prune` would keep of the whole objects, for all that any of the `roots` reaches.
 #[unconfined]
 pub fn load_reached(
-    inputs: &[Input],
-    main: ItemId,
-    pool: &Pool,
-) -> Result<Vec<Object>, String> {
-    load_reached_from(inputs, vec![main], pool)
-}
-
-/// The same for all that any of the `roots` reaches.
-#[unconfined]
-pub fn load_reached_from(
     inputs: &[Input],
     roots: Vec<ItemId>,
     pool: &Pool,
