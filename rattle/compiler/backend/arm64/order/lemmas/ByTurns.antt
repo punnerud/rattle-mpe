@@ -22,7 +22,7 @@ from Rattle.arm64_order.specs.Graph use
 from Arm64.Execute use Access, access_of, reads, writes
 use Arm64.Execute
 from Rattle.arm64_order.specs.Lemmas.Blocks use block_start, place, place_at, place_is, starts_rise
-from Rattle.arm64_order.specs.Lemmas.ByShape use int_at, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_getentropy, c_clock_gettime, c_pread, c_nanosleep, c_fcntl, command_of, c_ioctl, c_fstat, c_fstatat, c_readlinkat, c_pipe, c_socketpair, c_proc_pidpath, c_getattrlistbulk, c_kevent, part_of, part_stored
+from Rattle.arm64_order.specs.Lemmas.ByShape use c_recvfrom, int_at, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_getentropy, c_clock_gettime, c_pread, c_nanosleep, c_fcntl, command_of, c_ioctl, c_fstat, c_fstatat, c_readlinkat, c_pipe, c_socketpair, c_proc_pidpath, c_getattrlistbulk, c_kevent, part_of, part_stored
 from Rattle.arm64_order.specs.Lemmas.Calls use
     MapStep, Op, PageStep, Sizes, accesses_of, answer, asked, asks_pages, carries_out, chip, clears, closes, creates, fills, answers, reads_part, part_bytes, call_access, kevent_writes,
     gives, macos, mapping, only_returns, op_of, page_access, pages, sends, silently, sized, spoils, table_at, table_size, to_create,
@@ -320,6 +320,10 @@ loads_keep (some k) s bytes a loads_ none_ = kept k (reads_only k (accesses_of k
         let written = kevent_writes s in
         let stores_ : ReadsAcc (some (writes written.0 written.1)) =
           subst (λ (it : Option Access). ReadsAcc it) written.2 rd in
+        absurd stores_
+    kept (answers c_recvfrom) rd =
+        let stores_ : ReadsAcc (some (writes (cond (eqb (s.x 4 % 2 ^ 64) 0) (s.x 1) (s.x 5) % 2 ^ 64)
+              (cond (eqb (s.x 4 % 2 ^ 64) 0) (s.x 2) 4 % 2 ^ 64))) = rd in
         absurd stores_
     kept (answers c_getsockname) rd =
         let stores_ : ReadsAcc (some (writes (s.x 2 % 2 ^ 64) (4 % 2 ^ 64))) = rd in

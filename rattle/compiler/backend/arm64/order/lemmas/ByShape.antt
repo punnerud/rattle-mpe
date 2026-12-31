@@ -55,7 +55,7 @@ long_at s number = s.x number % 2 ^ 64
 
 pub data NamedCall : Type 0 where
   c_close c_lseek c_fsync c_ftruncate c_flock c_dup2 c_fchmod c_fchown c_fchdir c_fcntl c_socket c_listen c_shutdown
-    c_kqueue c_getpid c_getuid c_getentropy c_clock_gettime c_pread c_pwrite c_sendto c_nanosleep c_setsockopt c_futimens c_sigprocmask c_ioctl c_bind c_connect c_fstat c_pipe c_socketpair c_proc_pidpath c_fcopyfile c_getattrlistbulk c_kevent c_getsockname c_getpeername c_accept c_getsockopt c_poll c_openat c_mkdirat c_unlinkat c_fchmodat c_fchownat c_chdir c_fstatat c_readlinkat c_renameatx_np c_renameat c_linkat c_symlinkat c_sysconf : NamedCall
+    c_kqueue c_getpid c_getuid c_getentropy c_clock_gettime c_pread c_pwrite c_sendto c_nanosleep c_setsockopt c_futimens c_sigprocmask c_ioctl c_bind c_connect c_fstat c_pipe c_socketpair c_proc_pidpath c_fcopyfile c_getattrlistbulk c_kevent c_getsockname c_getpeername c_accept c_getsockopt c_poll c_openat c_mkdirat c_unlinkat c_fchmodat c_fchownat c_chdir c_fstatat c_readlinkat c_renameatx_np c_renameat c_linkat c_symlinkat c_sysconf c_recvfrom : NamedCall
 
 -- **`sysconf` is asked two questions at one function**, told apart by the `int` in X0: the start's, the number of pages of
 -- memory (200), and a program's, the number of processors (58). At 200 the word is as a call that only returns
@@ -86,6 +86,7 @@ shape_of c_close _ = zero_shape
 shape_of c_getentropy _ = zero_shape
 shape_of c_clock_gettime _ = zero_shape
 shape_of c_pread s = counted_shape (long_at s 2)
+shape_of c_recvfrom s = counted_shape (long_at s 2)
 shape_of c_pwrite s = counted_shape (long_at s 2)
 shape_of c_sendto s = counted_shape (long_at s 2)
 shape_of c_nanosleep _ = zero_shape
@@ -353,6 +354,7 @@ name_of c_sysconf _ = "sysconf"
 name_of c_getentropy _ = "getentropy"
 name_of c_clock_gettime _ = "clock_gettime"
 name_of c_pread _ = "pread"
+name_of c_recvfrom _ = "recvfrom"
 name_of c_pwrite _ = "pwrite"
 name_of c_sendto _ = "sendto"
 name_of c_nanosleep _ = "nanosleep"
@@ -435,6 +437,7 @@ arguments_of_call c_sysconf s = [ int_at s 0 ]
 arguments_of_call c_getentropy s = [ cond (eqb (long_at s 0) 0) (long_at s 0) 1, long_at s 1 ]
 arguments_of_call c_clock_gettime s = [ int_at s 0 ]
 arguments_of_call c_pread s = [ int_at s 0, long_at s 2, long_at s 3 ]
+arguments_of_call c_recvfrom s = [ int_at s 0, long_at s 2, int_at s 3, cond (eqb (long_at s 4) 0) (long_at s 4) 1 ]
 arguments_of_call c_pwrite s = [ int_at s 0, long_at s 2, long_at s 3 ]
 arguments_of_call c_sendto s = [ int_at s 0, long_at s 2, int_at s 3, cond (eqb (long_at s 4) 0) (long_at s 4) 1, int_at s 5 ]
 arguments_of_call c_nanosleep s = [ cond (eqb (long_at s 0) 0) (long_at s 0) 1 ]
@@ -482,6 +485,8 @@ abbrev pub fills_of : NamedCall → Registers → Option (ℕ × ℕ)
 fills_of c_getentropy s = cond (eqb (long_at s 0) 0) none (some (s.x 0, s.x 1))
 fills_of c_clock_gettime s = some (s.x 1, 16)
 fills_of c_pread s = some (s.x 1, s.x 2)
+-- `recvfrom` with an address stores the sender's size last; with none, its own word stores the data.
+fills_of c_recvfrom s = some (cond (eqb (long_at s 4) 0) (s.x 1) (s.x 5), cond (eqb (long_at s 4) 0) (s.x 2) 4)
 fills_of c_nanosleep s = some (s.x 1, 16)
 fills_of c_poll s = some (s.x 0, int_at s 1 * 8)
 fills_of c_fcntl s = fcntl_fills s (command_of s)
@@ -551,6 +556,7 @@ parts_of c_symlinkat = 8195
 parts_of c_getattrlistbulk = 1
 parts_of c_kevent = 1
 parts_of c_getsockname = 2
+parts_of c_recvfrom = 3
 parts_of c_getsockopt = 2
 parts_of c_getpeername = 2
 parts_of c_accept = 2
@@ -572,6 +578,18 @@ address_size _ _ = none
 abbrev pub address_room : (part : ℕ) → Registers → Option (ℕ × ℕ)
 address_room (suc zero) s = cond (eqb (long_at s 1) 0) none (some (s.x 1, 128))
 address_room _ _ = none
+
+-- `recvfrom` with an address reads the size at X5, stores the data at X1 and the address, 128 bytes, at X4; its own word
+-- stores the size. With none its own word stores the data, and the data's word stores no byte at 0: so two such calls of
+-- size 0 do the same, whether or not the address is null.
+abbrev pub sender_size : (part : ℕ) → Registers → Option (ℕ × ℕ)
+sender_size zero s = cond (eqb (long_at s 4) 0) none (some (s.x 5, 4))
+sender_size _ _ = none
+
+abbrev pub received_room : (part : ℕ) → Registers → Option (ℕ × ℕ)
+received_room (suc zero) s = some (cond (eqb (long_at s 4) 0) 0 (s.x 1), cond (eqb (long_at s 4) 0) 0 (s.x 2))
+received_room (suc (suc zero)) s = cond (eqb (long_at s 4) 0) none (some (s.x 4, 128))
+received_room _ _ = none
 
 -- `getsockopt`'s value is such a buffer: its size word lies at X4 and its 128 bytes at X3.
 abbrev pub option_size : (part : ℕ) → Registers → Option (ℕ × ℕ)
@@ -668,6 +686,7 @@ part_of c_poll _ s = some (s.x 0, int_at s 1 * 8)
 part_of c_getattrlistbulk _ s = cond (eqb (long_at s 1) 0) none (some (s.x 1, 24))
 part_of c_kevent _ s = kevent_part s (int_at s 2)
 part_of c_getsockname part s = address_size part s
+part_of c_recvfrom part s = sender_size part s
 part_of c_getsockopt part s = option_size part s
 part_of c_getpeername part s = address_size part s
 part_of c_accept part s = address_size part s
@@ -689,6 +708,7 @@ part_of _ _ _ = none
 -- bytes, which are those of another answer than the call's own word stores.
 abbrev pub part_stored : NamedCall → (part : ℕ) → Registers → Option (ℕ × ℕ)
 part_stored c_getsockname part s = address_room part s
+part_stored c_recvfrom part s = received_room part s
 part_stored c_getsockopt part s = option_room part s
 part_stored c_getpeername part s = address_room part s
 part_stored c_accept part s = address_room part s
