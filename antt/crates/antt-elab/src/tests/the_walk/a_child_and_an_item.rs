@@ -287,6 +287,10 @@ fn a_globs_row_yields_to_a_child_and_to_a_declaration_of_its_characters() {
 /// A child of the file's own that is spelled like the file's library covers the library at the first name, whether or not the child can be had: `lib.D.K.y` in `lib.D.K`, beside `mod lib`, is no path
 /// from the roots, and is refused. Behind `package` it is one. (Where the child could not be had the first name was the library's.)
 #[test]
+#[cfg_attr(
+    any(windows, target_os = "macos"),
+    ignore = "the child `lib` is the file `lib.antt`, which is `Lib.antt` where names do not differ by case"
+)]
 fn a_child_spelled_like_the_library_covers_it_whether_or_not_it_can_be_had() {
     for child in [X, "((((\n"] {
         let tree = |path: &str| {

@@ -214,7 +214,9 @@ fn a_folder_of_parts_is_asked_only_for_what_it_lists() {
         Vec::from_iter(met.into_iter().map(|it| it.1))
     };
     assert_eq!((places("M.a"), places("M")), (vec![0, 1, 2], vec![]));
-    assert_eq!(places(&long), [1, 2]);
+    // (to Windows a file where a folder should be is "not found", which is no failure to list)
+    let asked: &[u32] = if cfg!(windows) { &[1] } else { &[1, 2] };
+    assert_eq!(places(&long), asked);
     (["x", "z"].iter()).for_each(|tag| put(tag, "M.b"));
     assert_eq!(places("M.b"), [2]);
 }

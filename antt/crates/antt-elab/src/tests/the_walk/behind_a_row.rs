@@ -102,6 +102,7 @@ fn what_a_path_stands_for_behind_a_row_begins_at_the_libraries() {
 fn a_path_goes_down_behind_each_of_several_rows() {
     for (n, (header, pp)) in THROUGH_A_ROW.into_iter().enumerate() {
         let reader = format!("{header}abbrev pub t : Type 1\nt = {pp}.B.RR.D.SS.E.x\n");
+        // (the reader is not `R`: beside `r`, that is one file where names do not differ by case)
         let tree = Tree::new(
             &format!("rows-in-a-chain-{n}"),
             &[
@@ -113,14 +114,18 @@ fn a_path_goes_down_behind_each_of_several_rows() {
                 ("src/q/D.antt", "pub use lib.r as SS\n"),
                 ("src/r.antt", "pub mod E\n"),
                 ("src/r/E.antt", X),
-                ("src/R.antt", &reader),
+                ("src/Reader.antt", &reader),
             ],
         );
         for cache in [false, true, true] {
-            assert_eq!(refused_in(&tree, &["R"], cache), [], "{pp}, cache: {cache}");
+            assert_eq!(
+                refused_in(&tree, &["Reader"], cache),
+                [],
+                "{pp}, cache: {cache}"
+            );
         }
         assert_eq!(
-            header_lines(&tree, "lib.R", &["imports-written"]),
+            header_lines(&tree, "lib.Reader", &["imports-written"]),
             [
                 "imports-written lib.m lib.m.PP.B..lib.p.B lib.m.PP.B.RR.D..lib.q.D lib.m.PP.B.RR.D.SS.E..lib.r.E"
             ],
