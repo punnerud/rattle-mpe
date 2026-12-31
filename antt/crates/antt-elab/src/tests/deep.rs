@@ -13,7 +13,7 @@ use antt_terms::StackBudget;
 /// The smallest stack a budget can be made for.
 const STACK: usize = 2 * StackBudget::MARGIN;
 
-const DATA: &str = "\
+pub(super) const DATA: &str = "\
 data ℕ : Type 0 where
   zero : ℕ
   suc : ℕ → ℕ

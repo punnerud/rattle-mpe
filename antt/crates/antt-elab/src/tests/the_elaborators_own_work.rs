@@ -7,7 +7,7 @@ use super::growth::grows_less_than;
 use crate::elab::error::ElabError;
 use crate::session::{CheckOptions, Checked, Status, check_file_with};
 
-const PRELUDE: &str = "\
+pub(super) const PRELUDE: &str = "\
 data ℕ : Type 0 where
   zero : ℕ
   suc : ℕ → ℕ

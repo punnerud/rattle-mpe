@@ -174,6 +174,7 @@ mod search_set_cost;
 #[path = "../../tests/common/sexp.rs"]
 mod sexp;
 mod shapes;
+mod stack_per_level;
 mod shared_read_back;
 mod shown;
 mod shown_by_the_stated_lines;
