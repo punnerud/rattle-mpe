@@ -1,0 +1,1579 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Made by compiler/antt-wire/generate_client.py from functions.txt. Don't edit it.
+//!
+//! The facade of a compiler built with `--antt-process`: the signatures and contracts of `facade.rt`, which
+//! here are claimed of code that isn't proved. In this build `facade.rt` is replaced by this file.
+//!
+//! A `Path`, `Term`, `Level`, `Levels` or `Signature` is the calls that make it; they go to the stream of the
+//! value that uses it. The others are in the server, and here is their handle. An answered value is here whole.
+
+ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
+
+use crate::conn::{self, Answer, Stream};
+use crate::wire::{self, Out};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering::SeqCst;
+
+#[derive(Drop)]
+pub struct Path {
+    handle: u32,
+    out: Out,
+}
+
+#[derive(Drop)]
+pub struct Term {
+    handle: u32,
+    out: Out,
+}
+
+#[derive(Drop)]
+pub struct Level {
+    handle: u32,
+    out: Out,
+}
+
+#[derive(Drop)]
+pub struct Levels {
+    handle: u32,
+    out: Out,
+}
+
+#[derive(Drop)]
+pub struct Signature {
+    handle: u32,
+    out: Out,
+}
+
+pub struct Packer {
+    handle: u32,
+    out: Out,
+    stream: Arc<Stream>,
+}
+
+/// A handle of 0 means that the server has used the value up.
+pub struct Module {
+    handle: u32,
+    stream: Arc<Stream>,
+}
+
+pub struct Parts {
+    handle: u32,
+    finished: AtomicU32,
+}
+
+pub struct Files {
+    handle: u32,
+}
+
+pub struct Project {
+    handle: u32,
+}
+
+#[derive(Drop)]
+pub struct Fingerprint {
+    words: [u64; 4],
+}
+
+#[derive(Clone, Drop)]
+pub struct Names {
+    all: Vec<String>,
+}
+
+#[derive(Drop)]
+struct Factor {
+    head: String,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Drop)]
+pub struct Product {
+    variable: String,
+    factors: Vec<Factor>,
+}
+
+#[derive(Drop)]
+struct Part {
+    kind: u32,
+    name: String,
+    first: u32,
+    count: u32,
+}
+
+#[derive(Drop)]
+pub struct Parsed {
+    parts: Vec<Part>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Error {
+    location_id: u32,
+    has_range: bool,
+    start: u32,
+    end: u32,
+    is_undefined: bool,
+    message: String,
+}
+
+#[derive(Drop)]
+pub struct Report {
+    is_accepted: bool,
+    interface: Vec<u8>,
+    axioms: Names,
+    computed: Vec<Vec<u8>>,
+    errors: Vec<Error>,
+}
+
+#[partial]
+fn names_of(answer: &mut Answer<'_>) -> Names {
+    let mut all = Vec::new();
+    for _ in 0..answer.count() {
+        all.push(answer.text());
+    }
+    Names { all }
+}
+
+#[partial]
+fn product_of(bytes: &[u8]) -> Product {
+    let mut answer = Answer::new(bytes);
+    let variable = answer.text();
+    let mut factors = Vec::new();
+    for _ in 0..answer.count() {
+        let head = answer.text();
+        let start = answer.number() as usize;
+        let end = answer.number() as usize;
+        factors.push(Factor { head, start, end });
+    }
+    answer.end();
+    Product { variable, factors }
+}
+
+#[partial]
+fn parsed_of(bytes: &[u8]) -> Parsed {
+    let mut answer = Answer::new(bytes);
+    let mut parts = Vec::new();
+    for _ in 0..answer.count() {
+        let kind = answer.number();
+        let name = answer.text();
+        let first = answer.number();
+        let count = answer.number();
+        parts.push(Part { kind, name, first, count });
+    }
+    answer.end();
+    Parsed { parts }
+}
+
+#[partial]
+fn fingerprint_of(bytes: &[u8]) -> Fingerprint {
+    let mut answer = Answer::new(bytes);
+    let words = [answer.long(), answer.long(), answer.long(), answer.long()];
+    answer.end();
+    Fingerprint { words }
+}
+
+/// An accepted report has no errors, and a refused one nothing else.
+#[partial]
+fn report_of(bytes: &[u8]) -> Report {
+    let mut answer = Answer::new(bytes);
+    let is_accepted = answer.flag();
+    let mut report = Report {
+        is_accepted,
+        interface: Vec::new(),
+        axioms: Names { all: Vec::new() },
+        computed: Vec::new(),
+        errors: Vec::new(),
+    };
+    if is_accepted {
+        report.interface = answer.data();
+        report.axioms = names_of(&mut answer);
+        for _ in 0..answer.count() {
+            report.computed.push(answer.data());
+        }
+    } else {
+        for _ in 0..answer.count() {
+            let location_id = answer.number();
+            let has_range = answer.flag();
+            let start = answer.number();
+            let end = answer.number();
+            let is_undefined = answer.flag();
+            let message = answer.text();
+            report.errors.push(Error { location_id, has_range, start, end, is_undefined, message });
+        }
+    }
+    answer.end();
+    report
+}
+
+impl Drop for Packer {
+    #[unconfined]
+    fn drop(&mut self)
+        total_if { ⊤ }
+        panics_only_if { AnttMayPanic }
+    {
+        if self.handle == 0 {
+            return;
+        }
+        let mut out = self.stream.out.lock();
+        wire::drop_packer(&mut out, self.handle);
+        conn::flush(self.stream.number, &mut out);
+    }
+}
+
+impl Drop for Module {
+    #[unconfined]
+    fn drop(&mut self)
+        total_if { ⊤ }
+        panics_only_if { AnttMayPanic }
+    {
+        if self.handle == 0 {
+            return;
+        }
+        let mut out = self.stream.out.lock();
+        wire::drop_module(&mut out, self.handle);
+        conn::sent(self.stream.number, &mut out);
+    }
+}
+
+impl Drop for Parts {
+    #[unconfined]
+    fn drop(&mut self)
+        total_if { ⊤ }
+        panics_only_if { AnttMayPanic }
+    {
+        if self.handle == 0 {
+            return;
+        }
+        let stream = conn::main();
+        let mut out = stream.out.lock();
+        wire::drop_parts(&mut out, self.handle, self.finished.load(SeqCst));
+        conn::sent(stream.number, &mut out);
+    }
+}
+
+impl Drop for Files {
+    #[unconfined]
+    fn drop(&mut self)
+        total_if { ⊤ }
+        panics_only_if { AnttMayPanic }
+    {
+        if self.handle == 0 {
+            return;
+        }
+        let stream = conn::main();
+        let mut out = stream.out.lock();
+        wire::drop_files(&mut out, self.handle);
+        conn::sent(stream.number, &mut out);
+    }
+}
+
+impl Drop for Project {
+    #[unconfined]
+    fn drop(&mut self)
+        total_if { ⊤ }
+        panics_only_if { AnttMayPanic }
+    {
+        if self.handle == 0 {
+            return;
+        }
+        let stream = conn::main();
+        let mut out = stream.out.lock();
+        wire::drop_project(&mut out, self.handle);
+        conn::sent(stream.number, &mut out);
+    }
+}
+
+#[unconfined]
+pub fn new_path() -> Path
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Path { handle: conn::handle(), out: Out::with_room(32) };
+    wire::new_path(&mut made.out, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn push_name(path: &mut Path, name: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::push_name(&mut path.out, path.handle, name);
+}
+
+#[unconfined]
+pub fn universe(n: u32) -> Term
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Term { handle: conn::handle(), out: Out::with_room(32) };
+    wire::universe(&mut made.out, n, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn universe_above_level(n: u32) -> Term
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Term { handle: conn::handle(), out: Out::with_room(32) };
+    wire::universe_above_level(&mut made.out, n, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn universe_at(level: Level) -> Term
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Term { handle: conn::handle(), out: Out::with_room(32) };
+    made.out.put(level.out.as_bytes());
+    wire::universe_at(&mut made.out, level.handle, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn number_of_level(level: Level) -> Term
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Term { handle: conn::handle(), out: Out::with_room(32) };
+    made.out.put(level.out.as_bytes());
+    wire::number_of_level(&mut made.out, level.handle, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn global_at(path: Path, item: &str, levels: Levels) -> Term
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Term { handle: conn::handle(), out: Out::with_room(32) };
+    made.out.put(path.out.as_bytes());
+    made.out.put(levels.out.as_bytes());
+    wire::global_at(&mut made.out, path.handle, item, levels.handle, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn universe_of_body() -> Term
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Term { handle: conn::handle(), out: Out::with_room(32) };
+    wire::universe_of_body(&mut made.out, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn own_universe() -> Term
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Term { handle: conn::handle(), out: Out::with_room(32) };
+    wire::own_universe(&mut made.out, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn universe_above_both_levels() -> Term
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Term { handle: conn::handle(), out: Out::with_room(32) };
+    wire::universe_above_both_levels(&mut made.out, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn snippet(text: &str, column: usize, location_id: u32, level: &str) -> Term
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Term { handle: conn::handle(), out: Out::with_room(32) };
+    wire::snippet(&mut made.out, text, column, location_id, level, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn level_number(constant: u32) -> Level
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Level { handle: conn::handle(), out: Out::with_room(32) };
+    wire::level_number(&mut made.out, constant, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn blank_level() -> Level
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Level { handle: conn::handle(), out: Out::with_room(32) };
+    wire::blank_level(&mut made.out, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn raise_to_logic(level: &mut Level, steps: u32)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::raise_to_logic(&mut level.out, level.handle, steps);
+}
+
+#[unconfined]
+pub fn raise_to_further(level: &mut Level, index: u32, steps: u32)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::raise_to_further(&mut level.out, level.handle, index, steps);
+}
+
+#[unconfined]
+pub fn new_levels() -> Levels
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Levels { handle: conn::handle(), out: Out::with_room(32) };
+    wire::new_levels(&mut made.out, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn push_level(levels: &mut Levels, level: Level)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    levels.out.put(level.out.as_bytes());
+    wire::push_level(&mut levels.out, levels.handle, level.handle);
+}
+
+#[unconfined]
+pub fn signature_above(least: Level) -> Signature
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut made = Signature { handle: conn::handle(), out: Out::with_room(32) };
+    made.out.put(least.out.as_bytes());
+    wire::signature_above(&mut made.out, least.handle, made.handle);
+    made
+}
+
+#[unconfined]
+pub fn push_parameter(signature: &mut Signature, name: &str, key: u64, least: Level)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    signature.out.put(least.out.as_bytes());
+    wire::push_parameter(&mut signature.out, signature.handle, name, key, least.handle);
+}
+
+#[unconfined]
+pub fn make_optional(signature: &mut Signature)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::make_optional(&mut signature.out, signature.handle);
+}
+
+#[unconfined]
+pub fn leave_out_level(signature: &mut Signature)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::leave_out_level(&mut signature.out, signature.handle);
+}
+
+#[unconfined]
+pub fn allow_empty(signature: &mut Signature)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::allow_empty(&mut signature.out, signature.handle);
+}
+
+#[unconfined]
+pub fn leave_out_instance(signature: &mut Signature)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::leave_out_instance(&mut signature.out, signature.handle);
+}
+
+#[unconfined]
+pub fn packer_of(module: &Module) -> Packer
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let handle = conn::handle();
+    {
+        let mut out = module.stream.out.lock();
+        wire::packer_of(&mut out, module.handle, handle);
+        conn::sent(module.stream.number, &mut out);
+    }
+    Packer { handle, out: Out::with_room(64), stream: Arc::clone(&module.stream) }
+}
+
+#[unconfined]
+pub fn push_word(terms: &mut Packer, word: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::push_word(&mut terms.out, terms.handle, word);
+}
+
+#[unconfined]
+pub fn push_node(terms: &mut Packer, node: Term)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    terms.out.put(node.out.as_bytes());
+    wire::push_node(&mut terms.out, terms.handle, node.handle);
+}
+
+#[unconfined]
+pub fn finish(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::finish(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn global(terms: &mut Packer, item: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::global(&mut terms.out, terms.handle, item);
+}
+
+#[unconfined]
+pub fn innermost(terms: &mut Packer, index: usize)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::innermost(&mut terms.out, terms.handle, index);
+}
+
+#[unconfined]
+pub fn local(terms: &mut Packer, level: usize)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::local(&mut terms.out, terms.handle, level);
+}
+
+#[unconfined]
+pub fn number(terms: &mut Packer, high: u64, low: u64)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::number(&mut terms.out, terms.handle, high, low);
+}
+
+#[unconfined]
+pub fn variable(terms: &mut Packer, name: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::variable(&mut terms.out, terms.handle, name);
+}
+
+#[unconfined]
+pub fn apply(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::apply(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn lambda(terms: &mut Packer, name: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::lambda(&mut terms.out, terms.handle, name);
+}
+
+#[unconfined]
+pub fn pi(terms: &mut Packer, name: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::pi(&mut terms.out, terms.handle, name);
+}
+
+#[unconfined]
+pub fn record_type(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::record_type(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn let_instance(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::let_instance(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn let_in(terms: &mut Packer, name: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::let_in(&mut terms.out, terms.handle, name);
+}
+
+#[unconfined]
+pub fn telescope(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::telescope(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn record_value(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::record_value(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn project_field(terms: &mut Packer, field: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::project_field(&mut terms.out, terms.handle, field);
+}
+
+#[unconfined]
+pub fn or_else(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::or_else(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn pair(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::pair(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn instance_pi(terms: &mut Packer, name: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::instance_pi(&mut terms.out, terms.handle, name);
+}
+
+#[unconfined]
+pub fn opened_field(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::opened_field(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn tactic(terms: &mut Packer, name: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::tactic(&mut terms.out, terms.handle, name);
+}
+
+#[unconfined]
+pub fn cases(terms: &mut Packer, path_length: usize)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::cases(&mut terms.out, terms.handle, path_length);
+}
+
+#[unconfined]
+pub fn declared(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::declared(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn data_type(terms: &mut Packer)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    wire::data_type(&mut terms.out, terms.handle);
+}
+
+#[unconfined]
+pub fn new_module() -> Module
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let handle = conn::handle();
+    {
+        let mut out = stream.out.lock();
+        wire::new_module(&mut out, handle);
+        conn::sent(stream.number, &mut out);
+    }
+    Module { handle, stream }
+}
+
+#[unconfined]
+pub fn set_signature(module: &mut Module, signature: Signature)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = &module.stream;
+    let mut out = stream.out.lock();
+    out.put(signature.out.as_bytes());
+    wire::set_signature(&mut out, module.handle, signature.handle);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn take_level(module: &mut Module)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = &module.stream;
+    let mut out = stream.out.lock();
+    wire::take_level(&mut out, module.handle);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn take_instance(module: &mut Module, from: Path, item: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = &module.stream;
+    let mut out = stream.out.lock();
+    out.put(from.out.as_bytes());
+    wire::take_instance(&mut out, module.handle, from.handle, item);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn fingerprint(module: &Module) -> Fingerprint
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut out = module.stream.out.lock();
+    wire::fingerprint(&mut out, module.handle);
+    fingerprint_of(&conn::ask(module.stream.number, &mut out))
+}
+
+#[unconfined]
+pub fn open_module(module: &mut Module, opened: Path)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = &module.stream;
+    let mut out = stream.out.lock();
+    out.put(opened.out.as_bytes());
+    wire::open_module(&mut out, module.handle, opened.handle);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn use_module(module: &mut Module, used: Path)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = &module.stream;
+    let mut out = stream.out.lock();
+    out.put(used.out.as_bytes());
+    wire::use_module(&mut out, module.handle, used.handle);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn pass_on(module: &mut Module, from: Path, item: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = &module.stream;
+    let mut out = stream.out.lock();
+    out.put(from.out.as_bytes());
+    wire::pass_on(&mut out, module.handle, from.handle, item);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn unfold(module: &mut Module, from: Path, item: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = &module.stream;
+    let mut out = stream.out.lock();
+    out.put(from.out.as_bytes());
+    wire::unfold(&mut out, module.handle, from.handle, item);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn withhold(module: &mut Module, location_id: u32, name: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = &module.stream;
+    let mut out = stream.out.lock();
+    wire::withhold(&mut out, module.handle, location_id, name);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn import_line(module: &mut Module, snippet: u32, text: &str, generics: &str, at: u32)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = &module.stream;
+    let mut out = stream.out.lock();
+    wire::import_line(&mut out, module.handle, snippet, text, generics, at);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn define(module: &mut Module, name: &str, terms: &mut Packer, opaque: bool, location_id: u32)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut out = module.stream.out.lock();
+    if terms.stream.number != module.stream.number {
+        conn::fault("a definition's terms are of another thread's module");
+    }
+    out.put(terms.out.as_bytes());
+    terms.out.clear();
+    wire::define(&mut out, module.handle, name, terms.handle, opaque, location_id);
+    conn::sent(module.stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn parts_of(module: &Module, total: usize) -> Parts
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let handle = conn::handle();
+    let mut out = module.stream.out.lock();
+    wire::parts_of(&mut out, module.handle, total, handle);
+    if !conn::ask(module.stream.number, &mut out).is_empty() {
+        conn::fault("an answer doesn't read: it goes on");
+    }
+    Parts { handle, finished: AtomicU32::new(0) }
+}
+
+#[unconfined]
+pub fn begin_part(parts: &Parts) -> Module
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::part_stream();
+    let handle = conn::handle();
+    {
+        let mut out = stream.out.lock();
+        wire::begin_part(&mut out, parts.handle, handle);
+        conn::sent(stream.number, &mut out);
+    }
+    Module { handle, stream }
+}
+
+#[unconfined]
+pub fn finish_part(parts: &Parts, position: usize, part: Module, location_count: u32)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut part = part;
+    {
+        let mut out = part.stream.out.lock();
+        wire::finish_part(&mut out, parts.handle, position, part.handle, location_count);
+        conn::flush(part.stream.number, &mut out);
+    }
+    part.handle = 0;
+    conn::free_stream(part.stream.number);
+    parts.finished.fetch_add(1, SeqCst);
+}
+
+#[unconfined]
+pub fn add_parts(parts: Parts, module: &mut Module, first_location_id: u32)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut parts = parts;
+    let mut out = module.stream.out.lock();
+    let finished = parts.finished.load(SeqCst);
+    wire::add_parts(&mut out, parts.handle, module.handle, first_location_id, finished);
+    parts.handle = 0;
+    conn::sent(module.stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn new_files() -> Files
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let handle = conn::handle();
+    let mut out = stream.out.lock();
+    wire::new_files(&mut out, handle);
+    conn::sent(stream.number, &mut out);
+    Files { handle }
+}
+
+#[unconfined]
+pub fn add_file(files: &mut Files, path: &str, text: &str, location_id: u32)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::add_file(&mut out, files.handle, path, text, location_id);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn new_project() -> Project
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let handle = conn::handle();
+    let mut out = stream.out.lock();
+    wire::new_project(&mut out, handle);
+    conn::sent(stream.number, &mut out);
+    Project { handle }
+}
+
+#[unconfined]
+pub fn add_folder(project: &mut Project, name: &str, folder: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::add_folder(&mut out, project.handle, name, folder);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn hold_folder(project: &mut Project, name: &str, paths: &str, bytes: &[u8])
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::hold_folder(&mut out, project.handle, name, paths, bytes);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn check_whole(project: &mut Project, library: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::check_whole(&mut out, project.handle, library);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn accept_axiom(project: &mut Project, name: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::accept_axiom(&mut out, project.handle, name);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn describe_axioms(project: &Project, cache: &str, threads: usize) -> Report
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::describe_axioms(&mut out, project.handle, cache, threads);
+    report_of(&conn::ask(stream.number, &mut out))
+}
+
+#[unconfined]
+pub fn add_cache(project: &mut Project, folder: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::add_cache(&mut out, project.handle, folder);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn number_greater_level_by(project: &mut Project, module: Path, item: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    out.put(module.out.as_bytes());
+    wire::number_greater_level_by(&mut out, project.handle, module.handle, item);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn type_by(project: &mut Project, written: Path, generated: Path, suffix: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    out.put(written.out.as_bytes());
+    out.put(generated.out.as_bytes());
+    wire::type_by(&mut out, project.handle, written.handle, generated.handle, suffix);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn add_interface(project: &mut Project, bytes: &[u8])
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::add_interface(&mut out, project.handle, bytes);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn add_stored_interface(project: &mut Project, records: &[u8], path: &str, start: u64, length: u64, checksum: &[u8], is_shared: bool, is_passed_on: bool)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::add_stored_interface(&mut out, project.handle, records, path, start, length, checksum, is_shared, is_passed_on);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn add_files(project: &mut Project, library: &Path, files: Files)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut files = files;
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    out.put(library.out.as_bytes());
+    wire::add_files(&mut out, project.handle, library.handle, files.handle);
+    wire::drop_path(&mut out, library.handle);
+    files.handle = 0;
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn redirect(project: &mut Project, from: Path, to: Path)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    out.put(from.out.as_bytes());
+    out.put(to.out.as_bytes());
+    wire::redirect(&mut out, project.handle, from.handle, to.handle);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn add_module(project: &mut Project, library: &Path, module: Module)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut module = module;
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    if module.stream.number != stream.number {
+        conn::fault("a module of another thread");
+    }
+    out.put(library.out.as_bytes());
+    wire::add_module(&mut out, project.handle, library.handle, module.handle);
+    wire::drop_path(&mut out, library.handle);
+    module.handle = 0;
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn export(project: &mut Project, library: &Path)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    out.put(library.out.as_bytes());
+    wire::export(&mut out, project.handle, library.handle);
+    wire::drop_path(&mut out, library.handle);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn report_alone(project: &mut Project, library: &Path)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    out.put(library.out.as_bytes());
+    wire::report_alone(&mut out, project.handle, library.handle);
+    wire::drop_path(&mut out, library.handle);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn mark_indirect(project: &mut Project, library: &Path)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    out.put(library.out.as_bytes());
+    wire::mark_indirect(&mut out, project.handle, library.handle);
+    wire::drop_path(&mut out, library.handle);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn compute(project: &mut Project, library: &Path, item: &str)
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    out.put(library.out.as_bytes());
+    wire::compute(&mut out, project.handle, library.handle, item);
+    wire::drop_path(&mut out, library.handle);
+    conn::sent(stream.number, &mut out);
+}
+
+#[unconfined]
+pub fn check(project: Project, cache: &str, threads: usize) -> Report
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let mut project = project;
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::check(&mut out, project.handle, cache, threads);
+    project.handle = 0;
+    report_of(&conn::ask(stream.number, &mut out))
+}
+
+#[unconfined]
+pub fn fingerprint_word(fingerprint: &Fingerprint, index: usize) -> u64
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    fingerprint.words[index]
+}
+
+#[unconfined]
+pub fn public_functions(text: &str) -> Names
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::public_functions(&mut out, text);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let names = names_of(&mut answer);
+    answer.end();
+    names
+}
+
+#[unconfined]
+pub fn given_fields(text: &str) -> Names
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::given_fields(&mut out, text);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let names = names_of(&mut answer);
+    answer.end();
+    names
+}
+
+#[unconfined]
+pub fn public_modules(text: &str) -> Names
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::public_modules(&mut out, text);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let names = names_of(&mut answer);
+    answer.end();
+    names
+}
+
+#[unconfined]
+pub fn named_paths(text: &str) -> Names
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::named_paths(&mut out, text);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let names = names_of(&mut answer);
+    answer.end();
+    names
+}
+
+#[unconfined]
+pub fn name_count(names: &Names) -> usize
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    names.all.len()
+}
+
+#[unconfined]
+pub fn name_at(names: &Names, index: usize) -> &str
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    names.all[index].as_str()
+}
+
+#[unconfined]
+pub fn product(text: &str) -> Product
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::product(&mut out, text);
+    product_of(&conn::ask(stream.number, &mut out))
+}
+
+#[unconfined]
+pub fn product_variable(product: &Product) -> &str
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    product.variable.as_str()
+}
+
+#[unconfined]
+pub fn factor_count(product: &Product) -> usize
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    product.factors.len()
+}
+
+#[unconfined]
+pub fn factor_head(product: &Product, index: usize) -> &str
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    product.factors[index].head.as_str()
+}
+
+#[unconfined]
+pub fn factor_start(product: &Product, index: usize) -> usize
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    product.factors[index].start
+}
+
+#[unconfined]
+pub fn factor_end(product: &Product, index: usize) -> usize
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    product.factors[index].end
+}
+
+#[unconfined]
+pub fn binds_elsewhere(text: &str, name: &str, position: usize) -> bool
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::binds_elsewhere(&mut out, text, name, position);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let value = answer.flag();
+    answer.end();
+    value
+}
+
+#[unconfined]
+pub fn binders(text: &str) -> Names
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::binders(&mut out, text);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let names = names_of(&mut answer);
+    answer.end();
+    names
+}
+
+#[unconfined]
+pub fn arguments(text: &str, head: &str, index: usize) -> Names
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::arguments(&mut out, text, head, index);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let names = names_of(&mut answer);
+    answer.end();
+    names
+}
+
+#[unconfined]
+pub fn names_in_import(text: &str) -> Names
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::names_in_import(&mut out, text);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let names = names_of(&mut answer);
+    answer.end();
+    names
+}
+
+#[unconfined]
+pub fn whole_paths(import: &str, path: &str) -> Names
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::whole_paths(&mut out, import, path);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let names = names_of(&mut answer);
+    answer.end();
+    names
+}
+
+#[unconfined]
+pub fn parsed(text: &str) -> Parsed
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::parsed(&mut out, text);
+    parsed_of(&conn::ask(stream.number, &mut out))
+}
+
+#[unconfined]
+pub fn part_count(parsed: &Parsed) -> usize
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    parsed.parts.len()
+}
+
+#[unconfined]
+pub fn part_kind(parsed: &Parsed, part: usize) -> u32
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    parsed.parts[part].kind
+}
+
+#[unconfined]
+pub fn part_name(parsed: &Parsed, part: usize) -> &str
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    parsed.parts[part].name.as_str()
+}
+
+#[unconfined]
+pub fn first_child(parsed: &Parsed, part: usize) -> u32
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    parsed.parts[part].first
+}
+
+#[unconfined]
+pub fn child_count(parsed: &Parsed, part: usize) -> u32
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    parsed.parts[part].count
+}
+
+#[unconfined]
+pub fn has_hash(bytes: &[u8], hash: &str) -> bool
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::has_hash(&mut out, bytes, hash);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let value = answer.flag();
+    answer.end();
+    value
+}
+
+#[unconfined]
+pub fn records_length(interface: &[u8]) -> usize
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    let stream = conn::main();
+    let mut out = stream.out.lock();
+    wire::records_length(&mut out, interface);
+    let bytes = conn::ask(stream.number, &mut out);
+    let mut answer = Answer::new(&bytes);
+    let value = answer.long() as usize;
+    answer.end();
+    value
+}
+
+#[unconfined]
+pub fn is_accepted(report: &Report) -> bool
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    report.is_accepted
+}
+
+#[unconfined]
+pub fn interface(report: &Report) -> &[u8]
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    report.interface.as_slice()
+}
+
+#[unconfined]
+pub fn described_axioms(report: &Report) -> Names
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    report.axioms.clone()
+}
+
+#[unconfined]
+pub fn computed_count(report: &Report) -> usize
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    report.computed.len()
+}
+
+#[unconfined]
+pub fn computed_at(report: &Report, index: usize) -> &[u8]
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    report.computed[index].as_slice()
+}
+
+#[unconfined]
+pub fn error_count(report: &Report) -> usize
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    report.errors.len()
+}
+
+#[unconfined]
+pub fn error_at(report: &Report, index: usize) -> Error
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    report.errors[index].clone()
+}
+
+#[unconfined]
+pub fn location_id(error: &Error) -> u32
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    error.location_id
+}
+
+#[unconfined]
+pub fn has_range(error: &Error) -> bool
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    error.has_range
+}
+
+#[unconfined]
+pub fn start(error: &Error) -> u32
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    error.start
+}
+
+#[unconfined]
+pub fn end(error: &Error) -> u32
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    error.end
+}
+
+#[unconfined]
+pub fn is_undefined(error: &Error) -> bool
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    error.is_undefined
+}
+
+#[unconfined]
+pub fn message(error: &Error) -> &str
+    total_if { ⊤ }
+    panics_only_if { AnttMayPanic }
+{
+    error.message.as_str()
+}

@@ -46,8 +46,9 @@
 #   --jobs N            compiler processes (default 4); --cargo-jobs N (default 4)
 #   --slot DIR          a lock folder held while compiler processes run (selfbuild's --slot; default none)
 #   --cargo-slot DIR    a lock folder held while Cargo runs (default none)
-# antt as a process (antt-serve, compiler/antt-wire): the compiler sends its calls to antt as bytes. Built without
-# --proved-quick, the encoding takes about 2400 instructions a call, which is an estimated 4-6 % of std's proof step
+#   --antt-process      an experiment: antt isn't in the compiler, which starts antt-serve (ANTT_SERVE, or beside
+#                       itself) and sends its calls to antt as bytes. The client isn't proved. antt-serve isn't
+#                       built here. Without --proved-quick, the encoding takes about 2400 instructions a call, which is an estimated 4-6 % of std's proof step
 # (about 120 million calls; measured on a synthetic mix). With --proved-quick it is well under 1 %.
 #
 # The compiler that is built writes its code with the A64 encoder that compiler/backend/arm64/prove.py proves. The
@@ -64,7 +65,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() { sed -n '5,/^# The caller/p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 repo= commit=HEAD work= compiler= cache=${RATTLE_RELEASE_CACHE:-$HOME/Library/Caches/rattle-release}
-antt= seed_cargo= seed_commit= jobs=4 cargo_jobs=4 slot= cargo_slot= bundle=1 compact=0 quick_arm64=0 m6_arm64=0 proved=1 proved_quick=0
+antt= seed_cargo= seed_commit= jobs=4 cargo_jobs=4 slot= cargo_slot= bundle=1 compact=0 quick_arm64=0 m6_arm64=0 proved=1 proved_quick=0 antt_process=0
 while [ $# -gt 0 ]; do
   case $1 in
     --work) work=$2; shift 2 ;;
@@ -86,6 +87,7 @@ while [ $# -gt 0 ]; do
     --quick-arm64) quick_arm64=1; shift ;;
     --compact) compact=1; shift ;;
     --proved-quick) proved_quick=1; shift ;;
+    --antt-process) antt_process=1; shift ;;
     --no-bundle) bundle=0; shift ;;
     -h | --help) usage ;;
     *) echo "error: unknown argument $1" >&2; usage ;;
@@ -137,6 +139,10 @@ if [ "$proved" = 1 ]; then
   python3 "$R/tools/arm64-port/M7-proved/enable.py" "$work"
 else
   say "the older encoder, which isn't proved: an experimental option needs it"
+fi
+if [ "$antt_process" = 1 ]; then
+  say "antt as a process: the client in the facade's place"
+  python3 -B "$R/compiler/antt-wire/enable.py" "$work"
 fi
 "$M42/gen-crates.sh" "$R" > "$work/tree.crates"
 if [ "$quick_arm64" = 1 ]; then
@@ -389,6 +395,7 @@ fi
   echo "compact_baseline $compact"
   echo "proved_generator_and_encoder $proved"
   echo "proved_quick $proved_quick"
+  echo "antt_process $antt_process"
   echo "quick_arm64 $quick_arm64"
   echo "m6_arm64 $m6_arm64"
   echo "bootstrap_compiler_sha256 $csha"

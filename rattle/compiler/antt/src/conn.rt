@@ -1,0 +1,297 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! antt as a process of its own: the connection to antt-serve, and what comes back over it. Only a compiler built
+//! with `--antt-process` has this module; `client.rt`, made from `compiler/antt-wire/functions.txt`, is then the
+//! facade.
+//!
+//! Nothing here is proved. The one rule is that a fault ends the whole compile with status 101: a verdict comes
+//! only in a reply that was read whole and in full, so without one there is no acceptance.
+
+use crate::wire::{Out, VERSION};
+use std::io::{PipeReader, PipeWriter, Read, Write};
+use std::os::darwin::process::{Child, Command, Stdio};
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, LazyLock, Mutex};
+
+/// Starts each answer.
+const MARK: [u8; 4] = [0xa7, 0x77, 0x1e, 0x01];
+/// A stream's calls are sent once there are this many bytes of them.
+const ENOUGH: usize = 65536;
+/// No answer is longer.
+const LONGEST_ANSWER: usize = 0x7fff_ffff;
+
+/// Ends the compile. Every thread ends at once.
+#[unconfined]
+#[partial]
+pub(crate) fn fault(what: &str) -> !
+    panics_only_if { ⊥ }
+{
+    eprintln!("error: antt-serve: {what}");
+    std::process::exit(101)
+}
+
+/// The calls of one stream that haven't been sent.
+pub(crate) struct Stream {
+    pub(crate) number: u32,
+    pub(crate) out: Mutex<Out>,
+}
+
+struct Connection {
+    input: PipeWriter,
+    output: PipeReader,
+    /// Kept, so that nothing ends the server while the compiler runs. It ends when its input closes.
+    server: Child,
+}
+
+static CONNECTION: LazyLock<Mutex<Connection>> = LazyLock::new(connect);
+static MAIN: LazyLock<Arc<Stream>> = LazyLock::new(main_stream);
+static HANDLE: AtomicU32 = AtomicU32::new(1);
+static NEXT_STREAM: AtomicU32 = AtomicU32::new(1);
+static FREE_STREAMS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+#[partial]
+fn main_stream() -> Arc<Stream> {
+    Arc::new(Stream {
+        number: 0,
+        out: Mutex::new(Out::with_room(ENOUGH)),
+    })
+}
+
+/// The stream of all but the parts of a module.
+#[unconfined]
+#[partial]
+pub(crate) fn main() -> Arc<Stream> {
+    Arc::clone(&*MAIN)
+}
+
+#[unconfined]
+#[partial]
+pub(crate) fn part_stream() -> Arc<Stream> {
+    let free = FREE_STREAMS.lock().pop();
+    let number = match free {
+        Some(number) => number,
+        None => NEXT_STREAM.fetch_add(1, Relaxed),
+    };
+    Arc::new(Stream {
+        number,
+        out: Mutex::new(Out::with_room(ENOUGH)),
+    })
+}
+
+#[partial]
+pub(crate) fn free_stream(number: u32) {
+    FREE_STREAMS.lock().push(number);
+}
+
+/// A new name for a value in the server. None is used twice: after 2³² of them the compile ends.
+#[unconfined]
+#[partial]
+pub(crate) fn handle() -> u32 {
+    let handle = HANDLE.fetch_add(1, Relaxed);
+    if handle == 0 {
+        fault("out of handles");
+    }
+    handle
+}
+
+/// `ANTT_SERVE`, or `antt-serve` beside the compiler.
+#[unconfined]
+#[partial]
+fn program() -> String {
+    if let Ok(path) = std::env::var("ANTT_SERVE") {
+        return path;
+    }
+    let Ok(own) = std::env::current_exe() else {
+        fault("ANTT_SERVE isn't set, and the compiler's own path can't be read");
+    };
+    let Some(own) = own.to_str() else {
+        fault("ANTT_SERVE isn't set, and the compiler's own path isn't UTF-8");
+    };
+    match own.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/antt-serve"),
+        None => fault("ANTT_SERVE isn't set"),
+    }
+}
+
+/// Starts the server and compares versions.
+#[unconfined]
+#[partial]
+fn connect() -> Mutex<Connection> {
+    let path = program();
+    let mut command = Command::new(&path);
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let Ok(mut server) = command.spawn() else {
+        fault(&format!("can't start `{path}`"));
+    };
+    let (Some(mut input), Some(mut output)) = (server.stdin.take(), server.stdout.take()) else {
+        fault("no pipes to it");
+    };
+    let mut greeting = Vec::new();
+    greeting.extend_from_slice(b"antt-wire 1 ");
+    greeting.extend_from_slice(VERSION.as_bytes());
+    if input.write_all(&greeting).is_err() {
+        fault("it is gone: the greeting couldn't be sent");
+    }
+    let mut answer = vec![0; greeting.len()];
+    if output.read_exact(&mut answer).is_err() {
+        fault("it gave no greeting");
+    }
+    if answer != greeting {
+        fault("it is of another version than this compiler");
+    }
+    Mutex::new(Connection {
+        input,
+        output,
+        server,
+    })
+}
+
+#[unconfined]
+#[partial]
+fn frame(connection: &mut Connection, number: u32, out: &mut Out) {
+    let Ok(length) = u32::try_from(out.len()) else {
+        fault("a frame is too long");
+    };
+    let [s0, s1, s2, s3] = number.to_le_bytes();
+    let [l0, l1, l2, l3] = length.to_le_bytes();
+    let header = [s0, s1, s2, s3, l0, l1, l2, l3];
+    if connection.input.write_all(&header).is_err() || connection.input.write_all(out.as_bytes()).is_err() {
+        fault("it is gone: calls couldn't be sent");
+    }
+    out.clear();
+}
+
+/// Sends a stream's calls now.
+#[unconfined]
+#[partial]
+pub(crate) fn flush(number: u32, out: &mut Out) {
+    if out.len() > 0 {
+        let mut connection = CONNECTION.lock();
+        frame(&mut connection, number, out);
+    }
+}
+
+/// Sends a stream's calls if there are enough of them.
+#[unconfined]
+#[partial]
+pub(crate) fn sent(number: u32, out: &mut Out) {
+    if out.len() >= ENOUGH {
+        flush(number, out);
+    }
+}
+
+#[unconfined]
+#[partial]
+fn read(connection: &mut Connection, buffer: &mut [u8]) {
+    if connection.output.read_exact(buffer).is_err() {
+        fault("no answer, or one cut short");
+    }
+}
+
+/// Sends a stream's calls, the last of which is answered, and reads the answer. No other thread writes or reads
+/// meanwhile.
+#[unconfined]
+#[partial]
+pub(crate) fn ask(number: u32, out: &mut Out) -> Vec<u8> {
+    let mut connection = CONNECTION.lock();
+    frame(&mut connection, number, out);
+    let mut head = [0u8; 8];
+    read(&mut connection, &mut head);
+    let [m0, m1, m2, m3, l0, l1, l2, l3] = head;
+    if [m0, m1, m2, m3] != MARK {
+        fault("what it wrote is no answer");
+    }
+    let length = u32::from_le_bytes([l0, l1, l2, l3]) as usize;
+    if length > LONGEST_ANSWER {
+        fault("an answer is too long");
+    }
+    let mut answer = vec![0; length];
+    read(&mut connection, &mut answer);
+    answer
+}
+
+/// What is left of an answer. All of it must read.
+pub(crate) struct Answer<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Answer<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+        Answer { rest: bytes }
+    }
+
+    #[unconfined]
+    #[partial]
+    pub(crate) fn take(&mut self, count: usize) -> &'a [u8] {
+        let Some((first, rest)) = self.rest.split_at_checked(count) else {
+            fault("an answer doesn't read: it ends early");
+        };
+        self.rest = rest;
+        first
+    }
+
+    #[unconfined]
+    #[partial]
+    pub(crate) fn flag(&mut self) -> bool {
+        match self.take(1).first() {
+            Some(0) => false,
+            Some(1) => true,
+            _ => fault("an answer doesn't read: neither yes nor no"),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    pub(crate) fn number(&mut self) -> u32 {
+        let Some(bytes) = self.take(4).first_chunk::<4>() else {
+            fault("an answer doesn't read: it ends early");
+        };
+        u32::from_le_bytes(*bytes)
+    }
+
+    #[unconfined]
+    #[partial]
+    pub(crate) fn long(&mut self) -> u64 {
+        let Some(bytes) = self.take(8).first_chunk::<8>() else {
+            fault("an answer doesn't read: it ends early");
+        };
+        u64::from_le_bytes(*bytes)
+    }
+
+    #[unconfined]
+    #[partial]
+    pub(crate) fn data(&mut self) -> Vec<u8> {
+        let length = self.number() as usize;
+        self.take(length).to_vec()
+    }
+
+    #[unconfined]
+    #[partial]
+    pub(crate) fn text(&mut self) -> String {
+        let Ok(text) = String::from_utf8(self.data()) else {
+            fault("an answer doesn't read: a text isn't UTF-8");
+        };
+        text
+    }
+
+    /// Each item takes at least a byte, so a count beyond what is left can't be right.
+    #[unconfined]
+    #[partial]
+    pub(crate) fn count(&mut self) -> usize {
+        let count = self.number() as usize;
+        if count > self.rest.len() {
+            fault("an answer doesn't read: it counts more than it holds");
+        }
+        count
+    }
+
+    #[unconfined]
+    #[partial]
+    pub(crate) fn end(&self) {
+        if !self.rest.is_empty() {
+            fault("an answer doesn't read: it goes on");
+        }
+    }
+}
