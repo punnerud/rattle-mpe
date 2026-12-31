@@ -467,9 +467,34 @@ def group(check, symbol, entry, windows, linux, is_code):
     return "differs" if is_code else "constants and variables that differ"
 
 
-def report(check, windows, linux, crate, known, verdict=False, listed=None, out=print):
+# The crates that have no source of their own for Windows: a function of theirs is Linux's, whoever reaches it, but for
+# what reads a constant of the host.
+COMMON = ("core", "alloc", "global", "heap")
+HOST_DEPENDENT = {"heap::alloc::declining"}  # reads heap's DECLINING, which is 0 on Windows
+UNCOVERED = "identical to Linux's library object, not covered by this program's verdict"
+
+
+def not_as_the_library(check, windows, verdicts, libraries):
+    """The functions of the common crates that are neither the verdict's code nor the Linux library's, though one of
+    the two has a function of that name."""
+    for symbol, entry in check.entries.items():
+        if symbol[0] != FUNCTION or not entry.size or symbol not in windows or symbol in verdicts:
+            continue
+        if entry.name.split("::")[0] not in COMMON or entry.name in HOST_DEPENDENT:
+            continue
+        if symbol in libraries and check.differs(entry, libraries[symbol]) is not None:
+            check.faults.append(f"{entry.name}: a function of a library that has no source for Windows, and not the "
+                                "code of Linux's library object")
+
+
+def report(check, windows, linux, crate, known, verdict=False, listed=None, out=print, libraries=None):
     check.against_objects(windows)
     same = same_as_linux(check, windows, linux)
+    identical = set()
+    if libraries is not None:
+        identical = same_as_linux(check, windows, libraries) - same
+        not_as_the_library(check, windows, same, libraries)
+    uncovered = [0, 0]  # functions, bytes: never in the verdict's figures
 
     # Each function in the file is in one group; nothing is left out of the counts.
     groups = {"program": [0, 0, 0, 0], "library": [0, 0, 0, 0], "runtime": [0, 0, 0, 0]}
@@ -498,8 +523,13 @@ def report(check, windows, linux, crate, known, verdict=False, listed=None, out=
             row[2] += size
         else:
             rest.append((entry.name, "code" if is_code else "data", entry.size))
+            of = group(check, symbol, entry, windows, linux, is_code)
+            if is_code and symbol in identical:
+                of = UNCOVERED
+                uncovered[0] += 1
+                uncovered[1] += size
             if listed is not None:
-                listed.append((group(check, symbol, entry, windows, linux, is_code), entry.name, size or entry.size))
+                listed.append((of, entry.name, size or entry.size))
     what = ("that the verdict on its Linux build linked, but for distances" if verdict
             else "that a per-crate build for Linux has (not the code that a verdict is given on)")
     program, library, runtime = groups["program"], groups["library"], groups["runtime"]
@@ -508,6 +538,9 @@ def report(check, windows, linux, crate, known, verdict=False, listed=None, out=
           + ("What is proved is that code as a Linux program. What Windows' part does with it is not proved, "
              "and the .exe as a whole is neither proved nor checked." if verdict else
              "Nothing about Windows' own parts is proved, and the .exe as a whole is neither proved nor checked."))
+    if libraries is not None:
+        out(f"Another {uncovered[1]} bytes ({uncovered[0]} functions) are {UNCOVERED}: the same source proved as a "
+            "library, but this program's verdict did not compile them and says nothing of these bytes.")
     out(f"Not from any object (the runtime and what joins it to Windows): {runtime[1]} functions, {runtime[3]} bytes. "
           f"Constants and variables the same as Linux's: {data[0]} of {data[1]} ({data[2]} of {data[3]} bytes). "
           f"Entries of 0 bytes, each at its function's address: {labels}, counted nowhere above.")
@@ -533,6 +566,8 @@ def main():
     other.add_argument("--linux", nargs="+", help="per-crate objects for Linux, to measure; no verdict is in this")
     other.add_argument("--saved-code", help="the file that `verdict --save-code` wrote, with FILE.from beside it")
     parser.add_argument("--source", nargs="+", default=[], help="with --saved-code: the program's own source files")
+    parser.add_argument("--library-objects", nargs="+", help="with --saved-code: Linux's library objects, to count "
+                        "apart what the .exe has of them that the verdict did not link")
     parser.add_argument("--crate", default="app")
     parser.add_argument("--linker-sources", default=LINKER_SOURCES)
     parser.add_argument("--not-covered", help="write the name, kind and size of each thing not covered here")
@@ -547,10 +582,14 @@ def main():
         if args.saved_code:
             said = saved_code(args.saved_code, args.windows, args.source, args.crate)
             linux, listed = definitions([args.saved_code]), []
+            for other in args.library_objects or []:
+                if compiler_of(other) != compiler_of(args.saved_code):
+                    raise Wrong(f"{other} is from another compiler than the saved code")
         else:
             linux = definitions(args.linux)
         rest = report(check, definitions(args.windows), linux, args.crate, declared_imports(args.linker_sources),
-                      bool(args.saved_code), listed)
+                      bool(args.saved_code), listed,
+                      libraries=definitions(args.library_objects) if args.library_objects else None)
     except (Wrong, ValueError, OSError) as error:
         print(f"error: the check could not be made: {error}", file=sys.stderr)
         return 2

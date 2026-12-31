@@ -17,7 +17,11 @@ static DROPPED: AtomicUsize = AtomicUsize::new(0);
 struct Counted;
 
 impl Drop for Counted {
-    fn drop(&mut self) {
+    // It runs as a thread ends, so a verdict asks it to state that it returns and never panics.
+    fn drop(&mut self)
+        total_if { ⊤ }
+        panics_only_if { ⊥ }
+    {
         DROPPED.fetch_add(1, Ordering::SeqCst);
     }
 }
