@@ -159,7 +159,7 @@ def encoder(types, functions):
                 fixed.clear()
 
         def data(value, local):
-            number(f"length({value})", 4, local)
+            number(f"length_of({value})", 4, local)
             flush()
             body.append(f"    out.put({value});")
 
@@ -256,7 +256,7 @@ impl Out {
 }
 
 /// A text too long for its length aborts: the server must never read a part of it as the whole.
-fn length(value: &[u8]) -> u32
+fn length_of(value: &[u8]) -> u32
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {

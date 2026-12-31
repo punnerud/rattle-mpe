@@ -9,7 +9,7 @@
 ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 
 /// The server must say the same.
-pub const VERSION: &str = "ca2600ccda343339adb32d663e83ed22f1d58f2765c993f7f289ba80f4da6419";
+pub const VERSION: &str = "bc496e13aaca9230bfec8d92ee7596e4e892c2beb106c6dafc9d595a0200b78c";
 
 /// Calls as they will be sent. It writes only with `copy_from_slice`: `extend_from_slice` takes several times
 /// as long in a build of the baseline.
@@ -59,7 +59,7 @@ impl Out {
 }
 
 /// A text too long for its length aborts: the server must never read a part of it as the whole.
-fn length(value: &[u8]) -> u32
+fn length_of(value: &[u8]) -> u32
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
@@ -82,7 +82,7 @@ pub fn push_name(out: &mut Out, path: u32, name: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = path.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[1, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
 }
@@ -128,7 +128,7 @@ pub fn global_at(out: &mut Out, path: u32, item: &str, levels: u32, result: u32)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = path.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(item.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(item.as_bytes()).to_le_bytes();
     out.put(&[6, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(item.as_bytes());
     let [a2_0, a2_1, a2_2, a2_3] = levels.to_le_bytes();
@@ -164,12 +164,12 @@ pub fn snippet(out: &mut Out, text: &str, column: usize, location_id: u32, level
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[10, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
     let [a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7] = (column as u64).to_le_bytes();
     let [a2_0, a2_1, a2_2, a2_3] = location_id.to_le_bytes();
-    let [a3_0, a3_1, a3_2, a3_3] = length(level.as_bytes()).to_le_bytes();
+    let [a3_0, a3_1, a3_2, a3_3] = length_of(level.as_bytes()).to_le_bytes();
     out.put(&[a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7, a2_0, a2_1, a2_2, a2_3, a3_0, a3_1, a3_2, a3_3]);
     out.put(level.as_bytes());
     let [r0, r1, r2, r3] = result.to_le_bytes();
@@ -243,7 +243,7 @@ pub fn push_parameter(out: &mut Out, signature: u32, name: &str, key: u64, least
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = signature.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[18, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
     let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = key.to_le_bytes();
@@ -297,7 +297,7 @@ pub fn push_word(out: &mut Out, terms: u32, word: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(word.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(word.as_bytes()).to_le_bytes();
     out.put(&[24, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(word.as_bytes());
 }
@@ -324,7 +324,7 @@ pub fn global(out: &mut Out, terms: u32, item: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(item.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(item.as_bytes()).to_le_bytes();
     out.put(&[27, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(item.as_bytes());
 }
@@ -362,7 +362,7 @@ pub fn variable(out: &mut Out, terms: u32, name: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[31, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
 }
@@ -380,7 +380,7 @@ pub fn lambda(out: &mut Out, terms: u32, name: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[33, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
 }
@@ -390,7 +390,7 @@ pub fn pi(out: &mut Out, terms: u32, name: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[34, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
 }
@@ -416,7 +416,7 @@ pub fn let_in(out: &mut Out, terms: u32, name: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[37, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
 }
@@ -442,7 +442,7 @@ pub fn project_field(out: &mut Out, terms: u32, field: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(field.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(field.as_bytes()).to_le_bytes();
     out.put(&[40, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(field.as_bytes());
 }
@@ -468,7 +468,7 @@ pub fn instance_pi(out: &mut Out, terms: u32, name: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[43, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
 }
@@ -486,7 +486,7 @@ pub fn tactic(out: &mut Out, terms: u32, name: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[45, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
 }
@@ -547,7 +547,7 @@ pub fn take_instance(out: &mut Out, module: u32, from: u32, item: &str)
 {
     let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
     let [a1_0, a1_1, a1_2, a1_3] = from.to_le_bytes();
-    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(item.as_bytes()).to_le_bytes();
     out.put(&[52, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
     out.put(item.as_bytes());
 }
@@ -584,7 +584,7 @@ pub fn pass_on(out: &mut Out, module: u32, from: u32, item: &str)
 {
     let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
     let [a1_0, a1_1, a1_2, a1_3] = from.to_le_bytes();
-    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(item.as_bytes()).to_le_bytes();
     out.put(&[56, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
     out.put(item.as_bytes());
 }
@@ -595,7 +595,7 @@ pub fn unfold(out: &mut Out, module: u32, from: u32, item: &str)
 {
     let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
     let [a1_0, a1_1, a1_2, a1_3] = from.to_le_bytes();
-    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(item.as_bytes()).to_le_bytes();
     out.put(&[57, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
     out.put(item.as_bytes());
 }
@@ -606,7 +606,7 @@ pub fn withhold(out: &mut Out, module: u32, location_id: u32, name: &str)
 {
     let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
     let [a1_0, a1_1, a1_2, a1_3] = location_id.to_le_bytes();
-    let [a2_0, a2_1, a2_2, a2_3] = length(name.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[58, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
     out.put(name.as_bytes());
 }
@@ -617,10 +617,10 @@ pub fn import_line(out: &mut Out, module: u32, snippet: u32, text: &str, generic
 {
     let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
     let [a1_0, a1_1, a1_2, a1_3] = snippet.to_le_bytes();
-    let [a2_0, a2_1, a2_2, a2_3] = length(text.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[59, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
     out.put(text.as_bytes());
-    let [a3_0, a3_1, a3_2, a3_3] = length(generics.as_bytes()).to_le_bytes();
+    let [a3_0, a3_1, a3_2, a3_3] = length_of(generics.as_bytes()).to_le_bytes();
     out.put(&[a3_0, a3_1, a3_2, a3_3]);
     out.put(generics.as_bytes());
     let [a4_0, a4_1, a4_2, a4_3] = at.to_le_bytes();
@@ -632,7 +632,7 @@ pub fn define(out: &mut Out, module: u32, name: &str, terms: u32, opaque: bool, 
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[60, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
     let [a2_0, a2_1, a2_2, a2_3] = terms.to_le_bytes();
@@ -694,10 +694,10 @@ pub fn add_file(out: &mut Out, files: u32, path: &str, text: &str, location_id: 
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = files.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(path.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(path.as_bytes()).to_le_bytes();
     out.put(&[66, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(path.as_bytes());
-    let [a2_0, a2_1, a2_2, a2_3] = length(text.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[a2_0, a2_1, a2_2, a2_3]);
     out.put(text.as_bytes());
     let [a3_0, a3_1, a3_2, a3_3] = location_id.to_le_bytes();
@@ -717,10 +717,10 @@ pub fn add_folder(out: &mut Out, project: u32, name: &str, folder: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[68, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
-    let [a2_0, a2_1, a2_2, a2_3] = length(folder.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(folder.as_bytes()).to_le_bytes();
     out.put(&[a2_0, a2_1, a2_2, a2_3]);
     out.put(folder.as_bytes());
 }
@@ -730,13 +730,13 @@ pub fn hold_folder(out: &mut Out, project: u32, name: &str, paths: &str, bytes: 
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[69, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
-    let [a2_0, a2_1, a2_2, a2_3] = length(paths.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(paths.as_bytes()).to_le_bytes();
     out.put(&[a2_0, a2_1, a2_2, a2_3]);
     out.put(paths.as_bytes());
-    let [a3_0, a3_1, a3_2, a3_3] = length(bytes).to_le_bytes();
+    let [a3_0, a3_1, a3_2, a3_3] = length_of(bytes).to_le_bytes();
     out.put(&[a3_0, a3_1, a3_2, a3_3]);
     out.put(bytes);
 }
@@ -746,7 +746,7 @@ pub fn check_whole(out: &mut Out, project: u32, library: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(library.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(library.as_bytes()).to_le_bytes();
     out.put(&[70, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(library.as_bytes());
 }
@@ -756,7 +756,7 @@ pub fn accept_axiom(out: &mut Out, project: u32, name: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[71, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
 }
@@ -766,7 +766,7 @@ pub fn describe_axioms(out: &mut Out, project: u32, cache: &str, threads: usize)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(cache.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(cache.as_bytes()).to_le_bytes();
     out.put(&[72, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(cache.as_bytes());
     let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = (threads as u64).to_le_bytes();
@@ -778,7 +778,7 @@ pub fn add_cache(out: &mut Out, project: u32, folder: &str)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(folder.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(folder.as_bytes()).to_le_bytes();
     out.put(&[73, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(folder.as_bytes());
 }
@@ -789,7 +789,7 @@ pub fn number_greater_level_by(out: &mut Out, project: u32, module: u32, item: &
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
     let [a1_0, a1_1, a1_2, a1_3] = module.to_le_bytes();
-    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(item.as_bytes()).to_le_bytes();
     out.put(&[74, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
     out.put(item.as_bytes());
 }
@@ -801,7 +801,7 @@ pub fn type_by(out: &mut Out, project: u32, written: u32, generated: u32, suffix
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
     let [a1_0, a1_1, a1_2, a1_3] = written.to_le_bytes();
     let [a2_0, a2_1, a2_2, a2_3] = generated.to_le_bytes();
-    let [a3_0, a3_1, a3_2, a3_3] = length(suffix.as_bytes()).to_le_bytes();
+    let [a3_0, a3_1, a3_2, a3_3] = length_of(suffix.as_bytes()).to_le_bytes();
     out.put(&[75, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3, a3_0, a3_1, a3_2, a3_3]);
     out.put(suffix.as_bytes());
 }
@@ -811,7 +811,7 @@ pub fn add_interface(out: &mut Out, project: u32, bytes: &[u8])
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(bytes).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(bytes).to_le_bytes();
     out.put(&[76, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(bytes);
 }
@@ -821,15 +821,15 @@ pub fn add_stored_interface(out: &mut Out, project: u32, records: &[u8], path: &
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(records).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(records).to_le_bytes();
     out.put(&[77, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(records);
-    let [a2_0, a2_1, a2_2, a2_3] = length(path.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(path.as_bytes()).to_le_bytes();
     out.put(&[a2_0, a2_1, a2_2, a2_3]);
     out.put(path.as_bytes());
     let [a3_0, a3_1, a3_2, a3_3, a3_4, a3_5, a3_6, a3_7] = start.to_le_bytes();
     let [a4_0, a4_1, a4_2, a4_3, a4_4, a4_5, a4_6, a4_7] = length.to_le_bytes();
-    let [a5_0, a5_1, a5_2, a5_3] = length(checksum).to_le_bytes();
+    let [a5_0, a5_1, a5_2, a5_3] = length_of(checksum).to_le_bytes();
     out.put(&[a3_0, a3_1, a3_2, a3_3, a3_4, a3_5, a3_6, a3_7, a4_0, a4_1, a4_2, a4_3, a4_4, a4_5, a4_6, a4_7, a5_0, a5_1, a5_2, a5_3]);
     out.put(checksum);
     out.put(&[u8::from(is_shared), u8::from(is_passed_on)]);
@@ -898,7 +898,7 @@ pub fn compute(out: &mut Out, project: u32, library: u32, item: &str)
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
     let [a1_0, a1_1, a1_2, a1_3] = library.to_le_bytes();
-    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length_of(item.as_bytes()).to_le_bytes();
     out.put(&[84, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
     out.put(item.as_bytes());
 }
@@ -908,7 +908,7 @@ pub fn check(out: &mut Out, project: u32, cache: &str, threads: usize)
     panics_only_if { AnttMayPanic }
 {
     let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
-    let [a1_0, a1_1, a1_2, a1_3] = length(cache.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(cache.as_bytes()).to_le_bytes();
     out.put(&[85, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
     out.put(cache.as_bytes());
     let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = (threads as u64).to_le_bytes();
@@ -919,7 +919,7 @@ pub fn public_functions(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[87, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
 }
@@ -928,7 +928,7 @@ pub fn given_fields(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[88, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
 }
@@ -937,7 +937,7 @@ pub fn public_modules(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[89, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
 }
@@ -946,7 +946,7 @@ pub fn named_paths(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[90, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
 }
@@ -955,7 +955,7 @@ pub fn product(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[93, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
 }
@@ -964,10 +964,10 @@ pub fn binds_elsewhere(out: &mut Out, text: &str, name: &str, position: usize)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[99, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
-    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(name.as_bytes()).to_le_bytes();
     out.put(&[a1_0, a1_1, a1_2, a1_3]);
     out.put(name.as_bytes());
     let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = (position as u64).to_le_bytes();
@@ -978,7 +978,7 @@ pub fn binders(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[100, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
 }
@@ -987,10 +987,10 @@ pub fn arguments(out: &mut Out, text: &str, head: &str, index: usize)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[101, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
-    let [a1_0, a1_1, a1_2, a1_3] = length(head.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(head.as_bytes()).to_le_bytes();
     out.put(&[a1_0, a1_1, a1_2, a1_3]);
     out.put(head.as_bytes());
     let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = (index as u64).to_le_bytes();
@@ -1001,7 +1001,7 @@ pub fn names_in_import(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[102, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
 }
@@ -1010,10 +1010,10 @@ pub fn whole_paths(out: &mut Out, import: &str, path: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(import.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(import.as_bytes()).to_le_bytes();
     out.put(&[103, a0_0, a0_1, a0_2, a0_3]);
     out.put(import.as_bytes());
-    let [a1_0, a1_1, a1_2, a1_3] = length(path.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(path.as_bytes()).to_le_bytes();
     out.put(&[a1_0, a1_1, a1_2, a1_3]);
     out.put(path.as_bytes());
 }
@@ -1022,7 +1022,7 @@ pub fn parsed(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(text.as_bytes()).to_le_bytes();
     out.put(&[104, a0_0, a0_1, a0_2, a0_3]);
     out.put(text.as_bytes());
 }
@@ -1031,10 +1031,10 @@ pub fn has_hash(out: &mut Out, bytes: &[u8], hash: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(bytes).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(bytes).to_le_bytes();
     out.put(&[110, a0_0, a0_1, a0_2, a0_3]);
     out.put(bytes);
-    let [a1_0, a1_1, a1_2, a1_3] = length(hash.as_bytes()).to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length_of(hash.as_bytes()).to_le_bytes();
     out.put(&[a1_0, a1_1, a1_2, a1_3]);
     out.put(hash.as_bytes());
 }
@@ -1043,7 +1043,7 @@ pub fn records_length(out: &mut Out, interface: &[u8])
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    let [a0_0, a0_1, a0_2, a0_3] = length(interface).to_le_bytes();
+    let [a0_0, a0_1, a0_2, a0_3] = length_of(interface).to_le_bytes();
     out.put(&[111, a0_0, a0_1, a0_2, a0_3]);
     out.put(interface);
 }

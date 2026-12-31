@@ -46,6 +46,10 @@
 #   --jobs N            compiler processes (default 4); --cargo-jobs N (default 4)
 #   --slot DIR          a lock folder held while compiler processes run (selfbuild's --slot; default none)
 #   --cargo-slot DIR    a lock folder held while Cargo runs (default none)
+# antt as a process (antt-serve, compiler/antt-wire): the compiler sends its calls to antt as bytes. Built without
+# --proved-quick, the encoding takes about 2400 instructions a call, which is an estimated 4-6 % of std's proof step
+# (about 120 million calls; measured on a synthetic mix). With --proved-quick it is well under 1 %.
+#
 # The compiler that is built writes its code with the A64 encoder that compiler/backend/arm64/prove.py proves. The
 # next three options are experiments that still need the older encoder, which isn't proved (compiler/backend/arm64/assembler):
 #   --m6-arm64          experimental ARM64 scaled products (implies --quick-arm64)
