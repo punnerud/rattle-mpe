@@ -1,0 +1,122 @@
+# Writes the listed statements anew from what run 52947312205 of ci-proofs proved, on d5c3efcf1. It proves nothing: that run's
+# jobs `recheck` and `quick-recheck` were red only because statements.tsv and definitions.tsv weren't redone after merges.
+# What it uploads has to be read before any of it is committed: no claim may get weaker. It is no check of a release.
+name: rows-join-19
+
+on:
+  push:
+    branches: [rows-join-19]
+
+permissions:
+  contents: read
+  actions: read  # for the other run's artifacts
+
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - list: baseline
+            of: ''
+            folder: ''
+            ground: arm64-ground
+            ground-sum: 458495209c3579a196fa5eabb021589995c6de19b3bcbc550f08f275017aaa7f
+            theorems: arm64-theorems
+            confirm: --wrong  # the plain check, and then wrong ones refused, as the job `recheck` does
+          - list: quick
+            of: --of quick
+            folder: quick/
+            ground: quick-ground
+            ground-sum: 1748b8fff67a9d42daa64d2ed65d43a11f2dce8134c6fdae0d758cc5610d33c2
+            theorems: quick-theorems
+            confirm: ''  # recheck.py takes no --wrong with --of
+    env:
+      SOURCE_RUN: '52947312205'
+      SOURCE_COMMIT: d5c3efcf12d57ff535139a2a39389e63d4562e59
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: But for this workflow and the tables, the tree is the one that was proved
+        run: |
+          set -euo pipefail
+          git diff --exit-code --name-only "$SOURCE_COMMIT" HEAD -- . ':(exclude).github/workflows/rows-join-19.yml' ':(exclude)*.tsv'
+      - name: Fetch the tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools
+          path: ${{ runner.temp }}/in
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Fetch the ground
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.ground }}
+          path: ${{ runner.temp }}/in
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Fetch the theorems
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ matrix.theorems }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/in
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Check the sums and unpack
+        env:
+          # As that run's recheck jobs had them.
+          TOOLS_SUM: f614567df0b957c0a708891bfe32e5df184555cb80ccf2eddf265e6de786c13d
+          GROUND: ${{ matrix.ground }}
+          GROUND_SUM: ${{ matrix.ground-sum }}
+          THEOREMS: ${{ matrix.theorems }}
+        run: |
+          set -euo pipefail
+          nproc; free -m; df -h /
+          in=$RUNNER_TEMP/in tools=$RUNNER_TEMP/tools out=$RUNNER_TEMP/out
+          parts=rattle/tools/ci-proofs/ci_proofs.py
+          python3 -B $parts unpack "$in/tools.tar.zst" "$tools" "$TOOLS_SUM"
+          python3 -B $parts unpack "$in/$GROUND.tar.zst" "$out" "$GROUND_SUM"
+          for archive in "$in/$THEOREMS"-*.tar.zst; do python3 -B $parts unpack "$archive" "$out"; done
+          mkdir -p "$RUNNER_TEMP/said"
+          cp "$out/used.json" "$RUNNER_TEMP/said/used.json"
+          { echo "RATTLE=$tools/rattle"; echo "ANTT=$tools/antt"; echo "ANTT_CORE=$tools/antt-core"; echo "GENERATED=$tools/generated"
+            echo "OUT=$out"; echo "JOBS=4"; echo "THREADS=4"; } >> "$GITHUB_ENV"
+      - name: Write the tables anew, with every difference printed
+        env:
+          OF: ${{ matrix.of }}
+        run: |
+          set -euo pipefail
+          python3 -B rattle/compiler/backend/arm64/recheck.py "$OUT" $OF --write --moved 2>&1 | tee "$RUNNER_TEMP/said/write.txt"
+      - name: Keep what changed
+        if: ${{ !cancelled() }}
+        env:
+          LIST: ${{ matrix.list }}
+          FOLDER: ${{ matrix.folder }}
+        run: |
+          set -euo pipefail
+          said=$RUNNER_TEMP/said
+          git diff --stat -- '*.tsv' | tee "$said/changed.txt"
+          git diff -- '*.tsv' > "$said/tables.diff"
+          # Every changed table, at its path in the repository.
+          git diff --name-only -- '*.tsv' | while read -r file; do mkdir -p "$said/tree/$(dirname "$file")"; cp "$file" "$said/tree/$file"; done
+          cp "$OUT"/recheck*.txt "$said/" 2>/dev/null || true
+      - name: The tables as written are accepted
+        env:
+          OF: ${{ matrix.of }}
+          CONFIRM: ${{ matrix.confirm }}
+        run: |
+          set -euo pipefail
+          python3 -B rattle/compiler/backend/arm64/recheck.py "$OUT" $OF $CONFIRM 2>&1 | tee "$RUNNER_TEMP/said/confirm.txt"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rows-${{ matrix.list }}
+          path: ${{ runner.temp }}/said
+          retention-days: 30
+          if-no-files-found: error
