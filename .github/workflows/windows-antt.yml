@@ -92,16 +92,29 @@ jobs:
         run: |
           cd all/antt
           cargo test --no-fail-fast -p antt-win -p antt-appendvec -p antt-values
+      # tests/commit.rs is empty elsewhere.
+      - name: What a session commits on Windows
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          cd all/antt
+          cargo test -p antt-win --test commit -- --nocapture
 
   # The whole workspace's tests, unoptimized. Linux runs them from the same tar, so that a test which needs a file that
-  # the tar lacks is told apart from one that fails on Windows.
+  # the tar lacks is told apart from one that fails on Windows. On Windows they are too long for one job: `oracle` is
+  # antt's incremental_oracle alone, `antt-1` and `antt-2` share antt's other targets, and `rest` is every other
+  # package. Together they are `all`.
   tests:
-    name: the workspace's tests on ${{ matrix.os }} (experimental)
+    name: the workspace's tests on ${{ matrix.os }}, ${{ matrix.part }} (experimental)
     needs: sources
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        include:
+          - { os: ubuntu-24.04, part: all }
+          - { os: windows-latest, part: oracle }
+          - { os: windows-latest, part: antt-1 }
+          - { os: windows-latest, part: antt-2 }
+          - { os: windows-latest, part: rest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     defaults:
@@ -113,16 +126,23 @@ jobs:
           name: windows-antt-sources
       # `cargo test` has no `--keep-going`: one target that doesn't compile ends it before any test runs. So every
       # target is built first, which shows each one that doesn't, and then each package is tested by itself.
-      - name: Every target, built
+      - name: The sources and the compiler
         run: |
           set -euo pipefail
           mkdir all
           tar -xzf antt.tar.gz -C all
           cd all/antt
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - name: Every target, built
+        if: ${{ matrix.part == 'all' || matrix.part == 'rest' }}
+        run: |
+          set -euo pipefail
+          cd all/antt
           cargo build --workspace --all-targets --keep-going 2>&1 | tee ../../build.txt
       - name: cargo test, package by package
         if: ${{ !cancelled() }}
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set -uo pipefail
           cd all/antt
@@ -131,10 +151,39 @@ jobs:
             | python -I -c 'import json, sys; print(" ".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))' | tr -d '\r')
           [ -n "$packages" ] || exit 1
           : > ../../tests.txt
-          for package in $packages; do
-            echo "== $package" | tee -a ../../tests.txt
-            cargo test -p "$package" --no-fail-fast 2>&1 | tee -a ../../tests.txt || status=1
-          done
+          # one call of cargo test, under the name of the package that it tests
+          run() {
+            echo "== $1" | tee -a ../../tests.txt
+            cargo test -p "$@" --no-fail-fast 2>&1 | tee -a ../../tests.txt || status=1
+          }
+          # antt's test targets: `oracle`, or every other one of the others, from the first or the second
+          targets() {
+            cargo metadata --no-deps --format-version 1 | python -I -c '
+          import json, sys
+          part = sys.argv[1]
+          antt = next(p for p in json.load(sys.stdin)["packages"] if p["name"] == "antt")
+          names = sorted(t["name"] for t in antt["targets"] if t["kind"] == ["test"])
+          assert "incremental_oracle" in names
+          others = [n for n in names if n != "incremental_oracle"]
+          chosen = ["incremental_oracle"] if part == "oracle" else others[int(part[-1]) - 1::2]
+          print(" ".join("--test " + n for n in chosen))
+          ' "$PART" | tr -d '\r'
+          }
+          case $PART in
+            all)
+              for package in $packages; do run "$package"; done ;;
+            rest)
+              for package in $packages; do
+                if [ "$package" != antt ]; then run "$package"; fi
+              done ;;
+            *)
+              chosen=$(targets)
+              [ -n "$chosen" ] || exit 1
+              # (the unit tests of antt's program go with the first)
+              if [ "$PART" = antt-1 ]; then chosen="--bins $chosen"; fi
+              # shellcheck disable=SC2086
+              run antt $chosen ;;
+          esac
           exit $status
       - name: What failed
         if: ${{ !cancelled() }}
@@ -151,7 +200,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: tests-${{ matrix.os }}
+          name: tests-${{ matrix.os }}-${{ matrix.part }}
           path: |
             build.txt
             tests.txt
