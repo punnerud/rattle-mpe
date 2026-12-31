@@ -289,6 +289,10 @@ fn the_exit_statuses_are_as_the_page_says() {
 /// This fails if the command stops sizing its arena as the `antt` command does, or stops catching what
 /// the kernel raises when the arena is full.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "limits the address space by the shell's `ulimit -v`, which limits nothing here"
+)]
 fn a_full_arena_is_said_in_words() {
     let dir = directory("arena");
     let text: String = (0..100_000)
@@ -321,6 +325,10 @@ fn a_full_arena_is_said_in_words() {
 /// Under an address-space limit with no room for the working thread's 1 GiB stack, the command says so and ends with
 /// status 3, and an older OUT stays. (The input is named otherwise under the limit, so that a new OUT would have other bytes.)
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "limits the address space by the shell's `ulimit -v`, which limits nothing here"
+)]
 fn no_room_for_the_working_thread_is_said_in_words() {
     let dir = directory("stack");
     let (status, said) = run(&dir, &["-o", "out", "good"]);
