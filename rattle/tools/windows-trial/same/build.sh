@@ -9,12 +9,13 @@ set -euo pipefail
 [ $# = 2 ] || { echo "usage: $0 RATTLE OUT" >&2; exit 2; }
 rattle=$(realpath "$1"); mkdir -p "$2"; out=$(realpath "$2")
 here=$(cd "$(dirname "$0")" && pwd)
+# as RATTLE and OUT, from where the caller stands, before the `cd`
+linker=${LINKER:+$(realpath "$LINKER")}
 cd "$here/../../.."
 source tools/windows-trial/libraries.sh
 hello=$out/hello.rt
 printf '#![dialect(Rust)]\n\nfn main() {\n    println!("Hello, world!");\n}\n' > "$hello"
 : > "$out/measured.md"
-linker=${LINKER:+$(realpath "$LINKER")}
 failed=
 for level in ${LEVELS:-quick o3}; do
   for target in linux windows; do
