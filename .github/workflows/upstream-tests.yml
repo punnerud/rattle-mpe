@@ -240,6 +240,12 @@ jobs:
       - name: The toolchain that rust-toolchain.toml names
         working-directory: antt
         run: rustup toolchain install && rustc -V && cargo -V
+      # The tests of antt-core start `timeout`, which macOS lacks.
+      - name: GNU coreutils
+        if: runner.os == 'macOS'
+        run: |
+          brew install coreutils
+          echo /opt/homebrew/opt/coreutils/libexec/gnubin >> "$GITHUB_PATH"
       - name: cargo test
         working-directory: antt
         timeout-minutes: 330
