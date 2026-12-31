@@ -57,7 +57,7 @@ fn link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     let mut roots = vec![main, first];
     let mut wanted: Vec<(&str, ItemId)> = Vec::new();
     let objects = loop {
-        let objects = stored::load_reached_from(&inputs, roots.clone(), pool)?;
+        let objects = stored::load_reached(&inputs, roots.clone(), pool)?;
         let mut is_more = false;
         for (call, path) in SYSTEM_CALLS.iter() {
             let symbol = Symbol::Runtime(Runtime::SystemCall(ItemId::root(call)));
