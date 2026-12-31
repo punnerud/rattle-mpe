@@ -3260,29 +3260,80 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
             ∷ cond (two_paths c) [ range (s.x (second_register c) % 2 ^ 64) (path_length (second_from c entry s) % 2 ^ 64) ] [])
         refl refl refl refl refl refl refl refl refl refl refl refl c scans
 
-  -- So the path of a part's segment is one of the buffers that are sent.
+  -- **A list of ranges that the process's kernel has gathered**, of any number of them: each is among its bytes, and each
+  -- is as it was (`listed_same`). The path of a call is one such range, and two paths are two.
+  abbrev nth_range : (k : ℕ) → List Range → Option Range
+  nth_range _ [] = none
+  nth_range zero (one ∷ _) = some one
+  nth_range (suc k) (_ ∷ rest) = nth_range k rest
+
+  abbrev is_some_range : Option Range → Bool
+  is_some_range none = false
+  is_some_range (some _) = true
+
+  abbrev range_of : Range → Option Range → Range
+  range_of other none = other
+  range_of _ (some one) = one
+
+  listed_in : (ranges : List Range) (k : ℕ) (one : Range) → nth_range k ranges ≡ some one → (a : ℕ) → in_range one a ≡ true
+      → in_ranges ranges a ≡ true
+  listed_in [] _ _ wrong _ _ = absurd (false≢true (ap is_some_range wrong))
+  listed_in (head ∷ rest) zero one is a inside =
+      let same : head ≡ one = ap (range_of one) is in
+      let here : in_range head a ≡ true = subst⁻¹ (λ (r : Range). in_range r a ≡ true) same inside in
+      let either : in_range head a || in_ranges rest a ≡ true = grind_qf only (here) in
+      either
+  listed_in (head ∷ rest) (suc k) one is a inside =
+      let later : in_ranges rest a ≡ true = listed_in rest k one is a inside in
+      let either : in_range head a || in_ranges rest a ≡ true = grind_qf only (later) in
+      either
+
+  abbrev first_list : List (List ℕ) → List ℕ
+  first_list [] = []
+  first_list (one ∷ _) = one
+
+  abbrev other_lists : List (List ℕ) → List (List ℕ)
+  other_lists [] = []
+  other_lists (_ ∷ rest) = rest
+
+  listed_same : (one other : ℕ → ℕ) (ranges : List Range)
+      → map (λ (part : Range). bytes_in one part.start part.size) ranges ≡ map (λ (part : Range). bytes_in other part.start part.size) ranges
+      → (k : ℕ) (it : Range) → nth_range k ranges ≡ some it
+      → bytes_in one it.start it.size ≡ bytes_in other it.start it.size
+  listed_same _ _ [] _ _ _ wrong = absurd (false≢true (ap is_some_range wrong))
+  listed_same one other (head ∷ _) same zero it is =
+      let at_head : head ≡ it = ap (range_of it) is in
+      subst (λ (r : Range). bytes_in one r.start r.size ≡ bytes_in other r.start r.size) at_head (ap first_list same)
+  listed_same one other (_ ∷ rest) same (suc k) it is = listed_same one other rest (ap other_lists same) k it is
+
+  -- Which of the ranges that are sent is the path of the segment that the word at `index` is in.
+  abbrev segment_number : NamedCall → (index : ℕ) → ℕ
+  segment_number c index = cond (in_second c index) 1 0
+
+  -- So the path of a part's segment is one of the ranges that are sent.
   held_range : (c : NamedCall) → scans_path c ≡ true → (entry : ℕ → ℕ) (s : Registers) (index : ℕ)
-      → (before : List Range) × (after : List Range) × ((held_asks c entry s).sent
-          ≡ before ++ (range (s.x (segment_register c index) % 2 ^ 64) (path_length (segment_path c entry s index) % 2 ^ 64) ∷ after))
+      → nth_range (segment_number c index) (held_asks c entry s).sent
+          ≡ some (range (s.x (segment_register c index) % 2 ^ 64) (path_length (segment_path c entry s index) % 2 ^ 64))
   held_range c scans entry s index = by (in_second c index) refl
     where
-      At : ℕ → Type 0
-      At register =
-        (before : List Range) × (after : List Range) × ((held_asks c entry s).sent
-          ≡ before ++ (range (s.x register % 2 ^ 64) (path_length (λ (i : ℕ). entry (s.x register % 2 ^ 64 + i)) % 2 ^ 64) ∷ after))
+      At : (number register : ℕ) → Type 0
+      At number register =
+        nth_range number (held_asks c entry s).sent
+          ≡ some (range (s.x register % 2 ^ 64) (path_length (λ (i : ℕ). entry (s.x register % 2 ^ 64 + i)) % 2 ^ 64))
 
-      by : (second : Bool) → in_second c index ≡ second → At (segment_register c index)
+      by : (second : Bool) → in_second c index ≡ second → At (segment_number c index) (segment_register c index)
       by false is =
-          subst⁻¹ At (in_first c index is).1.0
-            ([], cond (two_paths c) [ range (s.x (second_register c) % 2 ^ 64) (path_length (second_from c entry s) % 2 ^ 64) ] [],
-              held_sent c scans entry s)
+          let number : segment_number c index ≡ 0 = ap (λ (b : Bool). cond b 1 0) is in
+          subst⁻¹ (λ (n : ℕ). At n (segment_register c index)) number
+            (subst⁻¹ (At 0) (in_first c index is).1.0 (ap (nth_range 0) (held_sent c scans entry s)))
       by true is =
           let two = (later_facts c index is).0 in
-          subst⁻¹ At (in_later c index is).1.0
-            ([ range (s.x (path_register c) % 2 ^ 64) (path_length (path_from c entry s) % 2 ^ 64) ], [],
-              held_sent c scans entry s
-              ∙ ap (λ (b : Bool). range (s.x (path_register c) % 2 ^ 64) (path_length (path_from c entry s) % 2 ^ 64)
-                  ∷ cond b [ range (s.x (second_register c) % 2 ^ 64) (path_length (second_from c entry s) % 2 ^ 64) ] []) two)
+          let number : segment_number c index ≡ 1 = ap (λ (b : Bool). cond b 1 0) is in
+          subst⁻¹ (λ (n : ℕ). At n (segment_register c index)) number
+            (subst⁻¹ (At 1) (in_later c index is).1.0
+              (ap (nth_range 1) (held_sent c scans entry s
+                ∙ ap (λ (b : Bool). range (s.x (path_register c) % 2 ^ 64) (path_length (path_from c entry s) % 2 ^ 64)
+                    ∷ cond b [ range (s.x (second_register c) % 2 ^ 64) (path_length (second_from c entry s) % 2 ^ 64) ] []) two)))
 
   -- And it is a load.
   held_loading : (c : NamedCall) → scans_path c ≡ true → (k : ℕ) (s : Registers) → k < parts_of c
@@ -3309,15 +3360,13 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
       → k < path_length (segment_path c entry s index)
       → in_ranges (held_asks c entry s).sent (s.x (segment_register c index) % 2 ^ 64 + k) ≡ true
   held_sends c scans entry s index k under =
-      let (before, after, is) = held_range c scans entry s index in
       let size : ℕ = path_length (segment_path c entry s index) in
       let start : ℕ = s.x (segment_register c index) % 2 ^ 64 in
       let small : size ≤ path_limit = (length_is_path (segment_path c entry s index)).within in
       let short : size % 2 ^ 64 ≡ size = omega only (small) in
       let inside : in_range (range start (size % 2 ^ 64)) (start + k) ≡ true = grind_qf only (short, under) in
-      let either : in_range (range start (size % 2 ^ 64)) (start + k) || in_ranges after (start + k) ≡ true = grind_qf only (inside) in
-      subst⁻¹ (λ (parts : List Range). in_ranges parts (start + k) ≡ true) is
-        (sent_too before (range start (size % 2 ^ 64) ∷ after) (start + k) either)
+      listed_in (held_asks c entry s).sent (segment_number c index) (range start (size % 2 ^ 64))
+        (held_range c scans entry s index) (start + k) inside
 
   pub data Place (task : Task (processor_of (wider more) abi)) (s : Registers) (owed : Owed) : Type 0 where
     ready_here : task ≡ ready s → owed ≡ nothing_owed → Place task s owed
@@ -7799,16 +7848,9 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
       let start = s.x (segment_register it.call index) % 2 ^ 64 in
       let holds : sent_from (seen_by now.memory t) asks ≡ sent_from it.entry asks =
         holds_still host now t (sound now from_origin landed.goes_on t) it.asker asks (sent_from it.entry asks) it.is_at in
-      let (before, after, is) = held_range it.call it.scans it.entry s index in
-      let lists_same : map (λ (part : Range). bytes_in (seen_by now.memory t) part.start part.size) (before ++ (range start (size % 2 ^ 64) ∷ after))
-          ≡ map (λ (part : Range). bytes_in it.entry part.start part.size) (before ++ (range start (size % 2 ^ 64) ∷ after)) =
-          (sym (ap (λ (parts : List Range). map (λ (part : Range). bytes_in (seen_by now.memory t) part.start part.size) parts) is)
-            ∙ holds
-            ∙ ap (λ (parts : List Range). map (λ (part : Range). bytes_in it.entry part.start part.size) parts) is) in
       let first : bytes_in (seen_by now.memory t) start (size % 2 ^ 64) ≡ bytes_in it.entry start (size % 2 ^ 64) =
-        sym (nth_mapped (seen_by now.memory t) before (range start (size % 2 ^ 64)) after)
-          ∙ ap (λ (lists : List (List ℕ)). nth_of (length_of before) lists) lists_same
-          ∙ nth_mapped it.entry before (range start (size % 2 ^ 64)) after in
+        listed_same (seen_by now.memory t) it.entry asks.sent holds (segment_number it.call index) (range start (size % 2 ^ 64))
+          (held_range it.call it.scans it.entry s index) in
       let small : size ≤ path_limit = (length_is_path (segment_path it.call it.entry s index)).within in
       let gathered : seen_by now.memory t address ≡ it.entry address =
         bytes_same (seen_by now.memory t) it.entry start (size % 2 ^ 64) first k (omega only (under, small)) in
@@ -7819,21 +7861,6 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
         | inr (inr high) ↦ absurd (omega only (high, low))
       ] in
       ap memory unwrapped ∙ kept ∙ sym (ap (λ (m : ℕ → ℕ). m address) ram) ∙ gathered ∙ sym (ap it.entry unwrapped)
-    where
-      length_of : List Range → ℕ
-      length_of [] = 0
-      length_of (_ ∷ rest) = suc (length_of rest)
-
-      nth_of : ℕ → List (List ℕ) → List ℕ
-      nth_of _ [] = []
-      nth_of zero (list ∷ _) = list
-      nth_of (suc n) (_ ∷ rest) = nth_of n rest
-
-      nth_mapped : (memory : ℕ → ℕ) (before : List Range) (one : Range) (after : List Range)
-          → nth_of (length_of before) (map (λ (part : Range). bytes_in memory part.start part.size) (before ++ (one ∷ after)))
-            ≡ bytes_in memory one.start one.size
-      nth_mapped _ [] _ _ = refl
-      nth_mapped memory (_ ∷ before) one after = nth_mapped memory before one after
 
   mod _ {memory : ℕ → ℕ} {owed : ThreadId → Owed} (now : The) (from_origin : Goes host origin now) (landed : IsLanded host now)
       (bytes : (a : ℕ) → now.memory.ram a < 256) (tabled : IsTabled host memory owed now)
