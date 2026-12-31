@@ -23,19 +23,21 @@ mod census;
 mod grammar;
 mod share;
 mod shelf;
+#[cfg(test)]
+mod tests;
 
 pub use census::Census;
 use grammar::Items;
 use kernel::admit;
 pub use kernel::advice::native::operations;
-use kernel::advice::{self, Advice, Stop};
+use kernel::advice::{self, Advice};
 use kernel::globals::{G, key, store_row, stored};
 use kernel::machine::M;
 use kernel::packed::Packed;
 use kernel::tag::*;
 use kernel::wire::{self, Body, Part, Told};
 use share::Share;
-use store::catch;
+use store::{May, Stop};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// One for a session. If there was no address space for it, every answer is the limit of memory.
@@ -102,28 +104,28 @@ enum Said {
     Broke,
 }
 
-impl From<u8> for Said {
-    fn from(kind: u8) -> Said {
-        Said::No(kind)
+impl From<Stop> for Said {
+    fn from(why: Stop) -> Said {
+        match why {
+            Stop::No(kind) => Said::No(kind),
+            Stop::Limit(kind) => Said::Limit(kind),
+            Stop::Full => Said::Limit(0),
+            Stop::NoRoom => Said::Limit(7),
+            Stop::Broke => Said::Broke,
+        }
     }
 }
 
-fn within<X>(work: impl FnOnce() -> X) -> Result<X, Said> {
-    catch::within(work).map_err(|code| match code {
-        catch::FULL => Said::Limit(0),
-        catch::NO_ROOM => Said::Limit(7),
-        catch::BROKE => Said::Broke,
-        catch::LIMIT.. => Said::Limit((code - catch::LIMIT) as u8),
-        _ => Said::No((code - catch::NO) as u8),
-    })
+fn within<X>(work: impl FnOnce() -> May<X>) -> Result<X, Said> {
+    Ok(work()?)
 }
 
 #[allow(unsafe_code)]
-fn machine(lasting: bool) -> (M, Share) {
+fn machine(lasting: bool) -> May<(M, Share)> {
     let share = Share::take();
     // SAFETY: see the head of this file.
-    let (h, memo) = unsafe { store::new(lasting, advice::CELLED, share.bytes) };
-    (
+    let (h, memo) = unsafe { store::new(lasting, advice::CELLED, share.bytes)? };
+    Ok((
         M {
             h,
             memo,
@@ -134,16 +136,16 @@ fn machine(lasting: bool) -> (M, Share) {
             },
         },
         share,
-    )
+    ))
 }
 
 #[allow(unsafe_code)]
-fn loader(pool: &store::Pool, draft: bool) -> (M, Share) {
-    let (mut m, share) = machine(true);
+fn loader(pool: &store::Pool, draft: bool) -> May<(M, Share)> {
+    let (mut m, share) = machine(true)?;
     // SAFETY: see the head of this file.
     unsafe { store::join(&mut m.h, pool, draft) };
     m.adv.door.loads = true;
-    (m, share)
+    Ok((m, share))
 }
 
 fn untold() -> Told {
@@ -197,7 +199,7 @@ impl Kernel {
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, Table> {
+    fn lock(&self) -> May<MutexGuard<'_, Table>> {
         // (it is mostly held for less time than a sleep takes)
         let soon = (0..64).find_map(|_| {
             self.table
@@ -205,15 +207,18 @@ impl Shared {
                 .inspect_err(|_| (0..32).for_each(|_| std::hint::spin_loop()))
                 .ok()
         });
-        let table = soon.unwrap_or_else(|| self.table.lock().unwrap_or_else(|_| store::no_room()));
+        let table = match soon {
+            Some(table) => table,
+            None => self.table.lock().map_err(|_| Stop::NoRoom)?,
+        };
         // (the door that tore it gave the true reason)
         if table.torn {
-            store::no_room()
+            return Err(Stop::NoRoom);
         }
-        table
+        Ok(table)
     }
 
-    fn hand(&self, floor: usize) -> Box<Hand> {
+    fn hand(&self, floor: usize) -> May<Box<Hand>> {
         let idle = {
             let mut all = self.hands.lock().expect("hands");
             all.iter()
@@ -221,17 +226,20 @@ impl Shared {
                 .map(|k| all.remove(k))
                 .or_else(|| all.pop())
         };
-        idle.unwrap_or_else(|| {
+        if let Some(hand) = idle {
+            return Ok(hand);
+        }
+        Ok({
             let ((mut m, a), (draft, b), g) = (
-                machine(false),
-                loader(&self.pool, true),
+                machine(false)?,
+                loader(&self.pool, true)?,
                 G {
                     pages: Vec::new(),
                     draft: store::none(),
                     stage: 0,
                 },
             );
-            let items = books::join(&mut m.adv, &self.lock());
+            let items = books::join(&mut m.adv, &*self.lock()?);
             let unused = self
                 .loaders
                 .lock()
@@ -239,11 +247,14 @@ impl Shared {
                 .iter()
                 .find(|it| Arc::strong_count(it) == 1)
                 .cloned();
-            let loader = unused.unwrap_or_else(|| {
-                let it = Arc::new(Mutex::new(loader(&self.pool, false)));
-                self.loaders.lock().expect("loaders").push(it.clone());
-                it
-            });
+            let loader = match unused {
+                Some(it) => it,
+                None => {
+                    let it = Arc::new(Mutex::new(loader(&self.pool, false)?));
+                    self.loaders.lock().expect("loaders").push(it.clone());
+                    it
+                }
+            };
             Box::new(Hand {
                 m,
                 g,
@@ -262,14 +273,14 @@ impl Shared {
 
 impl Door {
     /// Runs on the caller's thread, and does not go below the address `floor` of its stack (0: no limit).
-    /// `false`: the bytes are no frame, or the kernel broke; the door is not used again. It never unwinds.
+    /// `false`: the bytes are no frame, or the kernel broke; the door is not used again. 
     pub fn exchange(&mut self, frame: &[u8], floor: usize, answer: &mut Vec<u8>) -> bool {
         let Some(shared) = &self.shared else {
             answer.extend([3, 7, 0, 0, 0, 0, 0, 0, 0]);
             return true;
         };
         let whole = || {
-            let mut hand = shared.hand(floor);
+            let mut hand = shared.hand(floor)?;
             (hand.floor, hand.m.adv.floor) = (floor, floor.saturating_add(1 << 17));
             match hand.frame(shared, &mut self.told, frame) {
                 Err(why @ (Said::Broke | Said::No(NO_FRAME))) => return Err(why),
@@ -278,7 +289,7 @@ impl Door {
             shared.hands.lock().expect("hands").push(hand);
             Ok(())
         };
-        if let Some(Err(why)) = (!self.shut).then(|| within(whole).flatten()) {
+        if let Some(Err(why)) = (!self.shut).then(whole) {
             if let Said::Limit(_) = why {
                 // (`told` may lack some of the frame, so from here on every answer of this door is the limit of memory)
                 self.shared = None;
@@ -302,7 +313,7 @@ impl Hand {
     fn frame(&mut self, shared: &Shared, told: &mut Told, frame: &[u8]) -> Result<(), Said> {
         let (mut at, mut said) = (0, Ok(()));
         (self.limits, self.cost) = (
-            [wire::uint(frame, &mut at), wire::uint(frame, &mut at)],
+            [wire::uint(frame, &mut at)?, wire::uint(frame, &mut at)?],
             [0; 2],
         );
         let first = at;
@@ -310,7 +321,8 @@ impl Hand {
         while at < frame.len() {
             let (from, p) = (
                 at,
-                within(|| wire::part(&shared.names, frame, &mut at, told)).map_err(|_| NO_FRAME)?,
+                within(|| wire::part(&shared.names, frame, &mut at, told))
+                    .map_err(|_| Said::No(NO_FRAME))?,
             );
             grammar::want(
                 !matches!(frame[from], 1..=5) || (from, at) == (first, frame.len()),
@@ -320,7 +332,7 @@ impl Hand {
                 Body::BuiltIn(name) => {
                     let (bytes, told) = (books::built_in(p.id, name)?, &mut untold());
                     let (p, limits) = (
-                        wire::part(&shared.names, &bytes, &mut 0, told),
+                        wire::part(&shared.names, &bytes, &mut 0, told)?,
                         std::mem::replace(&mut self.limits, [u64::MAX; 2]),
                     );
                     (self.part(shared, told, &p, &bytes), self.limits = limits).0
@@ -336,11 +348,11 @@ impl Hand {
         self.items.refresh();
         let reading = books::steps_of_reading(self.limits[0]);
         let (plan, faces) =
-            within(|| grammar::walk(&self.items, &told.levels, p, reading, self.limits[1]))??;
+            within(|| grammar::walk(&self.items, &told.levels, p, reading, self.limits[1]))?;
         let loader = self.loader.clone();
         let lasting = &mut loader.lock().unwrap_or_else(|it| it.into_inner()).0;
         (lasting.adv.floor, self.draft.adv.floor) = (self.m.adv.floor, self.m.adv.floor);
-        self.catch_up(shared.lock());
+        self.catch_up(shared.lock()?);
         let (mut drafted, mut due, mut stops) = (
             shelf::is_drafted(p),
             shelf::due(&shared.held, &self.g, p),
@@ -394,7 +406,7 @@ impl Hand {
         let named = within(|| admit::names(lasting, p))?;
         if answer.is_err() {
             // (these refusals speak first)
-            books::heights(&shared.lock(), p, &named)?;
+            books::heights(&*shared.lock()?, p, &named)?;
         }
         let answer = answer.map_err(|why| match (why, &p.body) {
             // (bind.rs looks for what a definition of the operation has to hold)
@@ -410,25 +422,25 @@ impl Hand {
                     .any(|&t| store::owns(&self.draft.h, t))
             );
             within(|| {
-                (
-                    admit::packs(&mut self.draft.h, lasting, row, &ty, &whole),
+                Ok((
+                    admit::packs(&mut self.draft.h, lasting, row, &ty, &whole)?,
                     whole,
-                )
+                ))
             })
         });
         let packed = packed.transpose()?;
-        let notes = books::notes(&mut self.m.adv, &self.items, p, row, frame);
+        let notes = books::notes(&mut self.m.adv, &self.items, p, row, frame)?;
         // (so that a full heap is as a rule a limit of this part, and does not tear the table)
         within(|| store::make_room(&mut lasting.h, (1 << 18) + 8 * named.len()))?;
-        let t = &mut *shared.lock();
+        let t = &mut *shared.lock()?;
         let heights = books::heights(t, p, &named)?;
         books::enter(t, p, notes)?;
         t.torn = true;
         match packed {
             Some((head, whole)) => {
-                admit::shelve(lasting, &mut t.session, p, head, whole, named, &heights)
+                admit::shelve(lasting, &mut t.session, p, head, whole, named, &heights)?
             }
-            None => admit::commit(lasting, &mut t.session, p, row, answer, named, &heights),
+            None => admit::commit(lasting, &mut t.session, p, row, answer, named, &heights)?,
         }
         t.written(books::key_of(p));
         t.torn = false;
@@ -442,7 +454,7 @@ impl Hand {
         lasting: &mut M,
         places: impl FnOnce(&admit::Session) -> Vec<usize>,
     ) -> Result<(), Said> {
-        let t = shared.lock();
+        let t = shared.lock()?;
         let all = Vec::from_iter(places(&t.session).into_iter().map(|place| {
             let large = t.session.shelf[place].row.code.len() > 1 << 16;
             (place, if large { 0 } else { place % shared.turns.len() })
@@ -452,7 +464,7 @@ impl Hand {
             let _turn = shared.turns[turn]
                 .lock()
                 .unwrap_or_else(|it| it.into_inner());
-            let t = shared.lock();
+            let t = shared.lock()?;
             let admit::Shelved { id, row } = &t.session.shelf[place];
             if row.code.is_empty() {
                 continue;
@@ -464,11 +476,11 @@ impl Hand {
             };
             drop(t);
             let (key, row) = within(|| admit::unpacked(lasting, &copy))?;
-            let mut t = shared.lock();
+            let mut t = shared.lock()?;
             admit::unshelve(&mut t.session, place, key, row);
             t.written(key);
         }
-        self.catch_up(shared.lock());
+        self.catch_up(shared.lock()?);
         Ok(())
     }
 

@@ -21,10 +21,9 @@ extern crate antt_proved_wide as wide;
 
 /// Refuses, with one of the kinds of tag.rs.
 macro_rules! no {
-    ($kind:expr) => {{
-        crate::advice::refuse($kind);
-        panic!()
-    }};
+    ($kind:expr) => {
+        return Err(store::Stop::No($kind))
+    };
 }
 
 pub mod prelude {
@@ -34,7 +33,7 @@ pub mod prelude {
     pub use crate::tag::*;
     pub use crate::{advice, knot};
     pub use store::{
-        T, aux, closed, has_params, kid, lasting, len, loose, marks, mask, none, same, tag, top,
+        May, Stop, T, aux, closed, has_params, kid, lasting, len, loose, marks, mask, none, same, tag, top,
         weight,
     };
 }

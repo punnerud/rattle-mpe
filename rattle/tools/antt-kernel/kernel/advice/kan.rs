@@ -1,6 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
+use store::May;
 use super::*;
 
 #[derive(Default)]
@@ -57,11 +58,11 @@ pub fn end_grounding(a: &mut Advice, cap: T, found: bool) {
     }
 }
 
-pub fn not_ground(a: &mut Advice, cx: T, v: T) -> bool {
-    tick(a, 1)
+pub fn not_ground(a: &mut Advice, cx: T, v: T) -> May<bool> {
+    Ok(tick(a, 1)?
         || a.kan
             .not_ground
-            .contains(&(store::word(cx), store::word(v)))
+            .contains(&(store::word(cx), store::word(v))))
 }
 
 pub fn found_not_ground(a: &mut Advice, cx: T, v: T) {

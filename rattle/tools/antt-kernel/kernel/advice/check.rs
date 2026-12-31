@@ -1,6 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
+use store::May;
 use super::*;
 
 #[derive(Default)]
@@ -17,11 +18,11 @@ impl State {
 
 /// Whether the judgment on a text is looked up and kept.
 #[inline(always)]
-pub fn worth(a: &mut Advice, t: T) -> bool {
-    tick(a, 1);
-    !(LEVELED..=ELIM).contains(&tag(t))
+pub fn worth(a: &mut Advice, t: T) -> May<bool> {
+    tick(a, 1)?;
+    Ok(!(LEVELED..=ELIM).contains(&tag(t))
         && weight(t) >= 40
-        && a.check.seen.replace(store::word(t), ()).is_some()
+        && a.check.seen.replace(store::word(t), ()).is_some())
 }
 
 #[inline(always)]
@@ -36,24 +37,24 @@ pub fn is_form(t: T) -> bool {
 
 /// Whether the text is checked and not inferred. No `let` or system stands for a dimension, a cofibration or a proof.
 #[inline(always)]
-pub fn is_checked(t: T, ty: T) -> bool {
+pub fn is_checked(t: T, ty: T) -> May<bool> {
     if matches!(tag(t), LET | SPLIT) {
         match former(ty) {
-            DIMT => refuse(EXPECTED_DIMENSION),
-            COFT => refuse(EXPECTED_COFIBRATION),
-            PRF => refuse(TYPE_MISMATCH),
+            DIMT => return Err(Stop::No(EXPECTED_DIMENSION)),
+            COFT => return Err(Stop::No(EXPECTED_COFIBRATION)),
+            PRF => return Err(Stop::No(TYPE_MISMATCH)),
             _ => {}
         }
     }
-    matches!(
+    Ok(matches!(
         tag(t),
         LAM | LAMP | LET | CON | REC | TUPLE | STAR | ELAM | INS | SPLIT | ABORT | VIN | BOX
-    )
+    ))
 }
 
 /// A λ writes the class of its type's domain.
 #[inline(always)]
-pub fn binder_fits(lam: T, dom: u8) {
+pub fn binder_fits(lam: T, dom: u8) -> May {
     let class = if matches!(dom, DIMT | COFT | PRF) {
         dom
     } else {
@@ -71,12 +72,12 @@ pub fn binder_fits(lam: T, dom: u8) {
 }
 
 /// All the dimensions of an extension type are bound at once.
-pub fn cube_whole(lam: T, ext: T) {
+pub fn cube_whole(lam: T, ext: T) -> May {
     want(aux(ext) == 0 || tag(kid(lam, 0)) == ELAM, EXPECTED_PATH)
 }
 
 /// The bound on written levels reaches the universe of what a `box` or a `cap` carries.
-pub fn writable(univ: T) {
+pub fn writable(univ: T) -> May {
     want(aux(kid(kid(univ, 0), 0)) <= 1 << 24, LEVEL_TOO_LARGE)
 }
 
@@ -88,17 +89,17 @@ pub fn order(labels: T) -> Vec<usize> {
 }
 
 /// Makes all of `todo` hold. Classes 0 and 1 are the ends, and `2 + i` is index i; `class` leads to the least of equal ones.
-fn satisfy(a: &mut Advice, mut todo: Vec<T>, mut class: Vec<usize>) -> Option<Vec<usize>> {
-    stack(a);
-    tick(a, (todo.len() + class.len()) as u64);
+fn satisfy(a: &mut Advice, mut todo: Vec<T>, mut class: Vec<usize>) -> May<Option<Vec<usize>>> {
+    stack(a)?;
+    tick(a, (todo.len() + class.len()) as u64)?;
     while let Some(face) = todo.pop() {
-        tick(a, 1);
+        tick(a, 1)?;
         match tag(face) {
             TOP => {}
             CAND => todo.extend([kid(face, 1), kid(face, 0)]),
-            COR => match satisfy(a, [&todo[..], &[kid(face, 0)]].concat(), class.clone()) {
+            COR => match satisfy(a, [&todo[..], &[kid(face, 0)]].concat(), class.clone())? {
                 None => todo.push(kid(face, 1)),
-                found => return found,
+                found => return Ok(found),
             },
             CEQ => {
                 let [x, y] = [kid(face, 0), kid(face, 1)].map(|r| {
@@ -113,19 +114,19 @@ fn satisfy(a: &mut Advice, mut todo: Vec<T>, mut class: Vec<usize>) -> Option<Ve
                     x
                 });
                 if x + y == 1 {
-                    return None;
+                    return Ok(None);
                 }
                 class[x.max(y)] = x.min(y);
             }
-            _ => return None,
+            _ => return Ok(None),
         }
     }
-    Some(class)
+    Ok(Some(class))
 }
 
 /// Ends for `n` dimensions at which the face of the system `rows` holds. Each row has to be able to hold.
-pub fn ends_on(a: &mut Advice, mut face: T, mut rows: T, n: usize) -> Vec<bool> {
-    want(loose(face) <= n, EXT_BOUNDARY_SCOPE);
+pub fn ends_on(a: &mut Advice, mut face: T, mut rows: T, n: usize) -> May<Vec<bool>> {
+    want(loose(face) <= n, EXT_BOUNDARY_SCOPE)?;
     // (the number of rows, or 0 where the tree shows it: see `load::boundary`)
     let mut left = if matches!(tag(rows), SPLIT | ABORT) {
         aux(rows)
@@ -143,8 +144,8 @@ pub fn ends_on(a: &mut Advice, mut face: T, mut rows: T, n: usize) -> Vec<bool> 
             a,
             vec![if more { kid(face, 0) } else { face }],
             Vec::from_iter(0..n + 2),
-        );
-        class = found.unwrap_or_else(|| stop(Stop::No(EXT_BOUNDARY_SCOPE)));
+        )?;
+        class = found.ok_or(Stop::No(EXT_BOUNDARY_SCOPE))?;
         if !more {
             break;
         }
@@ -153,7 +154,7 @@ pub fn ends_on(a: &mut Advice, mut face: T, mut rows: T, n: usize) -> Vec<bool> 
     for x in 0..n + 2 {
         class[x] = class[class[x]];
     }
-    Vec::from_iter(class[2..].iter().map(|&x| x == 1))
+    Ok(Vec::from_iter(class[2..].iter().map(|&x| x == 1)))
 }
 
 /// antt-judge's refusal of an element of the V type `v`, where one of `form` is wanted.

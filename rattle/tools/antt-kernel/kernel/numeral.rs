@@ -17,11 +17,11 @@ pub fn push_numbers(out: &mut Vec<u64>, list: T, mut i: usize) {
     }
 }
 
-pub fn list_of(m: &mut M, numbers: &Vec<u64>) -> T {
+pub fn list_of(m: &mut M, numbers: &Vec<u64>) -> May<T> {
     let mut kids = buffer(m);
     let mut i = 0;
     while i < numbers.len() {
-        kids.push(mk0(m, NAT, numbers[i]));
+        kids.push(mk0(m, NAT, numbers[i])?);
         i += 1;
     }
     finish(m, LIST, 0, kids)
@@ -77,16 +77,16 @@ fn limbs(v: T) -> Vec<u64> {
 }
 
 #[inline(never)]
-fn long(m: &mut M, op: u8, x: T, y: T) -> T {
+fn long(m: &mut M, op: u8, x: T, y: T) -> May<T> {
     let n = wide::arith(op, &limbs(x), &limbs(y));
-    if n.len() == 0 {
-        mk0(m, NAT, 0)
+    Ok(if n.len() == 0 {
+        mk0(m, NAT, 0)?
     } else if n.len() == 1 {
-        mk0(m, NAT, n[0])
+        mk0(m, NAT, n[0])?
     } else {
-        let list = list_of(m, &to_digits(&n));
-        mk1(m, BIG, 0, list)
-    }
+        let list = list_of(m, &to_digits(&n))?;
+        mk1(m, BIG, 0, list)?
+    })
 }
 
 /// 0, 1 or 2 for less, equal or greater.
@@ -161,22 +161,22 @@ pub fn short(op: u8, x: u64, y: u64) -> u64 {
 
 /// An operation on two numerals.
 #[inline(always)]
-pub fn arith(m: &mut M, op: u8, x: T, y: T) -> T {
-    if tag(x) == NAT && tag(y) == NAT && advice::native::is_short(op, aux(x), aux(y)) {
-        mk0(m, NAT, short(op, aux(x), aux(y)))
+pub fn arith(m: &mut M, op: u8, x: T, y: T) -> May<T> {
+    Ok(if tag(x) == NAT && tag(y) == NAT && advice::native::is_short(op, aux(x), aux(y)) {
+        mk0(m, NAT, short(op, aux(x), aux(y)))?
     } else {
-        long(m, op, x, y)
-    }
+        long(m, op, x, y)?
+    })
 }
 
 #[inline(always)]
-pub fn with_word(m: &mut M, op: u8, x: T, y: u64) -> T {
-    let y = mk0(m, NAT, y);
+pub fn with_word(m: &mut M, op: u8, x: T, y: u64) -> May<T> {
+    let y = mk0(m, NAT, y)?;
     arith(m, op, x, y)
 }
 
-pub fn is_below(m: &mut M, x: T, y: u64) -> bool {
-    let o = with_word(m, OP_COMPARE, x, y);
+pub fn is_below(m: &mut M, x: T, y: u64) -> May<bool> {
+    let o = with_word(m, OP_COMPARE, x, y)?;
     assert!(tag(o) == NAT);
-    aux(o) == 0
+    Ok(aux(o) == 0)
 }

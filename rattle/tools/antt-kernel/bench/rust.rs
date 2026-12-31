@@ -6,6 +6,15 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// The workload's calls end in `.v()`, which over the original crates does nothing (rattle.rs).
+trait V: Sized {
+    fn v(self) -> Self {
+        self
+    }
+}
+
+impl<X> V for X {}
+
 mod workload;
 
 fn main() {

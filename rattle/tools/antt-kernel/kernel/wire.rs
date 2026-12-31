@@ -71,78 +71,79 @@ pub struct Part {
 }
 
 #[inline(always)]
-fn byte(b: &[u8], pos: &mut usize) -> u8 {
-    want(*pos < b.len(), NO_FRAME);
+fn byte(b: &[u8], pos: &mut usize) -> May<u8> {
+    want(*pos < b.len(), NO_FRAME)?;
     let x = b[*pos];
     *pos += 1;
-    x
+    Ok(x)
 }
 
 #[inline(always)]
-pub fn uint(b: &[u8], pos: &mut usize) -> u64 {
-    let mut x = byte(b, pos) as u64;
+pub fn uint(b: &[u8], pos: &mut usize) -> May<u64> {
+    let mut x = byte(b, pos)? as u64;
     let (mut sum, mut scale) = (0u64, 1u64);
     while x >= 128 {
-        sum = grown(sum, x - 128, scale);
-        scale = grown(0, scale, 128);
-        x = byte(b, pos) as u64;
+        sum = grown(sum, x - 128, scale)?;
+        scale = grown(0, scale, 128)?;
+        x = byte(b, pos)? as u64;
     }
     grown(sum, x, scale)
 }
 
 /// Changed for Rattle: `sum + x * scale`, refusing where the original's overflow check panics.
 #[inline(always)]
-fn grown(sum: u64, x: u64, scale: u64) -> u64 {
-    match x.checked_mul(scale).and_then(|p| sum.checked_add(p)) {
+fn grown(sum: u64, x: u64, scale: u64) -> May<u64> {
+    Ok(match x.checked_mul(scale).and_then(|p| sum.checked_add(p)) {
         Some(n) => n,
-        None => store::catch::unwind(store::catch::BROKE),
-    }
+        None => return Err(store::Stop::Broke),
+    })
 }
 
-fn skip_uint(b: &[u8], pos: &mut usize) {
-    while byte(b, pos) >= 128 {}
+fn skip_uint(b: &[u8], pos: &mut usize) -> May {
+    while byte(b, pos)? >= 128 {}
+    Ok(())
 }
 
-fn uints(b: &[u8], pos: &mut usize, mut out: Vec<u64>, mut n: u64) -> Vec<u64> {
+fn uints(b: &[u8], pos: &mut usize, mut out: Vec<u64>, mut n: u64) -> May<Vec<u64>> {
     while n > 0 {
-        out.push(uint(b, pos));
+        out.push(uint(b, pos)?);
         n -= 1;
     }
-    out
+    Ok(out)
 }
 
-fn list(b: &[u8], pos: &mut usize) -> Vec<u64> {
-    let n = uint(b, pos);
+fn list(b: &[u8], pos: &mut usize) -> May<Vec<u64>> {
+    let n = uint(b, pos)?;
     uints(b, pos, Vec::new(), n)
 }
 
-fn text(b: &[u8], pos: &mut usize) -> Vec<u8> {
-    let (mut n, mut out) = (uint(b, pos), Vec::new());
+fn text(b: &[u8], pos: &mut usize) -> May<Vec<u8>> {
+    let (mut n, mut out) = (uint(b, pos)?, Vec::new());
     while n > 0 {
-        out.push(byte(b, pos));
+        out.push(byte(b, pos)?);
         n -= 1;
     }
-    out
+    Ok(out)
 }
 
-fn payload(b: &[u8], pos: &mut usize) -> Vec<u64> {
-    let (mut n, mut out) = (uint(b, pos), Vec::new());
+fn payload(b: &[u8], pos: &mut usize) -> May<Vec<u64>> {
+    let (mut n, mut out) = (uint(b, pos)?, Vec::new());
     while n > 0 {
-        out.push(byte(b, pos) as u64);
+        out.push(byte(b, pos)? as u64);
         n -= 1;
     }
-    out
+    Ok(out)
 }
 
 /// How many names there are.
-fn texts(b: &[u8], pos: &mut usize) -> u64 {
-    let count = uint(b, pos);
+fn texts(b: &[u8], pos: &mut usize) -> May<u64> {
+    let count = uint(b, pos)?;
     let mut n = count;
     while n > 0 {
-        text(b, pos);
+        text(b, pos)?;
         n -= 1;
     }
-    count
+    Ok(count)
 }
 
 fn is(x: &[u8], y: &[u8]) -> bool {
@@ -172,291 +173,291 @@ fn label(known: &Names, name: &[u8]) -> u64 {
     }
 }
 
-fn extension(b: &[u8], pos: &mut usize) -> u64 {
-    let name = text(b, pos);
-    if is(&name, &[110, 97, 116]) {
+fn extension(b: &[u8], pos: &mut usize) -> May<u64> {
+    let name = text(b, pos)?;
+    Ok(if is(&name, &[110, 97, 116]) {
         0
     } else if is(&name, &[99, 104, 97, 114]) {
         1
     } else {
-        want(is(&name, &[115, 116, 114, 105, 110, 103]), NO_FRAME);
+        want(is(&name, &[115, 116, 114, 105, 110, 103]), NO_FRAME)?;
         2
-    }
+    })
 }
 
 #[inline(always)]
-fn told_name(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> u64 {
-    let place = uint(b, pos) as usize;
+fn told_name(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> May<u64> {
+    let place = uint(b, pos)? as usize;
     if place == told.names.len() {
-        told.names.push(label(known, &text(b, pos)));
+        told.names.push(label(known, &text(b, pos)?));
     }
-    want(place < told.names.len(), NO_FRAME);
-    told.names[place]
+    want(place < told.names.len(), NO_FRAME)?;
+    Ok(told.names[place])
 }
 
-fn level(b: &[u8], pos: &mut usize) -> Vec<u64> {
+fn level(b: &[u8], pos: &mut usize) -> May<Vec<u64>> {
     let mut out = Vec::new();
-    out.push(uint(b, pos));
-    let pairs = uint(b, pos);
+    out.push(uint(b, pos)?);
+    let pairs = uint(b, pos)?;
     uints(b, pos, out, 2 * pairs)
 }
 
-fn told_level(b: &[u8], pos: &mut usize, told: &mut Told) -> u64 {
-    let place = uint(b, pos);
+fn told_level(b: &[u8], pos: &mut usize, told: &mut Told) -> May<u64> {
+    let place = uint(b, pos)?;
     if place as usize == told.levels.len() {
-        told.levels.push(level(b, pos));
+        told.levels.push(level(b, pos)?);
     }
-    want((place as usize) < told.levels.len(), NO_FRAME);
-    place
+    want((place as usize) < told.levels.len(), NO_FRAME)?;
+    Ok(place)
 }
 
-fn told_levels(b: &[u8], pos: &mut usize, told: &mut Told, mut n: u64) -> Vec<u64> {
+fn told_levels(b: &[u8], pos: &mut usize, told: &mut Told, mut n: u64) -> May<Vec<u64>> {
     let mut out = Vec::new();
     while n > 0 {
-        out.push(told_level(b, pos, told));
+        out.push(told_level(b, pos, told)?);
         n -= 1;
     }
-    out
+    Ok(out)
 }
 
 /// Label, child, label, child…
-fn labeled(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> Vec<u64> {
-    let (mut n, mut out) = (uint(b, pos), Vec::new());
+fn labeled(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> May<Vec<u64>> {
+    let (mut n, mut out) = (uint(b, pos)?, Vec::new());
     while n > 0 {
-        out.push(told_name(known, b, pos, told));
-        out.push(uint(b, pos));
+        out.push(told_name(known, b, pos, told)?);
+        out.push(uint(b, pos)?);
         n -= 1;
     }
-    out
+    Ok(out)
 }
 
 /// A node with up to three numbers.
 #[inline(always)]
-fn short(b: &[u8], pos: &mut usize, tag: u8, n: u8) -> Node {
-    let x = if n > 0 { uint(b, pos) } else { 0 };
-    let y = if n > 1 { uint(b, pos) } else { 0 };
-    let z = if n > 2 { uint(b, pos) } else { 0 };
-    Node {
+fn short(b: &[u8], pos: &mut usize, tag: u8, n: u8) -> May<Node> {
+    let x = if n > 0 { uint(b, pos)? } else { 0 };
+    let y = if n > 1 { uint(b, pos)? } else { 0 };
+    let z = if n > 2 { uint(b, pos)? } else { 0 };
+    Ok(Node {
         tag,
         a: x,
         b: y,
         c: z,
         xs: Vec::new(),
-    }
+    })
 }
 
 #[inline(always)]
-fn binder(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told, tag: u8, n: u8) -> Node {
-    told_name(known, b, pos, told);
+fn binder(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told, tag: u8, n: u8) -> May<Node> {
+    told_name(known, b, pos, told)?;
     short(b, pos, tag, n)
 }
 
 #[inline(always)]
 #[expect(unused_variables)]
-fn reference(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told, tag: u8, n: u8) -> Node {
-    let mut it = short(b, pos, tag, n);
-    let count = uint(b, pos);
-    it.xs = told_levels(b, pos, told, count);
-    it
+fn reference(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told, tag: u8, n: u8) -> May<Node> {
+    let mut it = short(b, pos, tag, n)?;
+    let count = uint(b, pos)?;
+    it.xs = told_levels(b, pos, told, count)?;
+    Ok(it)
 }
 
 #[inline(always)]
-fn one_node(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> Node {
-    let tag = byte(b, pos);
-    match tag {
-        16 | 17 | 18 | 19 | 23 | 24 | 26 => short(b, pos, tag, 0),
-        0 | 25 | 36 | 37 | 49 => short(b, pos, tag, 1),
-        3 | 7 | 20 | 21 | 22 | 30 | 32 => short(b, pos, tag, 2),
-        35 => short(b, pos, tag, 3),
-        6 | 27 | 28 | 29 | 31 | 33 => binder(known, b, pos, told, tag, 1),
-        5 => binder(known, b, pos, told, tag, 2),
-        2 => binder(known, b, pos, told, tag, 3),
-        1 | 15 => reference(known, b, pos, told, tag, 1),
-        11 | 13 | 14 => reference(known, b, pos, told, tag, 2),
+fn one_node(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> May<Node> {
+    let tag = byte(b, pos)?;
+    Ok(match tag {
+        16 | 17 | 18 | 19 | 23 | 24 | 26 => short(b, pos, tag, 0)?,
+        0 | 25 | 36 | 37 | 49 => short(b, pos, tag, 1)?,
+        3 | 7 | 20 | 21 | 22 | 30 | 32 => short(b, pos, tag, 2)?,
+        35 => short(b, pos, tag, 3)?,
+        6 | 27 | 28 | 29 | 31 | 33 => binder(known, b, pos, told, tag, 1)?,
+        5 => binder(known, b, pos, told, tag, 2)?,
+        2 => binder(known, b, pos, told, tag, 3)?,
+        1 | 15 => reference(known, b, pos, told, tag, 1)?,
+        11 | 13 | 14 => reference(known, b, pos, told, tag, 2)?,
         4 => Node {
             tag,
             a: 0,
             b: 0,
             c: 0,
-            xs: told_levels(b, pos, told, 1),
+            xs: told_levels(b, pos, told, 1)?,
         },
         8 | 9 => Node {
             tag,
             a: 0,
             b: 0,
             c: 0,
-            xs: labeled(known, b, pos, told),
+            xs: labeled(known, b, pos, told)?,
         },
         10 => Node {
             tag,
-            a: uint(b, pos),
-            b: told_name(known, b, pos, told),
+            a: uint(b, pos)?,
+            b: told_name(known, b, pos, told)?,
             c: 0,
             xs: Vec::new(),
         },
         12 => Node {
             tag,
-            a: uint(b, pos),
-            b: uint(b, pos),
+            a: uint(b, pos)?,
+            b: uint(b, pos)?,
             c: 0,
-            xs: list(b, pos),
+            xs: list(b, pos)?,
         },
         39 | 40 | 43 => Node {
             tag,
             a: 0,
             b: 0,
             c: 0,
-            xs: uints(b, pos, Vec::new(), 4),
+            xs: uints(b, pos, Vec::new(), 4)?,
         },
         34 | 38 | 41 | 42 | 44 | 45 | 46 | 47 | 50 => Node {
             tag,
             a: 0,
             b: 0,
             c: 0,
-            xs: list(b, pos),
+            xs: list(b, pos)?,
         },
         48 => Node {
             tag,
-            a: extension(b, pos),
+            a: extension(b, pos)?,
             b: 0,
             c: 0,
-            xs: payload(b, pos),
+            xs: payload(b, pos)?,
         },
         _ => no!(NO_FRAME),
-    }
+    })
 }
 
-fn all_nodes(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> Vec<Node> {
-    let mut n = uint(b, pos);
-    want(n <= b.len() as u64, NO_FRAME);
+fn all_nodes(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> May<Vec<Node>> {
+    let mut n = uint(b, pos)?;
+    want(n <= b.len() as u64, NO_FRAME)?;
     let mut out = Vec::with_capacity(n as usize);
     while n > 0 {
-        out.push(one_node(known, b, pos, told));
+        out.push(one_node(known, b, pos, told)?);
         n -= 1;
     }
-    out
+    Ok(out)
 }
 
-fn tele(known: &Names, b: &[u8], pos: &mut usize) -> Tele {
-    let (mut n, mut names, mut roots) = (uint(b, pos), Vec::new(), Vec::new());
+fn tele(known: &Names, b: &[u8], pos: &mut usize) -> May<Tele> {
+    let (mut n, mut names, mut roots) = (uint(b, pos)?, Vec::new(), Vec::new());
     while n > 0 {
-        names.push(label(known, &text(b, pos)));
-        roots.push(uint(b, pos));
+        names.push(label(known, &text(b, pos)?));
+        roots.push(uint(b, pos)?);
         n -= 1;
     }
-    Tele { names, roots }
+    Ok(Tele { names, roots })
 }
 
-fn teles(known: &Names, b: &[u8], pos: &mut usize) -> Vec<Tele> {
-    let (mut n, mut out) = (uint(b, pos), Vec::new());
+fn teles(known: &Names, b: &[u8], pos: &mut usize) -> May<Vec<Tele>> {
+    let (mut n, mut out) = (uint(b, pos)?, Vec::new());
     while n > 0 {
-        out.push(tele(known, b, pos));
+        out.push(tele(known, b, pos)?);
         n -= 1;
     }
-    out
+    Ok(out)
 }
 
-fn field(known: &Names, b: &[u8], pos: &mut usize) -> Field {
-    let kind = byte(b, pos);
-    text(b, pos);
+fn field(known: &Names, b: &[u8], pos: &mut usize) -> May<Field> {
+    let kind = byte(b, pos)?;
+    text(b, pos)?;
     if kind == 0 {
-        return Field {
+        return Ok(Field {
             recursive: false,
             domains: Vec::new(),
-            sort: uint(b, pos),
+            sort: uint(b, pos)?,
             indices: Vec::new(),
-        };
+        });
     }
-    want(kind == 1, NO_FRAME);
-    Field {
+    want(kind == 1, NO_FRAME)?;
+    Ok(Field {
         recursive: true,
-        domains: tele(known, b, pos).roots,
-        sort: uint(b, pos),
-        indices: list(b, pos),
-    }
+        domains: tele(known, b, pos)?.roots,
+        sort: uint(b, pos)?,
+        indices: list(b, pos)?,
+    })
 }
 
-fn all_fields(known: &Names, b: &[u8], pos: &mut usize) -> Vec<Field> {
-    let (mut n, mut out) = (uint(b, pos), Vec::new());
+fn all_fields(known: &Names, b: &[u8], pos: &mut usize) -> May<Vec<Field>> {
+    let (mut n, mut out) = (uint(b, pos)?, Vec::new());
     while n > 0 {
-        out.push(field(known, b, pos));
+        out.push(field(known, b, pos)?);
         n -= 1;
     }
-    out
+    Ok(out)
 }
 
-fn con(known: &Names, b: &[u8], pos: &mut usize) -> Con {
-    Con {
-        fields: all_fields(known, b, pos),
-        sort: uint(b, pos),
-        indices: list(b, pos),
-        dims: texts(b, pos),
-        boundary: list(b, pos),
-    }
+fn con(known: &Names, b: &[u8], pos: &mut usize) -> May<Con> {
+    Ok(Con {
+        fields: all_fields(known, b, pos)?,
+        sort: uint(b, pos)?,
+        indices: list(b, pos)?,
+        dims: texts(b, pos)?,
+        boundary: list(b, pos)?,
+    })
 }
 
-fn all_cons(known: &Names, b: &[u8], pos: &mut usize) -> Vec<Con> {
-    let (mut n, mut out) = (uint(b, pos), Vec::new());
+fn all_cons(known: &Names, b: &[u8], pos: &mut usize) -> May<Vec<Con>> {
+    let (mut n, mut out) = (uint(b, pos)?, Vec::new());
     while n > 0 {
-        out.push(con(known, b, pos));
+        out.push(con(known, b, pos)?);
         n -= 1;
     }
-    out
+    Ok(out)
 }
 
-fn definition(b: &[u8], pos: &mut usize) -> Body {
+fn definition(b: &[u8], pos: &mut usize) -> May<Body> {
     let rank = *pos;
-    skip_uint(b, pos);
-    let (kind, ty) = (byte(b, pos), uint(b, pos));
-    Body::Def(rank, kind, ty, if kind == 0 { uint(b, pos) } else { 0 })
+    skip_uint(b, pos)?;
+    let (kind, ty) = (byte(b, pos)?, uint(b, pos)?);
+    Ok(Body::Def(rank, kind, ty, if kind == 0 { uint(b, pos)? } else { 0 }))
 }
 
-fn item(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told, trusted: bool, tag: u8) -> Part {
-    let (id, nodes) = (uint(b, pos), all_nodes(known, b, pos, told));
+fn item(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told, trusted: bool, tag: u8) -> May<Part> {
+    let (id, nodes) = (uint(b, pos)?, all_nodes(known, b, pos, told)?);
     if tag == 4 {
-        return Part {
+        return Ok(Part {
             trusted,
             id,
             nodes,
             arity: 0,
-            body: Body::Gift(uint(b, pos)),
-        };
+            body: Body::Gift(uint(b, pos)?),
+        });
     }
-    let arity = texts(b, pos);
+    let arity = texts(b, pos)?;
     let body = match tag {
-        1 => definition(b, pos),
+        1 => definition(b, pos)?,
         2 => Body::Data(
-            level(b, pos),
-            tele(known, b, pos),
-            teles(known, b, pos),
-            all_cons(known, b, pos),
+            level(b, pos)?,
+            tele(known, b, pos)?,
+            teles(known, b, pos)?,
+            all_cons(known, b, pos)?,
         ),
-        _ => Body::Record(level(b, pos), tele(known, b, pos), tele(known, b, pos)),
+        _ => Body::Record(level(b, pos)?, tele(known, b, pos)?, tele(known, b, pos)?),
     };
-    Part {
+    Ok(Part {
         trusted,
         id,
         nodes,
         arity,
         body,
-    }
+    })
 }
 
-fn judgment(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> Part {
+fn judgment(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> May<Part> {
     let (nodes, first, arity, kind) = (
-        all_nodes(known, b, pos, told),
-        list(b, pos),
-        texts(b, pos),
-        byte(b, pos),
+        all_nodes(known, b, pos, told)?,
+        list(b, pos)?,
+        texts(b, pos)?,
+        byte(b, pos)?,
     );
-    let terms = uints(b, pos, Vec::new(), if kind == 2 { 3 } else { 2 });
-    Part {
+    let terms = uints(b, pos, Vec::new(), if kind == 2 { 3 } else { 2 })?;
+    Ok(Part {
         trusted: false,
         id: 0,
         nodes,
         arity,
         body: Body::Judge(first, kind, terms),
-    }
+    })
 }
 
 fn bare(id: u64, body: Body) -> Part {
@@ -470,22 +471,22 @@ fn bare(id: u64, body: Body) -> Part {
 }
 
 /// The part that begins at `pos`, which is moved past it.
-pub fn part(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> Part {
-    let tag = byte(b, pos);
-    match tag {
-        0 => bare(uint(b, pos), Body::BuiltIn(text(b, pos))),
-        1 | 2 | 3 | 4 => item(known, b, pos, told, false, tag),
-        17 | 18 | 19 | 20 => item(known, b, pos, told, true, tag - 16),
-        5 => judgment(known, b, pos, told),
+pub fn part(known: &Names, b: &[u8], pos: &mut usize, told: &mut Told) -> May<Part> {
+    let tag = byte(b, pos)?;
+    Ok(match tag {
+        0 => bare(uint(b, pos)?, Body::BuiltIn(text(b, pos)?)),
+        1 | 2 | 3 | 4 => item(known, b, pos, told, false, tag)?,
+        17 | 18 | 19 | 20 => item(known, b, pos, told, true, tag - 16)?,
+        5 => judgment(known, b, pos, told)?,
         6 => {
-            let body = Body::BindSort(extension(b, pos));
-            bare(uint(b, pos), body)
+            let body = Body::BindSort(extension(b, pos)?);
+            bare(uint(b, pos)?, body)
         }
         7 => {
-            let body = Body::BindOp(extension(b, pos), uint(b, pos));
-            bare(uint(b, pos), body)
+            let body = Body::BindOp(extension(b, pos)?, uint(b, pos)?);
+            bare(uint(b, pos)?, body)
         }
-        8 => bare(uint(b, pos), Body::NoGift),
+        8 => bare(uint(b, pos)?, Body::NoGift),
         _ => no!(NO_FRAME),
-    }
+    })
 }

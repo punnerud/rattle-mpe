@@ -58,25 +58,25 @@ fn at_sight(p: &Place, q: &Place) -> bool {
 
 /// The kids from `i` on; those from `bound` on are under a binder.
 #[inline(always)]
-fn kids(m: &mut M, p: &Place, q: &Place, mut i: usize, bound: usize) -> bool {
+fn kids(m: &mut M, p: &Place, q: &Place, mut i: usize, bound: usize) -> May<bool> {
     while i < len(p.text) {
         let more = if i < bound { 0 } else { 1 };
         let (x, y) = (down(p, i, more), down(q, i, more));
-        if !at_sight(&x, &y) && !knot::twin_nodes(m, &x, &y) {
-            return false;
+        if !at_sight(&x, &y) && !knot::twin_nodes(m, &x, &y)? {
+            return Ok(false);
         }
         i += 1;
     }
-    true
+    Ok(true)
 }
 
 #[inline(always)]
-fn fronts(m: &mut M, p: &Place, q: &Place) -> bool {
+fn fronts(m: &mut M, p: &Place, q: &Place) -> May<bool> {
     if tag(p.text) < LEVELED {
-        return same(kid(p.text, 0), kid(q.text, 0));
+        return Ok(same(kid(p.text, 0), kid(q.text, 0)));
     }
-    let a = level::put_in(m, levels(p.of), kid(p.text, 0));
-    same(a, level::put_in(m, levels(q.of), kid(q.text, 0)))
+    let a = level::put_in(m, levels(p.of), kid(p.text, 0))?;
+    Ok(same(a, level::put_in(m, levels(q.of), kid(q.text, 0))?))
 }
 
 #[inline(always)]
@@ -84,9 +84,9 @@ fn one_former(a: T, b: T) -> bool {
     tag(a) == tag(b) && tag(a) > WCLO && aux(a) == aux(b) && len(a) == len(b)
 }
 
-pub fn nodes(m: &mut M, p: &Place, q: &Place) -> bool {
+pub fn nodes(m: &mut M, p: &Place, q: &Place) -> May<bool> {
     let k = tag(p.text);
-    if !one_former(p.text, q.text) || advice::conv::tired(&mut m.adv) {
+    Ok(if !one_former(p.text, q.text) || advice::conv::tired(&mut m.adv) {
         false
     } else if k >= BINDERS {
         kids(
@@ -101,15 +101,15 @@ pub fn nodes(m: &mut M, p: &Place, q: &Place) -> bool {
             } else {
                 0
             },
-        )
+        )?
     } else if k >= STATIC {
-        fronts(m, p, q) && kids(m, p, q, 1, len(p.text))
+        fronts(m, p, q)? && kids(m, p, q, 1, len(p.text))?
     } else {
-        kids(m, p, q, 0, len(p.text))
-    }
+        kids(m, p, q, 0, len(p.text))?
+    })
 }
 
 #[inline(always)]
-pub fn values(m: &mut M, a: T, b: T) -> bool {
-    advice::conv::may_be_twins(&mut m.adv, a) && knot::twin_nodes(m, &start(a), &start(b))
+pub fn values(m: &mut M, a: T, b: T) -> May<bool> {
+    Ok(advice::conv::may_be_twins(&mut m.adv, a) && knot::twin_nodes(m, &start(a), &start(b))?)
 }

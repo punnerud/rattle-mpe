@@ -7,18 +7,19 @@
 // Clippy's advice here is a slice or a method of std. The proof is written over the vectors and the plain operations.
 #![allow(clippy::len_zero, clippy::ptr_arg)]
 
-pub mod catch;
 mod hint;
 #[allow(unsafe_code)]
 mod life;
 mod pool;
 #[allow(unsafe_code)]
 mod raw;
+mod stop;
 
-pub use hint::{NoRoom, no_room, want_room};
+pub use hint::want_room;
 pub use life::{is_made, join, make_room, new, owns, reset, successor, used};
 pub use pool::Pool;
-pub use raw::{Full, T};
+pub use raw::T;
+pub use stop::{May, Stop};
 
 /// No tree: what a table gives when it has nothing.
 pub const NONE: u8 = 0;
@@ -150,24 +151,24 @@ pub fn word(t: T) -> u64 {
 }
 
 #[inline(always)]
-pub fn mk(h: &mut Heap, tag: u8, aux: u64, kids: &[T]) -> T {
+pub fn mk(h: &mut Heap, tag: u8, aux: u64, kids: &[T]) -> May<T> {
     mk_marked(h, 0, tag, aux, kids)
 }
 
 /// The same with marks of its own (the low 3 bits).
 #[inline(always)]
-pub fn mk_marked(h: &mut Heap, marks: u8, tag: u8, aux: u64, kids: &[T]) -> T {
+pub fn mk_marked(h: &mut Heap, marks: u8, tag: u8, aux: u64, kids: &[T]) -> May<T> {
     if tag == BVAR {
         assert!(kids.len() == 0);
         assert!(aux < 0xffff_ffff);
-        return raw::leaf(tag, OPEN, aux);
+        return Ok(raw::leaf(tag, OPEN, aux));
     }
     let flags = own_flags(marks, tag);
-    if fits(tag, aux, kids.len()) {
+    Ok(if fits(tag, aux, kids.len()) {
         raw::leaf(tag, flags, aux)
     } else {
-        intern(h, flags, tag, aux, kids)
-    }
+        intern(h, flags, tag, aux, kids)?
+    })
 }
 
 #[inline(always)]
@@ -186,32 +187,32 @@ fn fits(tag: u8, aux: u64, kids: usize) -> bool {
 
 /// A copy of the code for each small number of kids, so that it has no loops.
 #[inline(always)]
-fn intern(h: &mut Heap, flags: u8, tag: u8, aux: u64, kids: &[T]) -> T {
-    match kids.len() {
-        1 => sized::<1>(h, flags, tag, aux, kids),
-        2 => sized::<2>(h, flags, tag, aux, kids),
-        3 => sized::<3>(h, flags, tag, aux, kids),
-        4 => sized::<4>(h, flags, tag, aux, kids),
-        5 => sized::<5>(h, flags, tag, aux, kids),
-        6 => sized::<6>(h, flags, tag, aux, kids),
-        7 => sized::<7>(h, flags, tag, aux, kids),
-        8 => sized::<8>(h, flags, tag, aux, kids),
-        _ => sized::<0>(h, flags, tag, aux, kids),
-    }
+fn intern(h: &mut Heap, flags: u8, tag: u8, aux: u64, kids: &[T]) -> May<T> {
+    Ok(match kids.len() {
+        1 => sized::<1>(h, flags, tag, aux, kids)?,
+        2 => sized::<2>(h, flags, tag, aux, kids)?,
+        3 => sized::<3>(h, flags, tag, aux, kids)?,
+        4 => sized::<4>(h, flags, tag, aux, kids)?,
+        5 => sized::<5>(h, flags, tag, aux, kids)?,
+        6 => sized::<6>(h, flags, tag, aux, kids)?,
+        7 => sized::<7>(h, flags, tag, aux, kids)?,
+        8 => sized::<8>(h, flags, tag, aux, kids)?,
+        _ => sized::<0>(h, flags, tag, aux, kids)?,
+    })
 }
 
 #[inline(never)]
-fn sized<const N: usize>(h: &mut Heap, flags: u8, tag: u8, aux: u64, kids: &[T]) -> T {
+fn sized<const N: usize>(h: &mut Heap, flags: u8, tag: u8, aux: u64, kids: &[T]) -> May<T> {
     assert!(N == 0 || kids.len() == N);
-    if h.pooled {
-        by_pool(h, flags, tag, aux, kids)
+    Ok(if h.pooled {
+        by_pool(h, flags, tag, aux, kids)?
     } else {
-        by_link(h, flags, tag, aux, kids)
-    }
+        by_link(h, flags, tag, aux, kids)?
+    })
 }
 
 #[inline(always)]
-fn by_link(h: &mut Heap, flags: u8, tag: u8, aux: u64, kids: &[T]) -> T {
+fn by_link(h: &mut Heap, flags: u8, tag: u8, aux: u64, kids: &[T]) -> May<T> {
     let young = hint::youngest(&h.arena, kids);
     let age = raw::age(&h.arena, young);
     if age != 0 {
@@ -224,28 +225,28 @@ fn by_link(h: &mut Heap, flags: u8, tag: u8, aux: u64, kids: &[T]) -> T {
                 tag,
                 aux,
                 kids,
-            );
+            )?;
             raw::set_link(&mut h.arena, young, t);
-            return t;
+            return Ok(t);
         }
         if is(first, tag, aux, kids) {
-            return first;
+            return Ok(first);
         }
     }
     by_index(h, age, flags, tag, aux, kids)
 }
 
 #[inline(always)]
-fn by_index(h: &mut Heap, age: usize, flags: u8, tag: u8, aux: u64, kids: &[T]) -> T {
+fn by_index(h: &mut Heap, age: usize, flags: u8, tag: u8, aux: u64, kids: &[T]) -> May<T> {
     let key = hint::node_key(age, tag, aux, kids);
     let known = find_node(&h.index, &h.nodes, key, tag, aux, kids);
     if raw::tag(known) != NONE {
-        return known;
+        return Ok(known);
     }
     if h.draft && age == 0 {
-        let shared = in_pool(&mut h.pool, none(), tag, aux, kids);
+        let shared = in_pool(&mut h.pool, none(), tag, aux, kids)?;
         if raw::tag(shared) != NONE {
-            return shared;
+            return Ok(shared);
         }
     }
     let t = build(
@@ -255,29 +256,29 @@ fn by_index(h: &mut Heap, age: usize, flags: u8, tag: u8, aux: u64, kids: &[T]) 
         tag,
         aux,
         kids,
-    );
+    )?;
     h.nodes.push(t);
-    hint::add(&mut h.index, key, h.nodes.len());
-    t
+    hint::add(&mut h.index, key, h.nodes.len())?;
+    Ok(t)
 }
 
 /// If two threads make a node at once, both get the one that was added first.
 #[inline(never)]
-fn by_pool(h: &mut Heap, flags: u8, tag: u8, aux: u64, kids: &[T]) -> T {
-    let known = in_pool(&mut h.pool, none(), tag, aux, kids);
+fn by_pool(h: &mut Heap, flags: u8, tag: u8, aux: u64, kids: &[T]) -> May<T> {
+    let known = in_pool(&mut h.pool, none(), tag, aux, kids)?;
     if raw::tag(known) != NONE {
-        return known;
+        return Ok(known);
     }
-    let t = build(&mut h.arena, false, flags, tag, aux, kids);
-    let first = in_pool(&mut h.pool, t, tag, aux, kids);
+    let t = build(&mut h.arena, false, flags, tag, aux, kids)?;
+    let first = in_pool(&mut h.pool, t, tag, aux, kids)?;
     assert!(raw::tag(first) != NONE);
-    first
+    Ok(first)
 }
 
 #[inline(never)]
-fn in_pool(p: &mut pool::Pool, new: T, tag: u8, aux: u64, kids: &[T]) -> T {
-    let t = pool::share(p, new, tag, aux, kids);
-    if is(t, tag, aux, kids) { t } else { none() }
+fn in_pool(p: &mut pool::Pool, new: T, tag: u8, aux: u64, kids: &[T]) -> May<T> {
+    let t = pool::share(p, new, tag, aux, kids)?;
+    Ok(if is(t, tag, aux, kids) { t } else { none() })
 }
 
 #[inline(always)]
@@ -373,15 +374,15 @@ fn start(flags: u8, tag: u8, aux: u64, kids: &[T]) -> (usize, Sums) {
 }
 
 #[inline(always)]
-fn build(a: &mut raw::Arena, cells: bool, flags: u8, tag: u8, aux: u64, kids: &[T]) -> T {
+fn build(a: &mut raw::Arena, cells: bool, flags: u8, tag: u8, aux: u64, kids: &[T]) -> May<T> {
     let (first, s) = start(flags, tag, aux, kids);
     let s = sum(s, kids, first);
     let weight = hint::weight(tag, s.weight);
-    if s.flags & OPEN == 0 {
-        raw::closed_node(a, tag, s.flags, aux, s.top, weight, kids, cells)
+    Ok(if s.flags & OPEN == 0 {
+        raw::closed_node(a, tag, s.flags, aux, s.top, weight, kids, cells)?
     } else {
-        build_open(a, cells, s.flags, tag, aux, s.top, weight, kids, first)
-    }
+        build_open(a, cells, s.flags, tag, aux, s.top, weight, kids, first)?
+    })
 }
 
 /// A set of indices: all are below `bound`, those below 64 are in `mask`, and the others are in `far` unless `many`.
@@ -403,7 +404,7 @@ fn build_open(
     weight: u8,
     kids: &[T],
     first: usize,
-) -> T {
+) -> May<T> {
     let set = gather(
         Indices {
             bound: 0,
@@ -640,7 +641,7 @@ fn get_row(t: &Rows, kind: u8, cx: T, a: T, b: T, c: T) -> T {
 }
 
 #[inline(never)]
-fn put_row(t: &mut Rows, kind: u8, cx: T, a: T, b: T, c: T, v: T) {
+fn put_row(t: &mut Rows, kind: u8, cx: T, a: T, b: T, c: T, v: T) -> May {
     let key = hint::row_key(kind, cx, a, b, c);
     let n = find_row(t, key, kind, cx, a, b, c);
     let e = Entry {
@@ -653,10 +654,11 @@ fn put_row(t: &mut Rows, kind: u8, cx: T, a: T, b: T, c: T, v: T) {
     };
     if n == 0 {
         t.rows.push(e);
-        hint::add(&mut t.index, key, t.rows.len());
+        hint::add(&mut t.index, key, t.rows.len())?;
     } else {
         t.rows[n - 1] = e;
     }
+    Ok(())
 }
 
 fn empty(t: &mut Rows) {
@@ -677,9 +679,9 @@ pub fn get(t: &Memo, kind: u8, cx: T, a: T, b: T, c: T) -> T {
 
 /// At 2²⁴ rows all are forgotten.
 #[inline(always)]
-pub fn put(t: &mut Memo, kind: u8, cx: T, a: T, b: T, c: T, v: T) {
+pub fn put(t: &mut Memo, kind: u8, cx: T, a: T, b: T, c: T, v: T) -> May {
     if is_brief(kind, b, c) {
-        return put_near(t, cx, a, v);
+        return Ok(put_near(t, cx, a, v));
     }
     if t.table.rows.len() >= 0x100_0000 {
         empty(&mut t.table);
@@ -703,12 +705,13 @@ fn spilt(t: &Memo, kind: u8, cx: T, a: T) -> T {
 }
 
 #[inline(always)]
-pub fn set_cell(t: &mut Memo, kind: u8, cx: T, a: T, v: T) {
+pub fn set_cell(t: &mut Memo, kind: u8, cx: T, a: T, v: T) -> May {
     if raw::serves(&t.cells, cx, a) {
         raw::set_cell(&mut t.cells, kind, cx, a, v)
     } else {
-        put_row(&mut t.spilt, kind, cx, a, none(), none(), v)
+        put_row(&mut t.spilt, kind, cx, a, none(), none(), v)?
     }
+    Ok(())
 }
 
 /// Empties the tables and the cells. Every task begins with it.

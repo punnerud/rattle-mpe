@@ -9,12 +9,12 @@ use crate::prelude::*;
 use store::{get, put};
 
 /// Nothing is assumed.
-pub fn outermost(m: &mut M) -> T {
+pub fn outermost(m: &mut M) -> May<T> {
     mk0(m, HELD, 0)
 }
 
 /// Every symbol is assumed, so that all seals are open.
-pub fn unsealed(m: &mut M) -> T {
+pub fn unsealed(m: &mut M) -> May<T> {
     mk0(m, HELD, 1)
 }
 
@@ -78,67 +78,67 @@ fn is_assumed(mut cx: T, alpha: T) -> bool {
 }
 
 /// Both sides of ∧ and ∨ are read, so that φ is known to be a cofibration.
-fn truth(m: &mut M, cx: T, phi: T) -> bool {
-    let phi = expose(m, phi);
-    match tag(phi) {
+fn truth(m: &mut M, cx: T, phi: T) -> May<bool> {
+    let phi = expose(m, phi)?;
+    Ok(match tag(phi) {
         TOP => true,
         BOT => false,
-        SYM => advice::cof::has(&mut m.adv, cx, aux(phi)),
+        SYM => advice::cof::has(&mut m.adv, cx, aux(phi))?,
         CEQ => same_dim(cx, kid(phi, 0), kid(phi, 1)),
         CAND => {
-            let a = knot::holds(m, cx, kid(phi, 0));
-            let b = knot::holds(m, cx, kid(phi, 1));
+            let a = knot::holds(m, cx, kid(phi, 0))?;
+            let b = knot::holds(m, cx, kid(phi, 1))?;
             a && b
         }
         COR => {
-            let a = knot::holds(m, cx, kid(phi, 0));
-            let b = knot::holds(m, cx, kid(phi, 1));
+            let a = knot::holds(m, cx, kid(phi, 0))?;
+            let b = knot::holds(m, cx, kid(phi, 1))?;
             a || b
         }
         FVAR => {
-            want(tag(kid(phi, 0)) == COFT, EXPECTED_COFIBRATION);
+            want(tag(kid(phi, 0)) == COFT, EXPECTED_COFIBRATION)?;
             is_assumed(cx, phi)
         }
         _ => no!(EXPECTED_COFIBRATION),
-    }
+    })
 }
 
 /// `cx` entails φ. What is no cofibration is refused.
-pub fn holds(m: &mut M, cx: T, phi: T) -> bool {
-    if advice::cof::is_small(&mut m.adv, cx, phi) {
+pub fn holds(m: &mut M, cx: T, phi: T) -> May<bool> {
+    if advice::cof::is_small(&mut m.adv, cx, phi)? {
         return truth(m, cx, phi);
     }
     let known = get(&m.memo, MEMO_HOLDS, cx, phi, none(), none());
     if !is_none(known) {
-        return aux(known) == 1;
+        return Ok(aux(known) == 1);
     }
-    let it = truth(m, cx, phi);
-    let answer = mk0(m, NAT, if it { 1 } else { 0 });
-    put(&mut m.memo, MEMO_HOLDS, cx, phi, none(), none(), answer);
-    it
+    let it = truth(m, cx, phi)?;
+    let answer = mk0(m, NAT, if it { 1 } else { 0 })?;
+    put(&mut m.memo, MEMO_HOLDS, cx, phi, none(), none(), answer)?;
+    Ok(it)
 }
 
-fn with_atom(m: &mut M, cx: T, atom: T) -> T {
+fn with_atom(m: &mut M, cx: T, atom: T) -> May<T> {
     let before = if tag(cx) == CAND {
         kid(cx, 0)
     } else {
-        mk0(m, TOP, 0)
+        mk0(m, TOP, 0)?
     };
-    let atoms = mk2(m, CAND, 0, before, atom);
+    let atoms = mk2(m, CAND, 0, before, atom)?;
     mk2(m, CAND, 0, atoms, held(cx))
 }
 
-fn with_symbols(m: &mut M, cx: T, set: u64) -> T {
-    let set = mk0(m, HELD, set);
-    if tag(cx) == CAND {
-        mk2(m, CAND, 0, kid(cx, 0), set)
+fn with_symbols(m: &mut M, cx: T, set: u64) -> May<T> {
+    let set = mk0(m, HELD, set)?;
+    Ok(if tag(cx) == CAND {
+        mk2(m, CAND, 0, kid(cx, 0), set)?
     } else {
         set
-    }
+    })
 }
 
 /// The clauses of `r = s`: one or none.
-pub fn equate(m: &mut M, cx: T, r: T, s: T) -> T {
+pub fn equate(m: &mut M, cx: T, r: T, s: T) -> May<T> {
     let r = class_of(cx, r);
     let s = class_of(cx, s);
     if same(r, s) {
@@ -152,98 +152,99 @@ pub fn equate(m: &mut M, cx: T, r: T, s: T) -> T {
     if tag(from) == I1 && tag(to) == I0 {
         return mk0(m, LIST, 0);
     }
-    let atom = mk2(m, CEQ, 0, from, to);
-    let inner = with_atom(m, cx, atom);
+    let atom = mk2(m, CEQ, 0, from, to)?;
+    let inner = with_atom(m, cx, atom)?;
     mk1(m, LIST, 0, inner)
 }
 
 /// Appends the clauses of a LIST that are not there yet.
-fn add_new(m: &mut M, out: &mut Vec<T>, more: T) {
+fn add_new(m: &mut M, out: &mut Vec<T>, more: T) -> May {
     let before = out.len();
     let mut k = 0;
     while k < len(more) {
-        let at = advice::cof::place(&mut m.adv, out, before, kid(more, k));
+        let at = advice::cof::place(&mut m.adv, out, before, kid(more, k))?;
         if at >= out.len() || !same(out[at], kid(more, k)) {
             out.push(kid(more, k));
         }
         k += 1;
     }
+    Ok(())
 }
 
-fn of_both(m: &mut M, cx: T, phi: T, psi: T) -> T {
-    let first = knot::clauses(m, cx, phi);
+fn of_both(m: &mut M, cx: T, phi: T, psi: T) -> May<T> {
+    let first = knot::clauses(m, cx, phi)?;
     let mut out = buffer(m);
     let mut k = 0;
     while k < len(first) {
-        let more = knot::clauses(m, kid(first, k), psi);
-        add_new(m, &mut out, more);
+        let more = knot::clauses(m, kid(first, k), psi)?;
+        add_new(m, &mut out, more)?;
         k += 1;
     }
     finish(m, LIST, 0, out)
 }
 
-fn of_either(m: &mut M, cx: T, phi: T, psi: T) -> T {
-    let first = knot::clauses(m, cx, phi);
-    let second = knot::clauses(m, cx, psi);
+fn of_either(m: &mut M, cx: T, phi: T, psi: T) -> May<T> {
+    let first = knot::clauses(m, cx, phi)?;
+    let second = knot::clauses(m, cx, psi)?;
     let mut out = buffer(m);
-    add_new(m, &mut out, first);
-    add_new(m, &mut out, second);
+    add_new(m, &mut out, first)?;
+    add_new(m, &mut out, second)?;
     finish(m, LIST, 0, out)
 }
 
-fn split(m: &mut M, cx: T, phi: T) -> T {
-    let set = advice::cof::assume(&mut m.adv, cx, phi);
+fn split(m: &mut M, cx: T, phi: T) -> May<T> {
+    let set = advice::cof::assume(&mut m.adv, cx, phi)?;
     if set != 0 {
-        let inner = with_symbols(m, cx, set);
+        let inner = with_symbols(m, cx, set)?;
         return mk1(m, LIST, 0, inner);
     }
-    let phi = expose(m, phi);
-    if holds(m, cx, phi) {
+    let phi = expose(m, phi)?;
+    if holds(m, cx, phi)? {
         return mk1(m, LIST, 0, cx);
     }
-    match tag(phi) {
-        BOT => mk0(m, LIST, 0),
-        CEQ => equate(m, cx, kid(phi, 0), kid(phi, 1)),
-        COR => of_either(m, cx, kid(phi, 0), kid(phi, 1)),
+    Ok(match tag(phi) {
+        BOT => mk0(m, LIST, 0)?,
+        CEQ => equate(m, cx, kid(phi, 0), kid(phi, 1))?,
+        COR => of_either(m, cx, kid(phi, 0), kid(phi, 1))?,
         CAND => {
             if advice::cof::right_first(phi) {
-                of_both(m, cx, kid(phi, 1), kid(phi, 0))
+                of_both(m, cx, kid(phi, 1), kid(phi, 0))?
             } else {
-                of_both(m, cx, kid(phi, 0), kid(phi, 1))
+                of_both(m, cx, kid(phi, 0), kid(phi, 1))?
             }
         }
         _ => {
-            let inner = with_atom(m, cx, phi);
-            mk1(m, LIST, 0, inner)
+            let inner = with_atom(m, cx, phi)?;
+            mk1(m, LIST, 0, inner)?
         }
-    }
+    })
 }
 
 /// A LIST of consistent contexts that each entail `cx` and φ, and that together cover them.
-pub fn clauses(m: &mut M, cx: T, phi: T) -> T {
+pub fn clauses(m: &mut M, cx: T, phi: T) -> May<T> {
     let known = get(&m.memo, MEMO_CLAUSES, cx, phi, none(), none());
     if !is_none(known) {
-        return known;
+        return Ok(known);
     }
-    let all = split(m, cx, phi);
-    put(&mut m.memo, MEMO_CLAUSES, cx, phi, none(), none(), all);
-    all
+    let all = split(m, cx, phi)?;
+    put(&mut m.memo, MEMO_CLAUSES, cx, phi, none(), none(), all)?;
+    Ok(all)
 }
 
 /// ψ holds wherever `cx` and φ do.
-pub fn entails(m: &mut M, cx: T, phi: T, psi: T) -> bool {
-    let all = clauses(m, cx, phi);
+pub fn entails(m: &mut M, cx: T, phi: T, psi: T) -> May<bool> {
+    let all = clauses(m, cx, phi)?;
     let mut k = 0;
     while k < len(all) {
-        if !holds(m, kid(all, k), psi) {
-            return false;
+        if !holds(m, kid(all, k), psi)? {
+            return Ok(false);
         }
         k += 1;
     }
-    true
+    Ok(true)
 }
 
 /// Each entails the other under `cx`.
-pub fn equivalent(m: &mut M, cx: T, phi: T, psi: T) -> bool {
-    same(phi, psi) || entails(m, cx, phi, psi) && entails(m, cx, psi, phi)
+pub fn equivalent(m: &mut M, cx: T, phi: T, psi: T) -> May<bool> {
+    Ok(same(phi, psi) || entails(m, cx, phi, psi)? && entails(m, cx, psi, phi)?)
 }

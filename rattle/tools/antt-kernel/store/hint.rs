@@ -4,6 +4,7 @@
 //! Safe code of which the proof assumes nothing: whatever it answers is checked, or only costs time.
 
 use super::raw::{self, Arena, T};
+use super::{May, Stop};
 use std::collections::hash_map::{Entry, HashMap};
 use std::hash::{BuildHasher, BuildHasherDefault, Hasher, RandomState};
 
@@ -101,7 +102,7 @@ pub fn find(x: &Index, key: u64, skip: usize) -> usize {
 }
 
 #[inline(always)]
-pub fn add(x: &mut Index, key: u64, n: usize) {
+pub fn add(x: &mut Index, key: u64, n: usize) -> May {
     let k = key as u32 as usize;
     if k > x.more.len() {
         x.more.resize_with(k, Table::default);
@@ -120,9 +121,9 @@ pub fn add(x: &mut Index, key: u64, n: usize) {
             free.insert(n as u32);
             // (the caller's vector is about to double, and a failed allocation would abort)
             if n >= 1 << 16 && n.is_power_of_two() {
-                want_room(128 * n);
+                want_room(128 * n)?;
             }
-            return;
+            return Ok(());
         }
         hash = hash.wrapping_add(1);
     }
@@ -177,14 +178,6 @@ pub fn weight(tag: u8, sum: u64) -> u8 {
     }
 }
 
-/// What the store unwinds with when the process is out of address space.
-pub struct NoRoom;
-
-#[cold]
-pub fn no_room() -> ! {
-    crate::catch::unwind(crate::catch::NO_ROOM)
-}
-
 /// The bytes that `ulimit -v` and `ulimit -d` still allow, if either is set.
 fn room() -> Option<usize> {
     if cfg!(miri) {
@@ -216,10 +209,11 @@ fn room() -> Option<usize> {
 }
 
 #[cold]
-pub fn want_room(bytes: usize) {
+pub fn want_room(bytes: usize) -> May {
     if room().is_some_and(|left| left < bytes) {
-        no_room()
+        return Err(Stop::NoRoom);
     }
+    Ok(())
 }
 
 /// Where to map a heap of at most so many bytes (0: anywhere), and how much of it, the best first.

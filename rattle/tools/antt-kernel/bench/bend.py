@@ -1,7 +1,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
-"""bend.py LIST OUT COUNT: COUNT record files (replay.rs) into OUT, each a file of LIST with one frame of an item
-bent. Seeded, so the same words give the same files. The answers in them are stale: the Rust replay writes its own."""
+"""bend.py LIST OUT COUNT [SEED]: COUNT record files (replay.rs) into OUT, each a file of LIST with one frame of an item
+bent. Seeded (20261230 if not said), so the same words give the same files. The answers in them are stale: the Rust replay writes its own."""
 import pathlib, random, struct, sys
 
 
@@ -57,7 +57,7 @@ def bend(frame, rng):
 names = pathlib.Path(sys.argv[1]).read_text().split()
 out, count = pathlib.Path(sys.argv[2]), int(sys.argv[3])
 out.mkdir(parents=True, exist_ok=True)
-rng, told = random.Random(20261230), []
+rng, told = random.Random(int(sys.argv[4]) if len(sys.argv) > 4 else 20261230), []
 for i in range(count):
     name = names[rng.randrange(len(names))]
     all_records = list(records(pathlib.Path(name).read_bytes()))

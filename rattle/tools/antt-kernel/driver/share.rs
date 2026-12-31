@@ -26,3 +26,9 @@ impl Drop for Share {
         HEAPS.fetch_sub(1, Relaxed);
     }
 }
+
+/// For tests.rs: how many heaps are counted.
+#[cfg(test)]
+pub fn taken() -> usize {
+    HEAPS.load(Relaxed)
+}

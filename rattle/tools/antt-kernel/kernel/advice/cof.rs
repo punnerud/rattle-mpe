@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Proposition symbols and the sets of them that hold (sealed.md). All symbols are true in the model, so none of this is proved.
+use store::May;
 use super::*;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -146,32 +147,48 @@ impl State {
         }
     }
 
-    fn symbol(&mut self, id: u64) -> &Arc<Symbol> {
+    fn symbol(&mut self, id: u64) -> May<&Arc<Symbol>> {
         let shared = || self.symbols.read().unwrap().get(&id).cloned();
-        self.near
-            .entry(id)
-            .or_insert_with(|| shared().unwrap_or_else(|| stop(Stop::No(EXPECTED_COFIBRATION))))
+        if !self.near.contains_key(&id) {
+            let it = shared().ok_or(Stop::No(EXPECTED_COFIBRATION))?;
+            self.near.insert(id, it);
+        }
+        Ok(&self.near[&id])
     }
 
-    fn has(&mut self, set: u64, id: u64) -> bool {
-        if set <= ALL {
-            return set == ALL;
+    fn has_all(&mut self, set: u64, ids: &[u64]) -> May<bool> {
+        for &q in ids.iter() {
+            if !self.has(set, q)? {
+                return Ok(false);
+            }
         }
-        let q = self.symbol(id).number;
-        match &self.sets[set as usize - 2] {
+        Ok(true)
+    }
+
+    fn has(&mut self, set: u64, id: u64) -> May<bool> {
+        if set <= ALL {
+            return Ok(set == ALL);
+        }
+        let q = self.symbol(id)?.number;
+        Ok(match &self.sets[set as usize - 2] {
             set if set.greatest.len() > FEW => in_rows(&set.rows, q),
             set => set.greatest.iter().any(|p| in_rows(&p.below, q)),
-        }
+        })
     }
 }
 
 /// What a symbol's bound entails, if it is a conjunction of symbols.
-pub fn entailed(a: &mut Advice, bound: T) -> Option<Rows> {
-    let ids = conjunction(bound)?;
+pub fn entailed(a: &mut Advice, bound: T) -> May<Option<Rows>> {
+    let Some(ids) = conjunction(bound) else {
+        return Ok(None);
+    };
     a.cof.begin_task();
-    let mut all = Vec::from_iter(ids.iter().map(|&q| a.cof.symbol(q).clone()));
+    let mut all = Vec::new();
+    for &q in ids.iter() {
+        all.push(a.cof.symbol(q)?.clone());
+    }
     keep_greatest(&mut all, &mut a.cof.span);
-    Some(written_out(&all))
+    Ok(Some(written_out(&all)))
 }
 
 /// Declares a symbol, with what its bound entails.
@@ -195,46 +212,55 @@ pub fn is_seal(face: T) -> bool {
 
 /// Whether the seal with this face, a text, is open.
 #[inline]
-pub fn opens(a: &mut Advice, cx: T, face: T) -> bool {
+pub fn opens(a: &mut Advice, cx: T, face: T) -> May<bool> {
     let set = set_of(cx);
-    match tag(face) {
-        SYM => a.cof.has(set, aux(face)),
-        CAND if weight(face) < 8 => opens(a, cx, kid(face, 0)) && opens(a, cx, kid(face, 1)),
-        CAND => a
-            .cof
-            .open
-            .get(&(set, word(face)))
-            .copied()
-            .unwrap_or_else(|| {
-                let it =
-                    conjunction(face).is_some_and(|ids| ids.iter().all(|&q| a.cof.has(set, q)));
+    Ok(match tag(face) {
+        SYM => a.cof.has(set, aux(face))?,
+        CAND if weight(face) < 8 => opens(a, cx, kid(face, 0))? && opens(a, cx, kid(face, 1))?,
+        CAND => match a.cof.open.get(&(set, word(face))).copied() {
+            Some(it) => it,
+            None => {
+                let it = match conjunction(face) {
+                    None => false,
+                    Some(ids) => a.cof.has_all(set, &ids)?,
+                };
                 a.cof.open.insert((set, word(face)), it);
                 it
-            }),
+            }
+        },
         other => other == TOP,
-    }
+    })
 }
 
-pub fn has(a: &mut Advice, cx: T, id: u64) -> bool {
+pub fn has(a: &mut Advice, cx: T, id: u64) -> May<bool> {
     a.cof.has(set_of(cx), id)
 }
 
 /// The set of `cx` with φ's, if φ is a conjunction of some symbols; else 0.
-pub fn assume(a: &mut Advice, cx: T, phi: T) -> u64 {
+pub fn assume(a: &mut Advice, cx: T, phi: T) -> May<u64> {
     if has_atoms(marks(phi)) {
-        return 0;
+        return Ok(0);
     }
-    let Some(mut ids) = conjunction(phi) else {
-        return 0;
+    let Some(ids) = conjunction(phi) else {
+        return Ok(0);
     };
-    tick(a, ids.len() as u64);
+    tick(a, ids.len() as u64)?;
     let (set, s) = (set_of(cx), &mut a.cof);
-    ids.retain(|&q| !s.has(set, q));
+    let mut kept = Vec::new();
+    for &q in ids.iter() {
+        if !s.has(set, q)? {
+            kept.push(q);
+        }
+    }
+    let ids = kept;
     if ids.is_empty() {
-        return set;
+        return Ok(set);
     }
     s.assumed.extend(&ids);
-    let mut greatest = Vec::from_iter(ids.iter().map(|&q| s.symbol(q).clone()));
+    let mut greatest = Vec::new();
+    for &q in ids.iter() {
+        greatest.push(s.symbol(q)?.clone());
+    }
     if set > ALL {
         greatest.extend_from_slice(&s.sets[set as usize - 2].greatest);
     }
@@ -252,8 +278,8 @@ pub fn assume(a: &mut Advice, cx: T, phi: T) -> u64 {
             s.sets.push(Set { greatest, rows });
             s.sets.len() as u64 + 1
         });
-    tick(a, 8 * work);
-    name
+    tick(a, 8 * work)?;
+    Ok(name)
 }
 
 #[inline(always)]
@@ -263,7 +289,7 @@ pub fn has_atoms(marks: u8) -> bool {
 
 /// Its truth is not worth a row. An atom costs a search of `cx`.
 #[inline(always)]
-pub fn is_small(a: &mut Advice, cx: T, phi: T) -> bool {
+pub fn is_small(a: &mut Advice, cx: T, phi: T) -> May<bool> {
     let atoms =
         || std::iter::successors(Some(cx), |&c| (tag(c) == CAND).then(|| kid(c, 0))).count() as u64;
     tick(
@@ -273,8 +299,8 @@ pub fn is_small(a: &mut Advice, cx: T, phi: T) -> bool {
         } else {
             1
         },
-    );
-    weight(phi) < 16 && !is_closure(phi)
+    )?;
+    Ok(weight(phi) < 16 && !is_closure(phi))
 }
 
 /// In the order 0, 1, then the variables by name.
@@ -290,14 +316,14 @@ pub fn right_first(phi: T) -> bool {
 }
 
 /// Where the clause stands among the first `before`, or a place past the end. Long lists are searched at their two ends.
-pub fn place(a: &mut Advice, all: &[T], before: usize, clause: T) -> usize {
-    tick(a, 1);
+pub fn place(a: &mut Advice, all: &[T], before: usize, clause: T) -> May<usize> {
+    tick(a, 1)?;
     if all.len() > 1 << 20 {
-        stop(Stop::Limit(5))
+        return Err(Stop::Limit(5))
     }
     let front = before.min(64);
-    (0..front)
+    Ok((0..front)
         .chain(front.max(before.saturating_sub(64))..before)
         .find(|&k| same(all[k], clause))
-        .unwrap_or(all.len())
+        .unwrap_or(all.len()))
 }

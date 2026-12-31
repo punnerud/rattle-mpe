@@ -3,7 +3,7 @@
 
 //! The grammar of raw terms (raw-terms.md), after antt-judge's load.rs. It can only refuse: no yes rests on it. census.rs reads `Items`.
 use kernel::advice::door::Board;
-use kernel::advice::{Stop, stop};
+use kernel::advice::Stop;
 use kernel::tag::*;
 use kernel::wire::{Body, Con, Node, Part, Tele};
 use std::cell::Cell;
@@ -15,10 +15,10 @@ use std::sync::atomic::{
 };
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub type Res<X = ()> = Result<X, u8>;
+pub use store::May as Res;
 
 pub fn want(ok: bool, kind: u8) -> Res {
-    ok.then_some(()).ok_or(kind)
+    ok.then_some(()).ok_or(Stop::No(kind))
 }
 
 /// A value for each definition, data declaration and record, for all hands. Few values differ, so each is kept once.
@@ -272,8 +272,8 @@ struct Far {
     unasked: usize,
 }
 
-fn reserved<E>(it: Result<(), E>) {
-    it.unwrap_or_else(|_| store::no_room())
+fn reserved<E>(it: Result<(), E>) -> Res {
+    it.map_err(|_| Stop::NoRoom)
 }
 
 /// The roots of a declaration. Those of other parts are closed.
@@ -296,10 +296,10 @@ fn open_roots(body: &Body) -> Vec<u64> {
 
 impl Far {
     /// It points the steps at the nodes of `same`.
-    fn new(infos: &[Info], mut steps: &mut [Step], merged: bool, room: u64, body: &Body) -> Far {
+    fn new(infos: &[Info], mut steps: &mut [Step], merged: bool, room: u64, body: &Body) -> Res<Far> {
         let (mut same, mut uses) = (Vec::<u32>::new(), vec![0u8; infos.len()]);
         let (mut seen, mut start) = (HashMap::new(), 0);
-        reserved(seen.try_reserve(infos.iter().filter(|it| it.far && merged).count()));
+        reserved(seen.try_reserve(infos.iter().filter(|it| it.far && merged).count()))?;
         for it in infos {
             let its = (steps.split_off_mut(..(it.steps - start) as usize)).expect("its steps");
             start = it.steps;
@@ -325,7 +325,7 @@ impl Far {
         {
             uses[*k as usize] = u8::MAX;
         }
-        Far {
+        Ok(Far {
             lists: vec![[0; 4]],
             same,
             merged,
@@ -333,14 +333,15 @@ impl Far {
             first: vec![0; infos.len()],
             room,
             ..Far::default()
-        }
+        })
     }
 
     /// Four quarters make a step. antt-judge counts a step for an argument; here its two children cost a quarter each, and testing one at most two.
-    fn count(&mut self, left: &Cell<u64>, quarters: usize) {
+    fn count(&mut self, left: &Cell<u64>, quarters: usize) -> Res {
         self.quarters += quarters as u64;
-        charge(left, self.quarters / 4);
+        charge(left, self.quarters / 4)?;
         self.quarters %= 4;
+        Ok(())
     }
 
     /// The free far variables of node `k`, unless it is crowded. It makes the sets up to that node.
@@ -350,7 +351,7 @@ impl Far {
         steps: &[Step],
         left: &Cell<u64>,
         k: usize,
-    ) -> Option<&[u32]> {
+    ) -> Res<Option<&[u32]>> {
         let mut set = Vec::<u32>::new();
         for at in self.sets.len()..=k {
             let start = at.checked_sub(1).map_or(0, |before| infos[before].steps);
@@ -379,7 +380,7 @@ impl Far {
                         set.extend(its.expect("kept for its last use"));
                     }
                 }
-                self.count(left, set.len() / 32);
+                self.count(left, set.len() / 32)?;
                 // (this sort is linear on two sorted runs)
                 set.sort_by(|a, b| b.cmp(a));
                 set.dedup_by(|it, kept| {
@@ -400,15 +401,15 @@ impl Far {
                 }
             }
             let room = self.room.checked_sub(set.len() as u64);
-            self.room = room.unwrap_or_else(|| stop(Stop::Limit(0)));
+            self.room = room.ok_or(Stop::Limit(0))?;
             self.unasked += set.len();
             if self.unasked > 1 << 20 {
-                store::want_room(1 << 25);
+                store::want_room(1 << 25)?;
                 self.unasked = 0;
             }
             self.sets.push(Some(set.drain(..).collect()));
         }
-        self.sets[k].as_deref().filter(|it| it.len() <= LISTED)
+        Ok(self.sets[k].as_deref().filter(|it| it.len() <= LISTED))
     }
 }
 
@@ -479,12 +480,17 @@ impl Taking<'_> {
 
 impl Info {
     #[inline(always)]
-    fn unless(&mut self, fault: Res, places: u16) -> u16 {
-        let Err(kind) = fault else { return places };
+    fn unless(&mut self, fault: Res, places: u16) -> Res<u16> {
+        let kind = match fault {
+            Ok(()) => return Ok(places),
+            Err(Stop::No(kind)) => kind,
+            // (a limit is no fault of the node)
+            Err(limit) => return Err(limit),
+        };
         self.why = self
             .why
             .max(WHY.iter().position(|&k| k == kind).unwrap_or(0) as u8);
-        0
+        Ok(0)
     }
 }
 
@@ -521,9 +527,10 @@ struct Walk<'a> {
     bytes: u64,
 }
 
-fn charge(left: &Cell<u64>, steps: u64) {
+fn charge(left: &Cell<u64>, steps: u64) -> Res {
     let rest = left.get().checked_sub(steps);
-    left.set(rest.unwrap_or_else(|| stop(Stop::Limit(2))));
+    left.set(rest.ok_or(Stop::Limit(2))?);
+    Ok(())
 }
 
 impl Walk<'_> {
@@ -543,33 +550,33 @@ impl Walk<'_> {
         });
         let takes = match (n.tag, own.unwrap_or(self.items.get(table, n.a))) {
             (4, _) => Ok(1),
-            (_, Item::None) => return Err(NO_FRAME),
+            (_, Item::None) => return Err(Stop::No(NO_FRAME)),
             (1, Item::Def(levels, _)) | (15, Item::Record(levels)) => Ok(*levels),
             (49, Item::Symbol) => Ok(0),
             (11, Item::Data(d)) if n.b < d.sorts as u64 => Ok(d.levels),
-            (11 | 13, _) if own.is_some() => Err(INVALID_SIGNATURE),
+            (11 | 13, _) if own.is_some() => Err(Stop::No(INVALID_SIGNATURE)),
             (13, Item::Data(d)) if n.b < d.sorts as u64 => {
                 it.room = (d.params + d.sorts + d.cons.len()) as u32;
                 Ok(d.levels + 1)
             }
-            (11 | 13, _) => Err(UNKNOWN_DATA),
+            (11 | 13, _) => Err(Stop::No(UNKNOWN_DATA)),
             (_, Item::Data(d)) => match (n.tag, d.cons.get(n.b as usize)) {
-                (_, None) => Err(UNKNOWN_DATA),
+                (_, None) => Err(Stop::No(UNKNOWN_DATA)),
                 (12, Some(&shape)) if shape == (n.xs.len(), false) => return Ok(TERM),
                 (14, Some((_, true))) => Ok(d.levels),
-                _ => Err(CONSTRUCTOR_ARITY),
+                _ => Err(Stop::No(CONSTRUCTOR_ARITY)),
             },
-            _ => Err(EXPECTED_COFIBRATION),
+            _ => Err(Stop::No(EXPECTED_COFIBRATION)),
         };
         let fault = takes.and_then(|takes| {
             want(takes == n.xs.len() as u64, LEVEL_ARITY)?;
             n.xs.iter().try_for_each(|&l| {
                 // (a level is built anew at each use, at some 16 parameters a step)
-                charge(&self.left, self.told[l as usize].len() as u64 / 32);
+                charge(&self.left, self.told[l as usize].len() as u64 / 32)?;
                 level(&self.told[l as usize], self.arity)
             })
         });
-        Ok(it.unless(fault, if n.tag == 49 { PHI | N } else { TERM }))
+        it.unless(fault, if n.tag == 49 { PHI | N } else { TERM })
     }
 
     /// (a copy of the code for each of the commonest tags)
@@ -607,7 +614,7 @@ impl Walk<'_> {
             if c.wrapping_sub(1) < i as u64 {
                 Ok(i - c as usize)
             } else {
-                Err(NO_FRAME)
+                Err(Stop::No(NO_FRAME))
             }
         };
         // (an application is built only where it is more than a part of a spine)
@@ -632,7 +639,7 @@ impl Walk<'_> {
                     n.a.min(1 << 30) as u32 + 1,
                     [if n.a < 64 { 1 << n.a } else { 0 }; 4],
                 );
-                it.unless(want(n.a < 1 << 28, UNBOUND_VARIABLE), TERM | R | PHI)
+                it.unless(want(n.a < 1 << 28, UNBOUND_VARIABLE), TERM | R | PHI)?
             }
             1 | 4 | 11 | 13..=15 | 49 => named,
             48 => it.unless(
@@ -641,7 +648,7 @@ impl Walk<'_> {
                     INVALID_LITERAL,
                 ),
                 TERM,
-            ),
+            )?,
             16 | 19 => D,
             17 | 18 => R | N,
             23 | 24 => PHI | N,
@@ -681,7 +688,7 @@ impl Walk<'_> {
             32 => {
                 // (the loader copies the rows)
                 let rows = nodes[back(n.b)?].xs.len() / 2;
-                charge(&self.left, rows.saturating_sub(SHORT) as u64);
+                charge(&self.left, rows.saturating_sub(SHORT) as u64)?;
                 only(it.has(kid(n.a)?, T) & it.has(kid(n.b)?, FACES), INSIDE)
             }
             10 | 36 | 37 => only(it.has(kid(n.a)?, T), TERM),
@@ -747,9 +754,9 @@ impl Walk<'_> {
     fn root(&mut self, k: u64, place: u16, depth: usize, dims: u64, own: u32) -> Res {
         // (the steps of the root before)
         (self.steps).truncate(self.infos.last().map_or(0, |it| it.steps as usize));
-        charge(&self.left, dims / 4);
+        charge(&self.left, dims / 4)?;
         let (node, mut it) = (
-            self.infos.get(k as usize).ok_or(NO_FRAME)?,
+            self.infos.get(k as usize).ok_or(Stop::No(NO_FRAME))?,
             Taking(Info::default(), &mut self.steps),
         );
         self.plan[k as usize] = planned(node);
@@ -772,7 +779,7 @@ impl Walk<'_> {
         )?;
         want(it.loose as usize <= depth, why(UNBOUND_VARIABLE))?;
         (0..dims).for_each(|_| it.bind(Class::Dim));
-        let mixed = it.mixed || it.not[Class::Term as usize] != 0 || it.far && self.mixed_far();
+        let mixed = it.mixed || it.not[Class::Term as usize] != 0 || it.far && self.mixed_far()?;
         self.mixed_face |= mixed;
         want(!mixed || own > 0 && place == T, why(ILL_SORTED))
     }
@@ -780,19 +787,23 @@ impl Walk<'_> {
     /// Whether a far variable is of another class than its place asks for, down from the last step, which is the root's.
     /// A node's first walk settles the variables that it binds, so under other scopes only its free ones are tested.
     /// A crowded node is walked again under each list of classes. That costs steps, and so does making large sets.
-    fn mixed_far(&mut self) -> bool {
-        self.walk_far(false).unwrap_or_else(|| {
-            self.far = None;
-            self.walk_far(true).expect("merged")
+    fn mixed_far(&mut self) -> Res<bool> {
+        Ok(match self.walk_far(false)? {
+            Some(mixed) => mixed,
+            None => {
+                self.far = None;
+                self.walk_far(true)?.expect("merged")
+            }
         })
     }
 
     /// None: it is to begin again, with equal nodes merged. `merged` counts only when the tables are made.
-    fn walk_far(&mut self, merged: bool) -> Option<bool> {
-        let far = self.far.get_or_insert_with(|| {
+    fn walk_far(&mut self, merged: bool) -> Res<Option<bool>> {
+        if self.far.is_none() {
             let room = self.bytes / 4;
-            Far::new(&self.infos, &mut self.steps, merged, room, &self.p.body)
-        });
+            self.far = Some(Far::new(&self.infos, &mut self.steps, merged, room, &self.p.body)?);
+        }
+        let far = self.far.as_mut().expect("made");
         let (infos, steps) = (&self.infos, &self.steps);
         // for each binder: its class, the number of the list of classes up to it, and how many terms end that list
         let mut scope = Vec::<(Class, u32, u32)>::new();
@@ -806,10 +817,10 @@ impl Walk<'_> {
                 [.., Step::Has(..)] | [.., Step::Bind(_), Step::Bind(_)]
             );
             if repeated && counts {
-                far.count(&self.left, 1);
+                far.count(&self.left, 1)?;
                 let rows = (far.lists.len() + far.again.len()).saturating_sub(steps.len());
                 if rows as u64 > (self.bytes / 32).min(1 << 31) {
-                    stop(Stop::Limit(0))
+                    return Err(Stop::Limit(0));
                 }
             }
             match steps[end - 1] {
@@ -818,7 +829,7 @@ impl Walk<'_> {
                     let (term, list) = (matches!(class, Class::Term), list as usize);
                     if far.lists[list][class as usize] == 0 && !(term && list == 0) {
                         far.lists[list][class as usize] = far.lists.len() as u32;
-                        reserved(far.lists.try_reserve(1));
+                        reserved(far.lists.try_reserve(1))?;
                         far.lists.push([0; 4]);
                     }
                     scope.push((
@@ -841,34 +852,36 @@ impl Walk<'_> {
                     let key = 1 + if kid.loose <= terms { 0 } else { list };
                     if kid.var {
                         if !classes(place)[class(kid.loose - 1)] {
-                            return Some(true);
+                            return Ok(Some(true));
                         }
                     } else if far.first[at] == 0 {
                         far.first[at] = key;
                         work.push((kid.steps as usize, depth, false));
                     } else if far.first[at] != key && !self.p.trusted {
                         // (a part on trust may have no limits)
-                        far.merged.then_some(())?;
-                        let set = far.set(infos, steps, &self.left, at);
+                        if !far.merged {
+                            return Ok(None);
+                        }
+                        let set = far.set(infos, steps, &self.left, at)?;
                         if (set.iter().flat_map(|it| *it)).any(|it| it >> class(it / 16) & 1 == 1) {
-                            return Some(true);
+                            return Ok(Some(true));
                         }
                         let (price, new) = match set.map(<[u32]>::len) {
                             Some(len) => (len / 65, false),
                             // (each walk of its one parent gives it a new list, but may give it terms alone again)
                             None if far.uses[at] == 1 && key != 1 => (0, true),
                             None => {
-                                reserved(far.again.try_reserve(1));
+                                reserved(far.again.try_reserve(1))?;
                                 (2, far.again.insert((k, key)))
                             }
                         };
-                        far.count(&self.left, if repeated { price } else { 0 });
+                        far.count(&self.left, if repeated { price } else { 0 })?;
                         work.extend(new.then_some((kid.steps as usize, depth, true)));
                     }
                 }
             }
         }
-        Some(false)
+        Ok(Some(false))
     }
 
     fn closed(&mut self, roots: &[(u64, u16)]) -> Res {
@@ -930,7 +943,7 @@ fn planned(it: &Info) -> usize {
     }
 }
 
-/// The plan for `load::all`, and a refusal that is to come after those of a declaration's shape. It unwinds at a limit.
+/// The plan for `load::all`, and a refusal that is to come after those of a declaration's shape. A limit is its error.
 pub fn walk(
     items: &Items,
     told: &[Vec<u64>],

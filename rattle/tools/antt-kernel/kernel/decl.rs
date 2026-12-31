@@ -186,23 +186,23 @@ pub fn record_fields(r: T) -> T {
 }
 
 #[inline(always)]
-pub fn has_levels(c: T, n: u64) {
+pub fn has_levels(c: T, n: u64) -> May {
     assert!(!is_none(kid(c, 0)));
     want(len(kid(c, 0)) as u64 == n, LEVEL_ARITY)
 }
 
 /// The type of a DATA, ELIM or PATHCON constant of the declaration, which has its number of levels.
-pub fn constant_type(d: T, c: T) -> T {
+pub fn constant_type(d: T, c: T) -> May<T> {
     let k = (aux(c) % PAIR) as usize;
     if tag(c) == ELIM {
-        has_levels(c, levels(d) + 1);
-        return elim_type(d, k);
+        has_levels(c, levels(d) + 1)?;
+        return Ok(elim_type(d, k));
     }
-    has_levels(c, levels(d));
+    has_levels(c, levels(d))?;
     if tag(c) == DATA {
-        return former_type(d, k);
+        return Ok(former_type(d, k));
     }
     assert!(tag(c) == PATHCON);
-    want(dims(con(d, k)) != 0, CONSTRUCTOR_ARITY);
-    path_type(con(d, k))
+    want(dims(con(d, k)) != 0, CONSTRUCTOR_ARITY)?;
+    Ok(path_type(con(d, k)))
 }

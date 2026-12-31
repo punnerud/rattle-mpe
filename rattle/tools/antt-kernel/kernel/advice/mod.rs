@@ -4,6 +4,7 @@
 //! Strategy, limits and bookkeeping. The proof assumes nothing of what these functions answer, so they are any safe Rust.
 //! They make, keep and hand back no tree, and what one answers depends on its arguments alone, unless it takes `&mut Advice`.
 use crate::prelude::*;
+pub use store::Stop;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -76,14 +77,6 @@ impl<X: Copy> Jotter<X> {
     }
 }
 
-/// What unwinds.
-#[derive(Debug)]
-pub enum Stop {
-    No(u8),
-    /// as wire.md numbers them
-    Limit(u8),
-}
-
 pub const KINDS: &[&str] = &[
     "AnnotationMismatch",
     "BoundaryMismatch",
@@ -123,20 +116,6 @@ pub const KINDS: &[&str] = &[
 /// The mark of a value in which a variable of 𝕀 or 𝔽 occurs.
 pub const ATOMS: u8 = 1;
 
-#[cold]
-pub fn stop(why: Stop) -> ! {
-    use store::catch::{LIMIT, NO, unwind};
-    match why {
-        Stop::No(kind) => unwind(NO + i32::from(kind)),
-        Stop::Limit(kind) => unwind(LIMIT + i32::from(kind)),
-    }
-}
-
-#[cold]
-pub fn refuse(kind: u8) {
-    stop(Stop::No(kind))
-}
-
 pub fn begin_task(a: &mut Advice) {
     (a.spent, a.until) = (0, u64::MAX);
     a.door.begin_task();
@@ -157,10 +136,11 @@ fn stack_address() -> usize {
 }
 
 #[inline(always)]
-pub fn stack(a: &Advice) {
+pub fn stack(a: &Advice) -> May {
     if stack_address() < a.floor {
-        stop(Stop::Limit(1))
+        return Err(Stop::Limit(1))
     }
+    Ok(())
 }
 
 /// For `antt_proved::Kernel::open`, which tries it at 255 to see that this crate has overflow checks.
@@ -171,16 +151,16 @@ pub fn successor(n: u8) -> u8 {
 
 /// Counts work. True if a trial is cut short: evaluation then stops where it stands, and nothing is remembered as final.
 #[inline(always)]
-pub fn tick(a: &mut Advice, work: u64) -> bool {
+pub fn tick(a: &mut Advice, work: u64) -> May<bool> {
     a.spent = a.spent.wrapping_add(work);
     if a.spent > a.most {
-        stop(Stop::Limit(2))
+        return Err(Stop::Limit(2))
     }
-    a.spent > a.until
+    Ok(a.spent > a.until)
 }
 
 /// Counts the work of closing a text over very many variables.
-pub fn wide_closure(a: &mut Advice, t: T) {
+pub fn wide_closure(a: &mut Advice, t: T) -> May {
     tick(
         a,
         if store::listed(t) == 0 {
@@ -189,7 +169,8 @@ pub fn wide_closure(a: &mut Advice, t: T) {
             store::listed(t)
         } as u64
             / 16,
-    );
+    )?;
+    Ok(())
 }
 
 #[inline(always)]

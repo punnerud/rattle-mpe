@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What an answer rests on, and the ranks of definitions.
+use store::May;
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
@@ -142,38 +143,38 @@ pub fn shelf_place(row: T) -> Option<usize> {
 
 /// The entry has a seal that does not hold.
 #[inline(always)]
-pub fn is_shut(a: &mut Advice, cx: T, entry: T) -> bool {
-    !is_none(kid(entry, 2)) && !is_late(entry) && !super::cof::opens(a, cx, kid(entry, 2))
+pub fn is_shut(a: &mut Advice, cx: T, entry: T) -> May<bool> {
+    Ok(!is_none(kid(entry, 2)) && !is_late(entry) && !super::cof::opens(a, cx, kid(entry, 2))?)
 }
 
 /// Whether `globals::body_text` may give a body, with no read of it: false of a shut seal, and of an axiom once it was found one.
 #[inline(always)]
-pub fn may_unfold(a: &mut Advice, g: &G, cx: T, c: T) -> bool {
+pub fn may_unfold(a: &mut Advice, g: &G, cx: T, c: T) -> May<bool> {
     let entry = crate::globals::find(g, DEF, aux(c));
     a.door.note(0, aux(c), INTERFACE);
     let wanting =
         is_none(kid(entry, 1)) && !is_late(entry) && *a.door.seen.at(aux(c) << 2) >> BODY & 1 == 1;
-    !wanting && !is_shut(a, cx, entry)
+    Ok(!wanting && !is_shut(a, cx, entry)?)
 }
 
 #[inline(always)]
-pub fn opens(a: &mut Advice, cx: T, c: T, entry: T) -> bool {
-    if is_shut(a, cx, entry) {
-        return false;
+pub fn opens(a: &mut Advice, cx: T, c: T, entry: T) -> May<bool> {
+    if is_shut(a, cx, entry)? {
+        return Ok(false);
     }
     if shelf_place(entry).is_some() {
         a.door.wanted = Some(aux(c));
-        stop(Stop::Limit(4))
+        return Err(Stop::Limit(4))
     }
     if is_late(entry) && a.code.bets > 0 {
         a.until = 0;
-        return false;
+        return Ok(false);
     }
     a.door.note(0, aux(c), BODY);
     if is_late(entry) {
-        stop(Stop::Limit(4))
+        return Err(Stop::Limit(4))
     }
-    true
+    Ok(true)
 }
 
 /// The names that a session has met. A name keeps its number, so the two functions below are functions of their arguments.

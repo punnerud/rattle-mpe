@@ -12,6 +12,7 @@ use antt_proved_kernel::{level, open_text};
 use antt_proved_store as store;
 use std::collections::HashMap;
 use std::time::Instant;
+use crate::V;
 use store::{T, aux, kid, len, none, tag, word};
 
 struct Dice(u64);
@@ -28,7 +29,7 @@ impl Dice {
 
 fn machine(lasting: bool) -> M {
     // SAFETY: a lasting heap is never reset, and no tree of the other is used after its reset or drop.
-    let (h, memo) = unsafe { store::new(lasting, advice::CELLED, 1 << 36) };
+    let (h, memo) = unsafe { store::new(lasting, advice::CELLED, 1 << 36).v() };
     let mut adv = Advice::default();
     adv.most = u64::MAX;
     adv.until = u64::MAX;
@@ -75,13 +76,13 @@ fn a_level(m: &mut M, d: &mut Dice) -> T {
     while p < 5 {
         if d.below(3) == 0 {
             let off = d.below(4) as u64;
-            kids.push(mk0(m, PARAM, p));
-            kids.push(mk0(m, NAT, off));
+            kids.push(mk0(m, PARAM, p).v());
+            kids.push(mk0(m, NAT, off).v());
             constant = constant.max(off);
         }
         p += 1;
     }
-    node(m, LEVEL, constant, &kids)
+    node(m, LEVEL, constant, &kids).v()
 }
 
 /// A LIST of five levels, to put in for the parameters.
@@ -90,7 +91,7 @@ fn levels(m: &mut M, d: &mut Dice) -> T {
     for _ in 0..5 {
         kids.push(a_level(m, d));
     }
-    node(m, LIST, 0, &kids)
+    node(m, LIST, 0, &kids).v()
 }
 
 /// The nodes come in groups, as the terms of declarations do: most kids are of the same group, so that trees are
@@ -110,53 +111,53 @@ fn recent(all: &Vec<T>, d: &mut Dice) -> T {
 fn terms(m: &mut M, d: &mut Dice, n: usize) -> Vec<T> {
     let mut all = Vec::new();
     for i in 0..8 {
-        all.push(mk0(m, BVAR, i));
+        all.push(mk0(m, BVAR, i).v());
     }
-    all.push(mk0(m, NIL, 0));
+    all.push(mk0(m, NIL, 0).v());
     while all.len() < n {
         let t = match d.below(16) {
-            0 => mk0(m, BVAR, d.below(8) as u64),
-            1 => mk0(m, NAT, d.below(50) as u64),
+            0 => mk0(m, BVAR, d.below(8) as u64).v(),
+            1 => mk0(m, NAT, d.below(50) as u64).v(),
             2 => {
                 let a = recent(&all, d);
-                mk1(m, LAM, 0, a)
+                mk1(m, LAM, 0, a).v()
             }
             3 | 4 => {
                 let (a, b) = (recent(&all, d), recent(&all, d));
-                mk2(m, PI, 0, a, b)
+                mk2(m, PI, 0, a, b).v()
             }
             5 | 6 => {
                 let (f, a) = (recent(&all, d), recent(&all, d));
-                mk2(m, APP, 0, f, a)
+                mk2(m, APP, 0, f, a).v()
             }
             // a redex
             7..=10 => {
                 let (b, a) = (recent(&all, d), recent(&all, d));
-                let f = mk1(m, LAM, 0, b);
-                mk2(m, APP, 0, f, a)
+                let f = mk1(m, LAM, 0, b).v();
+                mk2(m, APP, 0, f, a).v()
             }
             11 => {
                 let (a, b) = (recent(&all, d), recent(&all, d));
-                mk2(m, CONS, 0, a, b)
+                mk2(m, CONS, 0, a, b).v()
             }
             12 => {
                 let (a, b) = (recent(&all, d), recent(&all, d));
-                let pair = mk2(m, CONS, 0, a, b);
-                mk1(m, PROJ, d.below(2) as u64, pair)
+                let pair = mk2(m, CONS, 0, a, b).v();
+                mk1(m, PROJ, d.below(2) as u64, pair).v()
             }
             13 => {
                 let l = a_level(m, d);
-                let ls = mk1(m, LIST, 0, l);
-                mk1(m, UNIV, 0, ls)
+                let ls = mk1(m, LIST, 0, l).v();
+                mk1(m, UNIV, 0, ls).v()
             }
             14 => {
                 let (l, k) = (a_level(m, d), a_level(m, d));
-                let ls = mk2(m, LIST, 0, l, k);
-                mk1(m, DEF, d.below(100) as u64, ls)
+                let ls = mk2(m, LIST, 0, l, k).v();
+                mk1(m, DEF, d.below(100) as u64, ls).v()
             }
             _ => {
                 let (a, b, c) = (recent(&all, d), recent(&all, d), recent(&all, d));
-                mk3(m, APP, 0, a, b, c)
+                mk3(m, APP, 0, a, b, c).v()
             }
         };
         all.push(t);
@@ -169,16 +170,16 @@ fn substitute(m: &mut M, d: &mut Dice, all: &Vec<T>, lv: T, n: usize) -> Vec<T> 
     let mut out = Vec::new();
     for _ in 0..n {
         let t = all[all.len() - 1 - d.below(all.len() / 2)];
-        let mut s = open_text::shift(m, d.below(3));
+        let mut s = open_text::shift(m, d.below(3)).v();
         let many = 1 + d.below(4);
         for _ in 0..many {
             let a = all[d.below(all.len() / 8)];
-            s = open_text::cons(m, a, s);
+            s = open_text::cons(m, a, s).v();
         }
-        let first = open_text::subst(m, lv, t, s);
-        let under = open_text::lifted(m, s);
-        let second = open_text::subst(m, none(), first, under);
-        let third = open_text::up(m, second, 1 + d.below(3));
+        let first = open_text::subst(m, lv, t, s).v();
+        let under = open_text::lifted(m, s).v();
+        let second = open_text::subst(m, none(), first, under).v();
+        let third = open_text::up(m, second, 1 + d.below(3)).v();
         out.push(third);
     }
     out
@@ -187,27 +188,27 @@ fn substitute(m: &mut M, d: &mut Dice, all: &Vec<T>, lv: T, n: usize) -> Vec<T> 
 /// The weak head form of a value, by beta and the projections of a pair; `fuel` bounds the steps.
 fn head(m: &mut M, mut v: T, fuel: &mut u64) -> T {
     loop {
-        v = env::expose(m, v);
+        v = env::expose(m, v).v();
         if *fuel == 0 {
             return v;
         }
         let former = env::former(v);
         if former == APP && len(v) == 2 {
-            let f = env::part(m, v, 0);
+            let f = env::part(m, v, 0).v();
             let f = head(m, f, fuel);
             if env::former(f) == LAM {
                 *fuel = fuel.saturating_sub(1);
-                advice::tick(&mut m.adv, 1);
-                let a = env::part(m, v, 1);
-                v = env::inst(m, f, 0, a);
+                advice::tick(&mut m.adv, 1).v();
+                let a = env::part(m, v, 1).v();
+                v = env::inst(m, f, 0, a).v();
                 continue;
             }
         } else if former == PROJ {
-            let p = env::part(m, v, 0);
+            let p = env::part(m, v, 0).v();
             let p = head(m, p, fuel);
             if env::former(p) == CONS {
                 *fuel = fuel.saturating_sub(1);
-                v = env::part(m, p, aux(v) as usize);
+                v = env::part(m, p, aux(v) as usize).v();
                 continue;
             }
         }
@@ -223,26 +224,26 @@ fn normal(m: &mut M, v: T, depth: u64, fuel: &mut u64) -> T {
         return v;
     }
     if k == LAM || k == PI {
-        let ty = mk0(m, NIL, 0);
-        let x = fvar(m, depth, ty);
-        let body = env::inst(m, v, if k == PI { 1 } else { 0 }, x);
+        let ty = mk0(m, NIL, 0).v();
+        let x = fvar(m, depth, ty).v();
+        let body = env::inst(m, v, if k == PI { 1 } else { 0 }, x).v();
         let body = normal(m, body, depth - 1, fuel);
         if k == LAM {
-            return mk1(m, LAM, 0, body);
+            return mk1(m, LAM, 0, body).v();
         }
-        let dom = env::part(m, v, 0);
+        let dom = env::part(m, v, 0).v();
         let dom = normal(m, dom, depth - 1, fuel);
-        return mk2(m, PI, 0, dom, body);
+        return mk2(m, PI, 0, dom, body).v();
     }
     if k == APP || k == CONS {
         let mut kids = buffer(m);
         let mut i = 0;
         while i < len(env::text(v)) {
-            let a = env::part(m, v, i);
+            let a = env::part(m, v, i).v();
             kids.push(normal(m, a, depth - 1, fuel));
             i += 1;
         }
-        return finish(m, k, 0, kids);
+        return finish(m, k, 0, kids).v();
     }
     v
 }
@@ -250,27 +251,27 @@ fn normal(m: &mut M, v: T, depth: u64, fuel: &mut u64) -> T {
 /// Terms in environments that give each index a value, reduced.
 fn reduce(m: &mut M, d: &mut Dice, all: &Vec<T>, lv: T, n: usize) -> Vec<T> {
     let mut out = Vec::new();
-    let nil = mk0(m, NIL, 0);
+    let nil = mk0(m, NIL, 0).v();
     for _ in 0..n {
         let mut e: Env = env::empty(m, lv);
         for i in 0..8 {
             let x = if d.below(2) == 0 {
-                fvar(m, 1000 + i, nil)
+                fvar(m, 1000 + i, nil).v()
             } else {
                 let t = all[d.below(all.len() / 8)];
                 let mut inner = env::empty(m, lv);
                 for k in 0..8 {
-                    let y = fvar(m, 2000 + k, nil);
+                    let y = fvar(m, 2000 + k, nil).v();
                     env::bind(&mut inner, y);
                 }
-                let value = env::later(m, &inner, t);
+                let value = env::later(m, &inner, t).v();
                 env::leave(m, inner);
                 value
             };
             env::bind(&mut e, x);
         }
         let t = all[all.len() - 1 - d.below(all.len() / 2)];
-        let v = env::later(m, &e, t);
+        let v = env::later(m, &e, t).v();
         env::leave(m, e);
         let mut fuel = 300;
         out.push(normal(m, v, 6, &mut fuel));
@@ -283,23 +284,23 @@ fn compare_levels(m: &mut M, d: &mut Dice, n: usize, seen: &mut u64) -> Vec<T> {
     let mut pool = Vec::new();
     for _ in 0..64 {
         let l = a_level(m, d);
-        let ls = mk1(m, LIST, 0, l);
-        pool.push(mk1(m, UNIV, 0, ls));
+        let ls = mk1(m, LIST, 0, l).v();
+        pool.push(mk1(m, UNIV, 0, ls).v());
     }
     let lv = levels(m, d);
     let mut out = Vec::new();
     for _ in 0..n {
         let (u, v) = (pool[d.below(pool.len())], pool[d.below(pool.len())]);
-        let w = level::max(m, u, v);
+        let w = level::max(m, u, v).v();
         let w = if d.below(8) == 0 {
-            level::succ(m, w)
+            level::succ(m, w).v()
         } else {
             w
         };
-        let put = level::put_in(m, lv, kid(w, 0));
+        let put = level::put_in(m, lv, kid(w, 0)).v();
         let fits = level::fits(u, w) as u64 + 2 * level::equal(kid(u, 0), kid(v, 0)) as u64;
         *seen = fold(*seen, fits);
-        let next = mk1(m, UNIV, 0, put);
+        let next = mk1(m, UNIV, 0, put).v();
         if d.below(16) == 0 && level::fits(next, pool[0]) {
             pool[d.below(64)] = next;
         }

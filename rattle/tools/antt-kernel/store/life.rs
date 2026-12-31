@@ -4,7 +4,7 @@
 //! Making and emptying a heap. Not translated: both leave it with no node, link, cell or row, which meets the invariants
 //! (`heapOk_empty`, `memoOk_empty`). `join` adds the pool's nodes, which only `mk` has built.
 
-use super::{Heap, Memo, NONE, Pool, Rows, T, hint, raw};
+use super::{May, Heap, Memo, NONE, Pool, Rows, T, hint, raw};
 
 /// For `antt_proved::Kernel::open`, which tries it at 255 to see that this crate has overflow checks.
 #[inline(never)]
@@ -18,15 +18,15 @@ pub fn successor(n: u8) -> u8 {
 ///
 /// # Safety
 /// No tree that the heap made may be used after `reset` or the heap's drop.
-pub unsafe fn new(lasting: bool, celled: u128, bytes: usize) -> (Heap, Memo) {
+pub unsafe fn new(lasting: bool, celled: u128, bytes: usize) -> May<(Heap, Memo)> {
     // SAFETY: this function's contract is that of `reserve`.
-    let (arena, cells) = unsafe { raw::reserve(lasting, bytes) };
+    let (arena, cells) = unsafe { raw::reserve(lasting, bytes)? };
     let rows = || Rows {
         index: Default::default(),
         rows: Vec::new(),
     };
     let spare = hint::Spare::new(if lasting { 0 } else { celled });
-    (
+    Ok((
         Heap {
             arena,
             index: Default::default(),
@@ -43,7 +43,7 @@ pub unsafe fn new(lasting: bool, celled: u128, bytes: usize) -> (Heap, Memo) {
             near: super::blank(),
             live: false,
         },
-    )
+    ))
 }
 
 /// A new lasting heap comes to share the pool's nodes. A draft heap adds none, and may be reset: it is for the texts of one part.
@@ -72,7 +72,7 @@ pub fn reset(h: &mut Heap, t: &mut Memo, bytes: usize) {
 }
 
 /// Unwinds now, unless so many more bytes of nodes will fit.
-pub fn make_room(h: &mut Heap, bytes: usize) {
+pub fn make_room(h: &mut Heap, bytes: usize) -> May {
     raw::make_room(&mut h.arena, bytes)
 }
 

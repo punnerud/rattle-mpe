@@ -8,62 +8,66 @@ use crate::scope::*;
 use crate::{cof, decl, level};
 
 /// The text names nothing but the `n` variables in scope.
-fn within(n: usize, t: T) {
+fn within(n: usize, t: T) -> May {
     want(loose(t) <= n, UNBOUND_VARIABLE)
 }
 
 /// The text is a type, which fits in the universe `bound` if that is not none.
-fn fitting(m: &mut M, g: &G, cx: T, s: &mut Scope, n: usize, t: T, bound: T) {
-    within(n, t);
-    let k = kan_type(m, g, cx, s, t, EXPECTED_TYPE);
+fn fitting(m: &mut M, g: &G, cx: T, s: &mut Scope, n: usize, t: T, bound: T) -> May {
+    within(n, t)?;
+    let k = kan_type(m, g, cx, s, t, EXPECTED_TYPE)?;
     if !is_none(bound) {
-        let most = level::normal(m, none(), kid(kid(bound, 0), 0));
-        want(level::at_most(kid(kid(k, 0), 0), most), INVALID_SIGNATURE)
+        let most = level::normal(m, none(), kid(kid(bound, 0), 0))?;
+        want(level::at_most(kid(kid(k, 0), 0), most), INVALID_SIGNATURE)?
     }
+    Ok(())
 }
 
 /// So is each entry, which is then assumed.
-fn telescope(m: &mut M, g: &G, cx: T, s: &mut Scope, n: usize, tele: T, bound: T) {
+fn telescope(m: &mut M, g: &G, cx: T, s: &mut Scope, n: usize, tele: T, bound: T) -> May {
     let mut i = 0;
     while i < len(tele) {
-        fitting(m, g, cx, s, n + i, kid(tele, i), bound);
-        let a = val(m, s, tele, i);
-        assume(m, cx, s, a, a);
+        fitting(m, g, cx, s, n + i, kid(tele, i), bound)?;
+        let a = val(m, s, tele, i)?;
+        assume(m, cx, s, a, a)?;
         i += 1;
     }
+    Ok(())
 }
 
-fn parameters(m: &mut M, g: &G, cx: T, d: T) -> Scope {
+fn parameters(m: &mut M, g: &G, cx: T, d: T) -> May<Scope> {
     let mut s = scope_of(m, none(), none());
-    telescope(m, g, cx, &mut s, 0, kid(d, 2), none());
-    s
+    telescope(m, g, cx, &mut s, 0, kid(d, 2), none())?;
+    Ok(s)
 }
 
-fn sorts(m: &mut M, g: &G, cx: T, d: T) {
+fn sorts(m: &mut M, g: &G, cx: T, d: T) -> May {
     let mut k = 0;
     while k < decl::ns(d) {
-        let mut s = parameters(m, g, cx, d);
-        telescope(m, g, cx, &mut s, decl::np(d), kid(kid(d, 3), k), kid(d, 1));
+        let mut s = parameters(m, g, cx, d)?;
+        telescope(m, g, cx, &mut s, decl::np(d), kid(kid(d, 3), k), kid(d, 1))?;
         end_scope(m, s);
         k += 1;
     }
+    Ok(())
 }
 
 /// Under the parameters, `tele` is a telescope in the declaration's universe, and under it stand indices of the sort `k`.
-fn family(m: &mut M, g: &G, cx: T, d: T, tele: T, k: usize, indices: T) {
-    let mut s = parameters(m, g, cx, d);
-    telescope(m, g, cx, &mut s, decl::np(d), tele, kid(d, 1));
-    let (ty, by) = (tuple_type(m, kid(kid(d, 3), k)), shift(m, len(tele)));
-    let (ty, t) = (knot::subst(m, none(), ty, by), tuple(m, indices));
-    within(decl::np(d) + len(tele), ty);
-    within(decl::np(d) + len(tele), t);
-    let ty = later(m, &s.terms, ty);
-    knot::check(m, g, cx, &mut s, t, ty);
-    end_scope(m, s)
+fn family(m: &mut M, g: &G, cx: T, d: T, tele: T, k: usize, indices: T) -> May {
+    let mut s = parameters(m, g, cx, d)?;
+    telescope(m, g, cx, &mut s, decl::np(d), tele, kid(d, 1))?;
+    let (ty, by) = (tuple_type(m, kid(kid(d, 3), k))?, shift(m, len(tele))?);
+    let (ty, t) = (knot::subst(m, none(), ty, by)?, tuple(m, indices)?);
+    within(decl::np(d) + len(tele), ty)?;
+    within(decl::np(d) + len(tele), t)?;
+    let ty = later(m, &s.terms, ty)?;
+    knot::check(m, g, cx, &mut s, t, ty)?;
+    end_scope(m, s);
+    Ok(())
 }
 
 /// The external fields before field `n`, then `more`.
-fn externals(m: &mut M, c: T, n: usize, more: T) -> T {
+fn externals(m: &mut M, c: T, n: usize, more: T) -> May<T> {
     let mut out = buffer(m);
     let mut j = 0;
     while j < n {
@@ -76,69 +80,73 @@ fn externals(m: &mut M, c: T, n: usize, more: T) -> T {
     finish(m, LIST, 0, out)
 }
 
-fn recursive_fields(m: &mut M, g: &G, cx: T, d: T, c: T) {
+fn recursive_fields(m: &mut M, g: &G, cx: T, d: T, c: T) -> May {
     let mut j = 0;
     while j < decl::nf(c) {
         let f = decl::field(c, j);
         if aux(f) != 0 && !decl::is_simple(f) {
-            let tele = externals(m, c, j, kid(f, 0));
-            family(m, g, cx, d, tele, aux(f) as usize - 1, kid(f, 1));
+            let tele = externals(m, c, j, kid(f, 0))?;
+            family(m, g, cx, d, tele, aux(f) as usize - 1, kid(f, 1))?;
         }
         j += 1;
     }
+    Ok(())
 }
 
-fn constructors(m: &mut M, g: &G, cx: T, d: T) {
+fn constructors(m: &mut M, g: &G, cx: T, d: T) -> May {
     let mut k = 0;
     while k < decl::nc(d) {
         let c = decl::con(d, k);
-        recursive_fields(m, g, cx, d, c);
-        let tele = externals(m, c, decl::nf(c), none());
-        family(m, g, cx, d, tele, decl::sort(c), kid(c, 1));
+        recursive_fields(m, g, cx, d, c)?;
+        let tele = externals(m, c, decl::nf(c), none())?;
+        family(m, g, cx, d, tele, decl::sort(c), kid(c, 1))?;
         k += 1;
     }
+    Ok(())
 }
 
 /// The closed text is a pretype, with the declaration open at this stage.
-fn at_stage(m: &mut M, g: &mut G, d: T, stage: usize, t: T) {
+fn at_stage(m: &mut M, g: &mut G, d: T, stage: usize, t: T) -> May {
     let (draft, was) = (g.draft, g.stage);
     g.draft = d;
     g.stage = stage as u64;
     store::forget(&mut m.memo);
-    let cx = cof::outermost(m);
-    crate::check::is_type(m, g, cx, t);
+    let cx = cof::outermost(m)?;
+    crate::check::is_type(m, g, cx, t)?;
     store::forget(&mut m.memo);
     g.draft = draft;
     g.stage = was;
+    Ok(())
 }
 
 /// Whether any constructor has a face.
-fn faces(m: &mut M, g: &mut G, d: T) -> bool {
+fn faces(m: &mut M, g: &mut G, d: T) -> May<bool> {
     let mut any = false;
     let mut k = 0;
     while k < decl::nc(d) {
         if tag(decl::face(decl::con(d, k))) != BOT {
-            at_stage(m, g, d, k, decl::obligation(decl::con(d, k)));
+            at_stage(m, g, d, k, decl::obligation(decl::con(d, k)))?;
             any = true;
         }
         k += 1;
     }
-    any
+    Ok(any)
 }
 
 /// The row `d`, which does not stand yet, may be admitted.
-pub fn data(m: &mut M, g: &mut G, d: T) {
-    let cx = cof::outermost(m);
-    sorts(m, g, cx, d);
-    constructors(m, g, cx, d);
-    if faces(m, g, d) {
-        at_stage(m, g, d, decl::nc(d) + 1, decl::methods_obligation(d))
+pub fn data(m: &mut M, g: &mut G, d: T) -> May {
+    let cx = cof::outermost(m)?;
+    sorts(m, g, cx, d)?;
+    constructors(m, g, cx, d)?;
+    if faces(m, g, d)? {
+        at_stage(m, g, d, decl::nc(d) + 1, decl::methods_obligation(d))?
     }
+    Ok(())
 }
 
-pub fn record(m: &mut M, g: &G, r: T) {
-    let cx = cof::outermost(m);
-    let mut s = parameters(m, g, cx, r);
+pub fn record(m: &mut M, g: &G, r: T) -> May {
+    let cx = cof::outermost(m)?;
+    let mut s = parameters(m, g, cx, r)?;
     fitting(
         m,
         g,
@@ -147,6 +155,7 @@ pub fn record(m: &mut M, g: &G, r: T) {
         decl::np(r),
         decl::record_fields(r),
         kid(r, 1),
-    );
-    end_scope(m, s)
+    )?;
+    end_scope(m, s);
+    Ok(())
 }

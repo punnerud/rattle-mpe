@@ -3,6 +3,7 @@
 
 //! The strategy of conversion, after antt-judge's conv.rs. Two calls of one definition are first compared by their arguments (an
 //! attempt, whose no is never the answer); else the later definition is unfolded.
+use store::May;
 use super::*;
 use crate::eval::principal_at;
 use store::{Memo, word};
@@ -349,9 +350,9 @@ pub fn leave(ad: &mut Advice) {
     }
 }
 
-pub fn apart(ad: &mut Advice, cx: T, a: T, b: T) -> bool {
+pub fn apart(ad: &mut Advice, cx: T, a: T, b: T) -> May<bool> {
     let flex = ad.conv.top().below.flex;
-    tick(ad, 1) || ad.conv.recall(hash([word(a), word(b), word(cx), 1]), flex)
+    Ok(tick(ad, 1)? || ad.conv.recall(hash([word(a), word(b), word(cx), 1]), flex))
 }
 
 pub fn found_apart(ad: &mut Advice, cx: T, a: T, b: T) {
@@ -400,7 +401,7 @@ pub fn begin(
     b: T,
     p: bool,
     q: bool,
-) -> u8 {
+) -> May<u8> {
     let (work, until) = (ad.spent, ad.until);
     let above = ad.conv.top();
     let chain = if above.phase == Phase::Moved {
@@ -433,25 +434,25 @@ pub fn begin(
         aside: until,
         ..BASE
     };
-    let what = first(ad, &mut it, memo, g, cx, a, b);
+    let what = first(ad, &mut it, memo, g, cx, a, b)?;
     if ad.conv.goals.len() == 1 << 13 {
         // (doubling would leave as much again behind)
         _ = ad.conv.goals.try_reserve(1 << 20);
     }
     ad.conv.goals.push(it);
-    what
+    Ok(what)
 }
 
 #[inline(always)]
-fn first(ad: &mut Advice, it: &mut Goal, memo: &Memo, g: &G, cx: T, a: T, b: T) -> u8 {
-    if tick(ad, 2) || ad.conv.recall(it.key, it.way.flex) {
-        return MOVE_NONE;
+fn first(ad: &mut Advice, it: &mut Goal, memo: &Memo, g: &G, cx: T, a: T, b: T) -> May<u8> {
+    if tick(ad, 2)? || ad.conv.recall(it.key, it.way.flex) {
+        return Ok(MOVE_NONE);
     }
     if it.waits == [false; 2] {
         return at_rest(ad, it, g, a, b);
     }
     if ad.conv.wary && it.way.flex && looks_first(ad, it, a, b) {
-        return MOVE_UNIT;
+        return Ok(MOVE_UNIT);
     }
     let known = |v, waits| {
         if waits {
@@ -462,9 +463,9 @@ fn first(ad: &mut Advice, it: &mut Goal, memo: &Memo, g: &G, cx: T, a: T, b: T) 
     };
     let form = known(a, it.waits[0]);
     if !is_none(form) && same(form, known(b, it.waits[1])) {
-        return compute(ad, it, Phase::Forced, [BY_WHNF; 2], u64::MAX);
+        return Ok(compute(ad, it, Phase::Forced, [BY_WHNF; 2], u64::MAX));
     }
-    waiting(ad, it, g, a, b)
+    Ok(waiting(ad, it, g, a, b))
 }
 
 #[inline(always)]
@@ -511,18 +512,18 @@ fn answered(ad: &mut Advice, memo: &Memo, flex: bool, cx: T, ty: T, a: T, b: T) 
 }
 
 /// Whether the loop tries the head forms of two last fields; if so, `end_link` follows.
-pub fn begin_link(ad: &mut Advice, memo: &Memo, g: &G, cx: T, ty: T, a: T, b: T) -> bool {
+pub fn begin_link(ad: &mut Advice, memo: &Memo, g: &G, cx: T, ty: T, a: T, b: T) -> May<bool> {
     let it = ad.conv.top();
     (it.links, it.last) = (it.links + 1, true);
     let (way, due) = (it.below, it.links >= LONG + STRIDE);
-    if due || same(a, b) || tick(ad, 2) || answered(ad, memo, way.flex, cx, ty, a, b) {
-        return false;
+    if due || same(a, b) || tick(ad, 2)? || answered(ad, memo, way.flex, cx, ty, a, b) {
+        return Ok(false);
     }
     if is_neutral(a) && is_neutral(b) && may_attempt(ad, way, g, a) && alike(ad, g, a, b) {
-        return false;
+        return Ok(false);
     }
     begin_trial(ad, TRIAL);
-    true
+    Ok(true)
 }
 
 /// Whether it goes on with them.
@@ -541,34 +542,34 @@ fn common_start(a: T, b: T) -> u64 {
     items(a).zip(items(b)).take_while(|(x, y)| x == y).count() as u64
 }
 
-fn at_rest(ad: &mut Advice, it: &mut Goal, g: &G, a: T, b: T) -> u8 {
+fn at_rest(ad: &mut Advice, it: &mut Goal, g: &G, a: T, b: T) -> May<u8> {
     (it.phase, it.waits) = (Phase::Last, [false; 2]);
-    if matches!(tag(a), I0..=HELD) || tag(a) == FVAR && matches!(tag(kid(a, 0)), DIMT | COFT) {
+    Ok(if matches!(tag(a), I0..=HELD) || tag(a) == FVAR && matches!(tag(kid(a, 0)), DIMT | COFT) {
         MOVE_ATOMS
     } else if is_neutral(a) && is_neutral(b) {
         if !alike(ad, g, a, b) {
-            return by_type(it, a, b);
+            return Ok(by_type(it, a, b));
         }
         if !ad.conv.wary {
             begin_trial(ad, WARY);
         } else if looks_first(ad, it, a, b) {
-            return MOVE_UNIT;
+            return Ok(MOVE_UNIT);
         }
         it.phase = Phase::Stuck;
         MOVE_SPINES
     } else if is_data(a) && is_data(b) || tag(a) == REC && tag(b) == REC {
         if matches!(tag(a), BIG | STR) && tag(a) == tag(b) {
-            tick(ad, common_start(a, b) / 16);
+            tick(ad, common_start(a, b) / 16)?;
         }
         if it.links >= LONG && are_links(a, b) {
-            return MOVE_LINKS;
+            return Ok(MOVE_LINKS);
         }
         MOVE_FIELDS
     } else if expands(a) || expands(b) {
         MOVE_ETA
     } else {
         MOVE_HEADS
-    }
+    })
 }
 
 /// η on stuck sides. Of a field it is first asked whether its type has one element, which is remembered by the type.
@@ -694,9 +695,9 @@ pub fn how_far(ad: &mut Advice, side: usize) -> u8 {
     }
 }
 
-pub fn descends(ad: &mut Advice, g: &G, v: T) -> bool {
+pub fn descends(ad: &mut Advice, g: &G, v: T) -> May<bool> {
     let floor = ad.conv.top().floor.into();
-    !tick(ad, 1) && callee(v).is_none_or(|d| floor == 0 || ranks_above(ad, g, d, floor))
+    Ok(!tick(ad, 1)? && callee(v).is_none_or(|d| floor == 0 || ranks_above(ad, g, d, floor)))
 }
 
 /// Whether to go on with `x` and `y` in place of `a` and `b`.
@@ -712,16 +713,16 @@ pub fn moved(ad: &mut Advice, a: T, b: T, x: T, y: T) -> bool {
 
 /// The move after one that failed.
 #[inline(never)]
-pub fn next(ad: &mut Advice, g: &G, _cx: T, a: T, b: T) -> u8 {
+pub fn next(ad: &mut Advice, g: &G, _cx: T, a: T, b: T) -> May<u8> {
     let mut it = *ad.conv.top();
-    let what = following(ad, &mut it, g, a, b);
+    let what = following(ad, &mut it, g, a, b)?;
     ad.conv.goals.pop();
     ad.conv.goals.push(it);
-    what
+    Ok(what)
 }
 
 #[inline(always)]
-fn following(ad: &mut Advice, it: &mut Goal, g: &G, a: T, b: T) -> u8 {
+fn following(ad: &mut Advice, it: &mut Goal, g: &G, a: T, b: T) -> May<u8> {
     let short = cut(ad);
     (ad.until, it.below) = (it.aside, it.way);
     if ad.spent > it.until {
@@ -732,7 +733,7 @@ fn following(ad: &mut Advice, it: &mut Goal, g: &G, a: T, b: T) -> u8 {
         {
             ad.conv.refuse(it.key, true);
         }
-        return MOVE_NONE;
+        return Ok(MOVE_NONE);
     }
     if cut(ad) {
         // the unfoldings have had their turn
@@ -741,23 +742,23 @@ fn following(ad: &mut Advice, it: &mut Goal, g: &G, a: T, b: T) -> u8 {
         if it.resumed {
             ad.conv.rest = ad.spent + 33 * ATTEMPT;
         }
-        return attempt(ad, it, it.resumed);
+        return Ok(attempt(ad, it, it.resumed));
     }
     match it.phase {
-        Phase::Last | Phase::Moved => return MOVE_NONE,
+        Phase::Last | Phase::Moved => return Ok(MOVE_NONE),
         Phase::Before => {
             if !short {
                 it.chain.look = u64::MAX;
             }
-            return if it.waits == [false; 2] {
-                at_rest(ad, it, g, a, b)
+            return Ok(if it.waits == [false; 2] {
+                at_rest(ad, it, g, a, b)?
             } else {
                 waiting(ad, it, g, a, b)
-            };
+            });
         }
         Phase::Unit => {
             it.phase = Phase::Last;
-            return MOVE_ETA;
+            return Ok(MOVE_ETA);
         }
         Phase::Stuck if short => {
             ad.conv.wary = true;
@@ -765,16 +766,16 @@ fn following(ad: &mut Advice, it: &mut Goal, g: &G, a: T, b: T) -> u8 {
         }
         Phase::Stuck => {
             it.phase = Phase::Last;
-            return if matches!(tag(crate::data::head(a)), DATA | RECORD) && it.way.flex {
+            return Ok(if matches!(tag(crate::data::head(a)), DATA | RECORD) && it.way.flex {
                 MOVE_NONE
             } else {
                 by_type(it, a, b)
-            };
+            });
         }
         Phase::Attempt if it.way.flex => {
             if it.way.tries == 0 || !it.way.exact && ad.conv.judged - it.judged > AT_ONCE {
                 ad.conv.soft = true;
-                return MOVE_NONE;
+                return Ok(MOVE_NONE);
             }
             it.way.tries -= 1;
         }
@@ -815,12 +816,12 @@ fn following(ad: &mut Advice, it: &mut Goal, g: &G, a: T, b: T) -> u8 {
             } else {
                 (Phase::Steps, BY_STEP)
             };
-            return compute(ad, it, phase, [how; 2], u64::MAX);
+            return Ok(compute(ad, it, phase, [how; 2], u64::MAX));
         }
         Phase::Heads | Phase::Forced => return at_rest(ad, it, g, a, b),
     }
     it.below = it.way;
-    unfold(ad, it, g, a, b)
+    Ok(unfold(ad, it, g, a, b))
 }
 
 /// Whether a yes is worth remembering.

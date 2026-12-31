@@ -55,14 +55,14 @@ fn add_instance(sum: &mut Sum, lv: T, l: T) {
     }
 }
 
-fn written(m: &mut M, sum: &Sum) -> T {
-    advice::tick(&mut m.adv, sum.offsets.len() as u64);
+fn written(m: &mut M, sum: &Sum) -> May<T> {
+    advice::tick(&mut m.adv, sum.offsets.len() as u64)?;
     let mut kids = buffer(m);
     let mut p = 0;
     while p < sum.offsets.len() {
         if sum.offsets[p] != 0 {
-            kids.push(mk0(m, PARAM, p as u64));
-            kids.push(mk0(m, NAT, sum.offsets[p] - 1));
+            kids.push(mk0(m, PARAM, p as u64)?);
+            kids.push(mk0(m, NAT, sum.offsets[p] - 1)?);
         }
         p += 1;
     }
@@ -70,7 +70,7 @@ fn written(m: &mut M, sum: &Sum) -> T {
 }
 
 /// A LEVEL with the LIST `lv` (or none) put for the parameters, in normal form.
-pub fn normal(m: &mut M, lv: T, l: T) -> T {
+pub fn normal(m: &mut M, lv: T, l: T) -> May<T> {
     let mut sum = Sum {
         constant: 0,
         offsets: Vec::new(),
@@ -85,21 +85,21 @@ pub fn normal(m: &mut M, lv: T, l: T) -> T {
 
 /// The same, where that is one of `lv` as it stands, or a constant.
 #[inline(always)]
-fn one_instance(m: &mut M, lv: T, l: T) -> T {
-    if len(l) == 0 {
-        mk0(m, LEVEL, aux(l))
+fn one_instance(m: &mut M, lv: T, l: T) -> May<T> {
+    Ok(if len(l) == 0 {
+        mk0(m, LEVEL, aux(l))?
     } else if len(l) == 2 && aux(l) == 0 && aux(kid(l, 1)) == 0 && tag(lv) == LIST && !lasting(lv) {
         kid(lv, param(l, 0))
     } else {
-        normal(m, lv, l)
-    }
+        normal(m, lv, l)?
+    })
 }
 
-fn normals(m: &mut M, lv: T, ls: T) -> T {
+fn normals(m: &mut M, lv: T, ls: T) -> May<T> {
     let mut kids = buffer(m);
     let mut i = 0;
     while i < len(ls) {
-        kids.push(one_instance(m, lv, kid(ls, i)));
+        kids.push(one_instance(m, lv, kid(ls, i))?);
         i += 1;
     }
     finish(m, LIST, 0, kids)
@@ -107,23 +107,23 @@ fn normals(m: &mut M, lv: T, ls: T) -> T {
 
 /// The LIST `ls` of levels with the LIST `lv` (or none) put for the parameters, in normal form and in this heap.
 #[inline(always)]
-pub fn put_in(m: &mut M, lv: T, ls: T) -> T {
-    if len(ls) == 0 {
-        mk0(m, LIST, 0)
+pub fn put_in(m: &mut M, lv: T, ls: T) -> May<T> {
+    Ok(if len(ls) == 0 {
+        mk0(m, LIST, 0)?
     } else {
-        instances(m, lv, ls)
-    }
+        instances(m, lv, ls)?
+    })
 }
 
 #[inline(never)]
-fn instances(m: &mut M, lv: T, ls: T) -> T {
+fn instances(m: &mut M, lv: T, ls: T) -> May<T> {
     let known = get(&m.memo, MEMO_LEVELS, lv, ls, none(), none());
     if !is_none(known) {
-        return known;
+        return Ok(known);
     }
-    let r = normals(m, lv, ls);
-    put(&mut m.memo, MEMO_LEVELS, lv, ls, none(), none(), r);
-    r
+    let r = normals(m, lv, ls)?;
+    put(&mut m.memo, MEMO_LEVELS, lv, ls, none(), none(), r)?;
+    Ok(r)
 }
 
 /// Of two LEVELs in normal form.
@@ -153,14 +153,14 @@ pub fn equal(a: T, b: T) -> bool {
     same(a, b) || len(a) == len(b) && each_equal(a, b)
 }
 
-fn universe_of(m: &mut M, sum: &Sum) -> T {
-    let l = written(m, sum);
-    let ls = mk1(m, LIST, 0, l);
+fn universe_of(m: &mut M, sum: &Sum) -> May<T> {
+    let l = written(m, sum)?;
+    let ls = mk1(m, LIST, 0, l)?;
     mk1(m, UNIV, 0, ls)
 }
 
 /// `Type 0`.
-pub fn zero(m: &mut M) -> T {
+pub fn zero(m: &mut M) -> May<T> {
     universe_of(
         m,
         &Sum {
@@ -171,7 +171,7 @@ pub fn zero(m: &mut M) -> T {
 }
 
 /// Of a UNIV node, the next.
-pub fn succ(m: &mut M, u: T) -> T {
+pub fn succ(m: &mut M, u: T) -> May<T> {
     let mut sum = Sum {
         constant: 0,
         offsets: Vec::new(),
@@ -181,12 +181,12 @@ pub fn succ(m: &mut M, u: T) -> T {
 }
 
 /// Of two UNIV nodes, the greater.
-pub fn max(m: &mut M, u: T, v: T) -> T {
+pub fn max(m: &mut M, u: T, v: T) -> May<T> {
     if fits(u, v) {
-        return v;
+        return Ok(v);
     }
     if fits(v, u) {
-        return u;
+        return Ok(u);
     }
     let mut sum = Sum {
         constant: 0,

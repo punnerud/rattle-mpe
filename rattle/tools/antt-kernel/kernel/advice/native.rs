@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What an operation may cost, and where the helpers of a bound definition are found.
+use store::May;
 use super::*;
 use crate::{globals, laws};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -44,14 +45,14 @@ pub fn operations(extension: &str) -> Vec<&'static str> {
     }
 }
 
-pub fn operation(g: &G, ext: u64, k: u64) -> u8 {
-    match (ext, k) {
-        _ if is_none(globals::find(g, NAT, ext)) => stop(Stop::No(INTERNAL)),
+pub fn operation(g: &G, ext: u64, k: u64) -> May<u8> {
+    Ok(match (ext, k) {
+        _ if is_none(globals::find(g, NAT, ext)) => return Err(Stop::No(INTERNAL)),
         (EXT_NAT, 0..=14) => OP_ADD + k as u8,
         (EXT_CHAR, 0) => OP_WIDTH,
         (EXT_STRING, 0..=6) => OP_APPEND + k as u8,
-        _ => stop(Stop::No(INTERNAL)),
-    }
+        _ => return Err(Stop::No(INTERNAL)),
+    })
 }
 
 #[inline(always)]
@@ -149,21 +150,21 @@ pub fn at_sight(a: &mut Advice, c: T, bound: u64, x: T, y: T) -> bool {
 }
 
 /// Charges for the operation. False: a trial is cut short by it.
-pub fn affords(a: &mut Advice, bound: u64, x: T, y: T) -> bool {
-    match cost((bound % 32) as u8, x, y) {
+pub fn affords(a: &mut Advice, bound: u64, x: T, y: T) -> May<bool> {
+    Ok(match cost((bound % 32) as u8, x, y) {
         Some(work) if work < 64 || a.spent.saturating_add(work) <= a.until => {
-            tick(a, work);
+            tick(a, work)?;
             true
         }
-        None if a.until == u64::MAX => stop(Stop::Limit(2)),
+        None if a.until == u64::MAX => return Err(Stop::Limit(2)),
         _ => {
             a.spent = a.spent.max(a.until + 1);
             false
         }
-    }
+    })
 }
 
-pub fn begin_binding(a: &mut Advice, g: &G, ext: u64, own: u64, op: u8, root: T) {
+pub fn begin_binding(a: &mut Advice, g: &G, ext: u64, own: u64, op: u8, root: T) -> May {
     let row = |x| globals::find(g, NAT, x);
     let mut sorts = [0, 1, 2].map(|x| {
         if is_none(row(x)) {
@@ -177,7 +178,7 @@ pub fn begin_binding(a: &mut Advice, g: &G, ext: u64, own: u64, op: u8, root: T)
     } else {
         crate::native::binding(g, root) != 0
     } {
-        refuse(INTERNAL)
+        return Err(Stop::No(INTERNAL))
     }
     sorts[ext as usize] = own;
     let text = [laws::of_sort(ext), laws::of_operation(op)].concat();
@@ -190,6 +191,7 @@ pub fn begin_binding(a: &mut Advice, g: &G, ext: u64, own: u64, op: u8, root: T)
         used,
         ..State::default()
     };
+    Ok(())
 }
 
 pub fn is_used(a: &Advice, ch: u8) -> bool {
@@ -254,7 +256,7 @@ pub fn way(a: &Advice) -> usize {
 }
 
 /// The place of the text that a letter is likely to mean.
-pub fn pick(a: &Advice, g: &G, near: &Vec<T>, ch: u8) -> usize {
+pub fn pick(a: &Advice, g: &G, near: &Vec<T>, ch: u8) -> May<usize> {
     let s = &a.native;
     let first = |test: &dyn Fn(T) -> bool| near.iter().position(|&t| test(t));
     let sort = |k| first(&|t| tag(t) == DATA && code_of(s, t, 0) == k);
@@ -275,16 +277,17 @@ pub fn pick(a: &Advice, g: &G, near: &Vec<T>, ch: u8) -> usize {
             }),
         },
     };
-    found.unwrap_or_else(|| stop(Stop::No(INVALID_SIGNATURE)))
+    found.ok_or(Stop::No(INVALID_SIGNATURE))
 }
 
 /// Counts the steps of `chars::find`, which tries `t` at each place of `s`.
-pub fn search(a: &mut Advice, s: &Vec<u64>, t: &Vec<u64>) {
+pub fn search(a: &mut Advice, s: &Vec<u64>, t: &Vec<u64>) -> May {
     for k in 0..s.len() {
         let alike = s[k..].iter().zip(t).take_while(|(x, y)| x == y).count();
-        tick(a, alike as u64 / 16);
+        tick(a, alike as u64 / 16)?;
         if alike == t.len() {
-            return;
+            return Ok(());
         }
     }
+    Ok(())
 }

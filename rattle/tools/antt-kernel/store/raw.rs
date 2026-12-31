@@ -15,7 +15,7 @@ mod miri;
 #[cfg(test)]
 mod tests;
 
-use super::hint;
+use super::{May, Stop, hint};
 #[cfg(miri)]
 use miri::{madvise, mmap, munmap};
 
@@ -31,9 +31,6 @@ const REACH: usize = 1 << 18;
 
 #[derive(Clone, Copy)]
 pub struct T(u64);
-
-/// What a heap unwinds with at its limit.
-pub struct Full;
 
 /// Addresses: base <= next <= end <= base + size, and base..base + size is mapped. Under `ulimit` it grows in place, up to `most` bytes.
 pub struct Arena {
@@ -108,10 +105,10 @@ fn large_pages(a: &Arena) {
 
 /// # Safety
 /// No node of the arena may be read after `reset` or its drop.
-pub unsafe fn reserve(lasting: bool, bytes: usize) -> (Arena, Cells) {
+pub unsafe fn reserve(lasting: bool, bytes: usize) -> May<(Arena, Cells)> {
     let found = hint::places(bytes).find_map(|(at, size)| Some((map(at, size)?, size, at != 0)));
     let Some((base, size, grows)) = found else {
-        hint::no_room()
+        return Err(Stop::NoRoom);
     };
     let most = if grows { bytes } else { size };
     let arena = Arena {
@@ -125,35 +122,39 @@ pub unsafe fn reserve(lasting: bool, bytes: usize) -> (Arena, Cells) {
         task: if lasting { 0 } else { TASK },
     };
     large_pages(&arena);
-    (
+    Ok((
         arena,
         Cells {
             from: base,
             to: base + most,
             clean: base,
         },
-    )
+    ))
 }
 
 /// Moves `end` to `next` or past it, or unwinds.
 #[cold]
-fn grow(a: &mut Arena, next: usize) {
+fn grow(a: &mut Arena, next: usize) -> May {
     let need = next - a.base;
     if need > a.limit {
-        full()
+        return Err(Stop::Full);
     }
     let size = (need + need / 4).next_multiple_of(1 << 21).min(a.most);
     // (the tables that go with the nodes have to fit too)
-    hint::want_room(size - a.size + if a.task == 0 { size / 4 } else { size });
-    map(a.base + a.size, size - a.size).unwrap_or_else(|| hint::no_room());
+    hint::want_room(size - a.size + if a.task == 0 { size / 4 } else { size })?;
+    if map(a.base + a.size, size - a.size).is_none() {
+        return Err(Stop::NoRoom);
+    }
     (a.size, a.end) = (size, a.base + size.min(a.limit));
     large_pages(a);
+    Ok(())
 }
 
-pub fn make_room(a: &mut Arena, bytes: usize) {
+pub fn make_room(a: &mut Arena, bytes: usize) -> May {
     if a.next + bytes > a.end {
-        grow(a, a.next + bytes)
+        grow(a, a.next + bytes)?
     }
+    Ok(())
 }
 
 impl Drop for Arena {
@@ -330,18 +331,13 @@ pub fn leaf(tag: u8, flags: u8, aux: u64) -> T {
     T(aux << 16 | (flags as u64) << 8 | tag as u64)
 }
 
-#[cold]
-fn full() -> ! {
-    crate::catch::unwind(crate::catch::FULL)
-}
-
 #[inline(always)]
-fn node(a: &mut Arena, before: usize, label: T, aux: u64, top: u64, weight: u8, kids: &[T]) -> T {
+fn node(a: &mut Arena, before: usize, label: T, aux: u64, top: u64, weight: u8, kids: &[T]) -> May<T> {
     if (kids.len() | before) >> 32 != 0 || top >> 24 != 0 {
-        full()
+        return Err(Stop::Full);
     }
     if 8 * (before + 3 + kids.len()) > a.end.wrapping_sub(a.next) {
-        grow(a, a.next + 8 * (before + 3 + kids.len()))
+        grow(a, a.next + 8 * (before + 3 + kids.len()))?
     }
     let at = a.next.wrapping_add(8 * before);
     a.next = at.wrapping_add(8 * (3 + kids.len()));
@@ -354,18 +350,18 @@ fn node(a: &mut Arena, before: usize, label: T, aux: u64, top: u64, weight: u8, 
         all |= k.0;
     }
     assert!(all & TASK <= a.task, "a lasting node over a task's");
-    t
+    Ok(t)
 }
 
 #[inline(never)]
-fn short_node(a: &mut Arena, label: T, mask: u64, weight: u8, kids: &[T]) -> T {
+fn short_node(a: &mut Arena, label: T, mask: u64, weight: u8, kids: &[T]) -> May<T> {
     let at = (a.next - 12).max(a.base);
     let next = at + 8 * (3 + kids.len());
     if kids.len() >> 32 != 0 {
-        full()
+        return Err(Stop::Full);
     }
     if next > a.end {
-        grow(a, next)
+        grow(a, next)?
     }
     a.next = next;
     let t = T((at as u64) << 16 | SHORT | label.0);
@@ -375,7 +371,7 @@ fn short_node(a: &mut Arena, label: T, mask: u64, weight: u8, kids: &[T]) -> T {
         assert!(k.0 & TASK == 0, "a lasting node over a task's");
         write(t, 3 + i as isize, k.0);
     }
-    t
+    Ok(t)
 }
 
 #[inline(always)]
@@ -388,7 +384,7 @@ pub fn closed_node(
     weight: u8,
     kids: &[T],
     cells: bool,
-) -> T {
+) -> May<T> {
     let label = leaf(tag, flags, 0);
     assert!(label.0 & OPEN == 0);
     if a.task == 0 && aux | top == 0 {
@@ -402,11 +398,11 @@ pub fn closed_node(
         top,
         weight,
         kids,
-    );
+    )?;
     if cells {
         (-3..0).for_each(|k| write(t, k, 0));
     }
-    t
+    Ok(t)
 }
 
 #[inline(always)]
@@ -421,19 +417,19 @@ pub fn open_node(
     mask: u64,
     loose: usize,
     list: &Vec<usize>,
-) -> T {
+) -> May<T> {
     let label = leaf(tag, flags, 0);
     assert!(label.0 & OPEN != 0 && loose >> 32 == 0);
     if a.task | aux | top | mask >> 24 == 0 && loose == bits(mask) && list.is_empty() {
         return short_node(a, label, mask, weight, kids);
     }
-    let t = node(a, 2 + list.len().div_ceil(2), label, aux, top, weight, kids);
+    let t = node(a, 2 + list.len().div_ceil(2), label, aux, top, weight, kids)?;
     write(t, -1, mask);
     write(t, -2, (list.len() << 32 | loose) as u64);
     list.iter()
         .enumerate()
         .for_each(|(k, &x)| write_half(t, -5 - k as isize, x as u64));
-    t
+    Ok(t)
 }
 
 #[inline(always)]

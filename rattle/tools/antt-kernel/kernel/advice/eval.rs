@@ -1,6 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
+use store::May;
 use super::*;
 use crate::{decl, globals, iota as rule, native};
 
@@ -613,17 +614,17 @@ pub fn fires(v: T, at: usize) -> bool {
 }
 
 /// Of what eliminates nothing, or is a call.
-pub fn head_waits(a: &mut Advice, g: &G, cx: T, v: T) -> bool {
+pub fn head_waits(a: &mut Advice, g: &G, cx: T, v: T) -> May<bool> {
     let (c, args) = if tag(v) == APP {
         (kid(v, 0), len(v) - 1)
     } else {
         (v, 0)
     };
     if tag(c) != DEF {
-        return is_kan(v);
+        return Ok(is_kan(v));
     }
-    match native::arity(g, c) {
-        0 => door::may_unfold(a, g, cx, c),
+    Ok(match native::arity(g, c) {
+        0 => door::may_unfold(a, g, cx, c)?,
         n => n <= args,
-    }
+    })
 }

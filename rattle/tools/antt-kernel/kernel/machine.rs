@@ -18,48 +18,48 @@ pub fn is_none(t: T) -> bool {
 }
 
 #[inline(always)]
-pub fn node(m: &mut M, tag: u8, aux: u64, kids: &[T]) -> T {
+pub fn node(m: &mut M, tag: u8, aux: u64, kids: &[T]) -> May<T> {
     mk(&mut m.h, tag, aux, kids)
 }
 
 #[inline(always)]
-pub fn mk0(m: &mut M, tag: u8, aux: u64) -> T {
+pub fn mk0(m: &mut M, tag: u8, aux: u64) -> May<T> {
     let kids: [T; 0] = [];
     mk(&mut m.h, tag, aux, &kids)
 }
 
 #[inline(always)]
-pub fn mk1(m: &mut M, tag: u8, aux: u64, a: T) -> T {
+pub fn mk1(m: &mut M, tag: u8, aux: u64, a: T) -> May<T> {
     let kids: [T; 1] = [a];
     mk(&mut m.h, tag, aux, &kids)
 }
 
 #[inline(always)]
-pub fn mk2(m: &mut M, tag: u8, aux: u64, a: T, b: T) -> T {
+pub fn mk2(m: &mut M, tag: u8, aux: u64, a: T, b: T) -> May<T> {
     let kids: [T; 2] = [a, b];
     mk(&mut m.h, tag, aux, &kids)
 }
 
 #[inline(always)]
-pub fn mk3(m: &mut M, tag: u8, aux: u64, a: T, b: T, c: T) -> T {
+pub fn mk3(m: &mut M, tag: u8, aux: u64, a: T, b: T, c: T) -> May<T> {
     let kids: [T; 3] = [a, b, c];
     mk(&mut m.h, tag, aux, &kids)
 }
 
 #[inline(always)]
-pub fn mk4(m: &mut M, tag: u8, aux: u64, a: T, b: T, c: T, d: T) -> T {
+pub fn mk4(m: &mut M, tag: u8, aux: u64, a: T, b: T, c: T, d: T) -> May<T> {
     let kids: [T; 4] = [a, b, c, d];
     mk(&mut m.h, tag, aux, &kids)
 }
 
 #[inline(always)]
-pub fn mk5(m: &mut M, tag: u8, aux: u64, a: T, b: T, c: T, d: T, e: T) -> T {
+pub fn mk5(m: &mut M, tag: u8, aux: u64, a: T, b: T, c: T, d: T, e: T) -> May<T> {
     let kids: [T; 5] = [a, b, c, d, e];
     mk(&mut m.h, tag, aux, &kids)
 }
 
 #[inline(always)]
-pub fn mk6(m: &mut M, tag: u8, aux: u64, a: T, b: T, c: T, d: T, e: T, f: T) -> T {
+pub fn mk6(m: &mut M, tag: u8, aux: u64, a: T, b: T, c: T, d: T, e: T, f: T) -> May<T> {
     let kids: [T; 6] = [a, b, c, d, e, f];
     mk(&mut m.h, tag, aux, &kids)
 }
@@ -77,10 +77,10 @@ pub fn release(m: &mut M, v: Vec<T>) {
 
 /// The node with these kids. The vector goes back to the pool.
 #[inline(always)]
-pub fn finish(m: &mut M, tag: u8, aux: u64, kids: Vec<T>) -> T {
-    let t = mk(&mut m.h, tag, aux, &kids);
+pub fn finish(m: &mut M, tag: u8, aux: u64, kids: Vec<T>) -> May<T> {
+    let t = mk(&mut m.h, tag, aux, &kids)?;
     give(&mut m.h, kids);
-    t
+    Ok(t)
 }
 
 /// Appends the kids of `t` from `from` up to `to`.
@@ -101,7 +101,7 @@ pub fn above(n: u64, t: T) -> u64 {
 }
 
 /// The free variable of this name and type. One of 𝕀 or 𝔽 is marked.
-pub fn fvar(m: &mut M, name: u64, ty: T) -> T {
+pub fn fvar(m: &mut M, name: u64, ty: T) -> May<T> {
     let kids = [ty];
     mk_marked(
         &mut m.h,
@@ -113,7 +113,7 @@ pub fn fvar(m: &mut M, name: u64, ty: T) -> T {
 }
 
 /// `f a`, with nothing computed; an application grows in place of nesting.
-pub fn app(m: &mut M, f: T, a: T) -> T {
+pub fn app(m: &mut M, f: T, a: T) -> May<T> {
     if tag(f) != APP || len(f) == 0 {
         return mk2(m, APP, 0, f, a);
     }
@@ -124,8 +124,9 @@ pub fn app(m: &mut M, f: T, a: T) -> T {
 }
 
 #[inline(always)]
-pub fn want(ok: bool, kind: u8) {
+pub fn want(ok: bool, kind: u8) -> May {
     if !ok {
         no!(kind)
     }
+    Ok(())
 }

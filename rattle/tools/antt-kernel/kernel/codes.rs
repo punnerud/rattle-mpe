@@ -8,7 +8,7 @@ use crate::prelude::*;
 /// r s L φ N b
 pub const COM: usize = 0;
 
-fn com(m: &mut M) -> T {
+fn com(m: &mut M) -> May<T> {
     let code: [u32; 20] = [
         0x010500, 0x010400, 0x010300, 0x010400, 0x180002, 0x010200, 0x010000, 0x010500, 0x010400,
         0x010200, 0x010000, 0x180002, 0x250004, 0x610b01, 0x010500, 0x010400, 0x010300, 0x010000,
@@ -20,7 +20,7 @@ fn com(m: &mut M) -> T {
 /// r s A B f
 pub const COE_PI: usize = 1;
 
-fn coe_pi(m: &mut M) -> T {
+fn coe_pi(m: &mut M) -> May<T> {
     let code: [u32; 20] = [
         0x010500, 0x010400, 0x010300, 0x010000, 0x010500, 0x010000, 0x010400, 0x010100, 0x250004,
         0x180003, 0x610b01, 0x010100, 0x010400, 0x010500, 0x010300, 0x010000, 0x250004, 0x180002,
@@ -32,7 +32,7 @@ fn coe_pi(m: &mut M) -> T {
 /// r s B φ N f
 pub const HCOM_PI: usize = 2;
 
-fn hcom_pi(m: &mut M) -> T {
+fn hcom_pi(m: &mut M) -> May<T> {
     let code: [u32; 16] = [
         0x010600, 0x010500, 0x010400, 0x010000, 0x180002, 0x010300, 0x010300, 0x010000, 0x010100,
         0x180003, 0x610b01, 0x010100, 0x010000, 0x180002, 0x260006, 0x610001,
@@ -43,7 +43,7 @@ fn hcom_pi(m: &mut M) -> T {
 /// r s A B e u
 pub const COE_V_ALONG: usize = 3;
 
-fn coe_v_along(m: &mut M) -> T {
+fn coe_v_along(m: &mut M) -> May<T> {
     let code: [u32; 163] = [
         0x170000, 0x010500, 0x010400, 0x010200, 0x010500, 0x010300, 0x010500, 0x170000, 0x180003,
         0x010200, 0x010500, 0x180002, 0x010100, 0x010500, 0x170000, 0x180003, 0x010000, 0x290005,
@@ -71,7 +71,7 @@ fn coe_v_along(m: &mut M) -> T {
 /// r s j A B e u
 pub const COE_V_ACROSS: usize = 4;
 
-fn coe_v_across(m: &mut M) -> T {
+fn coe_v_across(m: &mut M) -> May<T> {
     let code: [u32; 77] = [
         0x010400, 0x010300, 0x010500, 0x180002, 0x010200, 0x010500, 0x180002, 0x010100, 0x010500,
         0x180002, 0x010600, 0x010500, 0x010300, 0x010000, 0x250004, 0x010600, 0x010500, 0x010200,
@@ -89,7 +89,7 @@ fn coe_v_across(m: &mut M) -> T {
 /// r s i A B e φ N b
 pub const HCOM_V: usize = 5;
 
-fn hcom_v(m: &mut M) -> T {
+fn hcom_v(m: &mut M) -> May<T> {
     let code: [u32; 75] = [
         0x010600, 0x010500, 0x010400, 0x010300, 0x010800, 0x010700, 0x010500, 0x010200, 0x010100,
         0x010000, 0x260006, 0x010800, 0x010700, 0x010400, 0x010200, 0x010600, 0x0e0000, 0x120002,
@@ -107,7 +107,7 @@ fn hcom_v(m: &mut M) -> T {
 /// r r' s s' A φ B ψ N b
 pub const HCOM_FCOM: usize = 6;
 
-fn hcom_fcom(m: &mut M) -> T {
+fn hcom_fcom(m: &mut M) -> May<T> {
     let code: [u32; 77] = [
         0x010700, 0x010600, 0x010500, 0x010400, 0x010300, 0x010900, 0x010800, 0x010300, 0x010600,
         0x180002, 0x010200, 0x010100, 0x010000, 0x260006, 0x010900, 0x010800, 0x010500, 0x010200,
@@ -125,7 +125,7 @@ fn hcom_fcom(m: &mut M) -> T {
 /// r r' A T F χ δ M s s' φ C t t' ψ D A0 A1
 pub const COE_COMPOSITE: usize = 7;
 
-fn coe_composite(m: &mut M) -> T {
+fn coe_composite(m: &mut M) -> May<T> {
     let code: [u32; 150] = [
         0x170000, 0x010900, 0x010000, 0x010200, 0x010800, 0x010000, 0x010b00, 0x010800, 0x010a00,
         0x010000, 0x010800, 0x010c00, 0x250004, 0x250004, 0x610b01, 0x010a00, 0x010900, 0x010200,
@@ -151,7 +151,7 @@ fn coe_composite(m: &mut M) -> T {
 /// A B
 pub const EQUIV: usize = 8;
 
-fn equiv(m: &mut M) -> T {
+fn equiv(m: &mut M) -> May<T> {
     let code: [u32; 70] = [
         0x040000, 0x040100, 0x070002, 0x010100, 0x010100, 0x600002, 0x010100, 0x170000, 0x040000,
         0x040100, 0x070002, 0x010300, 0x010400, 0x010000, 0x0e0000, 0x120002, 0x010000, 0x0f0000,
@@ -165,17 +165,17 @@ fn equiv(m: &mut M) -> T {
     build(m, &code)
 }
 
-pub fn all(m: &mut M) -> T {
+pub fn all(m: &mut M) -> May<T> {
     let all = [
-        com(m),
-        coe_pi(m),
-        hcom_pi(m),
-        coe_v_along(m),
-        coe_v_across(m),
-        hcom_v(m),
-        hcom_fcom(m),
-        coe_composite(m),
-        equiv(m),
+        com(m)?,
+        coe_pi(m)?,
+        hcom_pi(m)?,
+        coe_v_along(m)?,
+        coe_v_across(m)?,
+        hcom_v(m)?,
+        hcom_fcom(m)?,
+        coe_composite(m)?,
+        equiv(m)?,
     ];
     node(m, LIST, 0, &all)
 }

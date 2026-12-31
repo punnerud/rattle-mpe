@@ -3,6 +3,7 @@
 
 //! Costs, reads, ranks and heights, the bytes of an answer, and the built-in definitions.
 use crate::grammar::{Res, want};
+use store::Stop;
 use crate::*;
 use kernel::advice::door::{BODY, INTERFACE, NATIVE};
 use std::collections::{BinaryHeap, HashMap};
@@ -25,7 +26,7 @@ pub fn key_of(p: &Part) -> u64 {
 /// A definition's rank, the data declarations that a part's texts eliminate or have literals of, and what a symbol's bound entails.
 pub struct Notes(Option<u128>, Vec<u64>, Option<advice::cof::Rows>);
 
-pub fn notes(a: &mut Advice, items: &Items, p: &Part, row: T, frame: &[u8]) -> Notes {
+pub fn notes(a: &mut Advice, items: &Items, p: &Part, row: T, frame: &[u8]) -> Res<Notes> {
     let used = |n: &wire::Node| {
         if n.tag == 48 {
             items.sorts[n.a as usize]
@@ -37,10 +38,10 @@ pub fn notes(a: &mut Advice, items: &Items, p: &Part, row: T, frame: &[u8]) -> N
     all.sort_unstable();
     all.dedup();
     let below = match p.body {
-        Body::Def(_, 3, ..) => advice::cof::entailed(a, kid(row, 0)),
+        Body::Def(_, 3, ..) => advice::cof::entailed(a, kid(row, 0))?,
         _ => None,
     };
-    Notes(rank(p, frame), all, below)
+    Ok(Notes(rank(p, frame), all, below))
 }
 
 fn learn(t: &Table, key: u64, rank: Option<u128>, mut used: Vec<u64>) {
@@ -146,7 +147,7 @@ pub fn heights(t: &Table, p: &Part, named: &[T]) -> Res<Vec<u64>> {
 
 pub fn enter(t: &mut Table, p: &Part, Notes(rank, used, below): Notes) -> Res {
     if let Body::Def(_, 3, ..) = p.body {
-        advice::cof::install(&mut t.m.adv, p.id, below.ok_or(INVALID_SEAL)?);
+        advice::cof::install(&mut t.m.adv, p.id, below.ok_or(Stop::No(INVALID_SEAL))?);
     }
     learn(t, key_of(p), rank, used);
     t.items.add(p);
@@ -278,7 +279,7 @@ pub fn built_in(id: u64, name: &[u8]) -> Res<Vec<u8>> {
                 contractible(&fiber)
             ),
         ),
-        _ => return Err(NO_FRAME),
+        _ => return Err(Stop::No(NO_FRAME)),
     };
     // (the first two nodes tell the level, and the names "0" and "1")
     let mut nodes = vec![vec![4, 0, 0, 1, 0, 0], vec![9, 2, 0, 1, 48, 1, 1, 1, 49, 1]];

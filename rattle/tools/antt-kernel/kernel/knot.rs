@@ -8,8 +8,8 @@ use crate::scope::Scope;
 macro_rules! knot {
     ($($name:ident = $md:ident::$f:ident($($a:ident: $t:ty),*) $(-> $r:ty)?;)*) => {$(
         #[inline]
-        pub fn $name(m: &mut M, $($a: $t),*) $(-> $r)? {
-            crate::advice::stack(&m.adv);
+        pub fn $name(m: &mut M, $($a: $t),*) -> May $(<$r>)? {
+            crate::advice::stack(&m.adv)?;
             crate::$md::$f(m, $($a),*)
         }
     )*};

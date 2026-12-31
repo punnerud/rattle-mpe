@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What gets code, what is put in place in it, and which calls are remembered.
+use store::May;
 use super::*;
 use crate::rewrite::{fixed, is_plain};
 use crate::{decl, globals, iota as rule, native};
@@ -231,32 +232,40 @@ fn awaits_arguments(g: &G, t: T) -> bool {
 }
 
 /// A type, or a call of what is sealed: likely never to be forced, and cheap if it is.
-fn is_idle(a: &mut Advice, g: &G, cx: T, mut t: T) -> bool {
+fn is_idle(a: &mut Advice, g: &G, cx: T, mut t: T) -> May<bool> {
     while is_closure(t) || matches!(tag(t), LAM | APP) {
         t = kid(t, 0);
     }
     if tag(t) != DEF {
-        return matches!(
+        return Ok(matches!(
             tag(t),
             PI | EXT | RECTY | TUPLETY | SUB | UNIV | DATA | RECORD
-        );
+        ));
     }
     let entry = globals::find(g, DEF, aux(t));
     let mut ty = kid(entry, 0);
     while matches!(tag(ty), PI | SUB) {
         ty = kid(ty, usize::from(tag(ty) == PI));
     }
-    tag(ty) == UNIV || native::binding(g, t) == 0 && door::is_shut(a, cx, entry)
+    Ok(tag(ty) == UNIV || native::binding(g, t) == 0 && door::is_shut(a, cx, entry)?)
 }
 
 /// Whether the text has no more nodes that do something than are left.
-fn is_small(a: &mut Advice, g: &G, cx: T, t: T, left: &mut u64) -> bool {
-    stack(a);
-    if closed(t) || tag(t) == BVAR || is_idle(a, g, cx, t) {
-        return true;
+fn is_small(a: &mut Advice, g: &G, cx: T, t: T, left: &mut u64) -> May<bool> {
+    stack(a)?;
+    if closed(t) || tag(t) == BVAR || is_idle(a, g, cx, t)? {
+        return Ok(true);
     }
     *left = left.saturating_sub(u64::from(tag(t) != LAM));
-    *left > 0 && (0..len(t)).all(|k| is_small(a, g, cx, kid(t, k), left))
+    if *left == 0 {
+        return Ok(false);
+    }
+    for k in 0..len(t) {
+        if !is_small(a, g, cx, kid(t, k), left)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 // Turns.
@@ -274,7 +283,7 @@ pub fn first_turn(v: T) -> usize {
 }
 
 /// After the turn `last` has taken the head from `was` to `f`. 0 is none.
-pub fn next_turn(a: &mut Advice, g: &G, cx: T, last: usize, was: T, f: T, s: &Vec<T>) -> usize {
+pub fn next_turn(a: &mut Advice, g: &G, cx: T, last: usize, was: T, f: T, s: &Vec<T>) -> May<usize> {
     a.code.effort += 1;
     let it = a.code.block();
     it.fuel = it
@@ -283,7 +292,7 @@ pub fn next_turn(a: &mut Advice, g: &G, cx: T, last: usize, was: T, f: T, s: &Ve
     it.turns += 1;
     let deep = it.turns > 400;
     if it.fuel == 0 || cut(a) {
-        return 0;
+        return Ok(0);
     }
     let (kind, n, turn) = ((last % 8) as u8, s.len(), |kind: u8, n: usize| {
         kind as usize + 8 * n
@@ -294,16 +303,16 @@ pub fn next_turn(a: &mut Advice, g: &G, cx: T, last: usize, was: T, f: T, s: &Ve
         && kind != TURN_CALL
         && (len(f) == 2 && is_recursion(g, kid(f, 0)) || len(f) <= native::arity(g, kid(f, 0)))
     {
-        return turn(TURN_OPEN, 0);
+        return Ok(turn(TURN_OPEN, 0));
     }
     if kind != TURN_HEAD
         && kind != TURN_ARGUMENT
         && !(tag(f) == PROJ && same(was, f))
         && (top(f) == 0 || first_turn(f) != 0)
     {
-        return turn(TURN_HEAD, 0);
+        return Ok(turn(TURN_HEAD, 0));
     }
-    match former(f) {
+    Ok(match former(f) {
         _ if n == 0 => 0,
         LAM | LAMP => {
             let (k, more) = eval::takes(text(f), n);
@@ -314,7 +323,7 @@ pub fn next_turn(a: &mut Advice, g: &G, cx: T, last: usize, was: T, f: T, s: &Ve
             } else if enters
                 || more
                 || top(f) != 0
-                || !deep && is_small(a, g, cx, body, &mut { SMALL })
+                || !deep && is_small(a, g, cx, body, &mut { SMALL })?
             {
                 turn(TURN_ENTER, 0)
             } else {
@@ -323,15 +332,15 @@ pub fn next_turn(a: &mut Advice, g: &G, cx: T, last: usize, was: T, f: T, s: &Ve
         }
         CASES => {
             let Some(at) = n.checked_sub(1 + rule::indices(g, text(f))) else {
-                return 0;
+                return Ok(0);
             };
             let con = match tag(s[at]) {
-                _ if kind != TURN_ARGUMENT => return turn(TURN_ARGUMENT, at),
+                _ if kind != TURN_ARGUMENT => return Ok(turn(TURN_ARGUMENT, at)),
                 CON => (aux(s[at]) % PAIR) as usize,
                 NAT => usize::from(aux(s[at]) > 0),
                 CHAR => 0,
                 BIG | STR => 1,
-                _ => return 0,
+                _ => return Ok(0),
             };
             if top(s[at]) != 0 || !recurs_at(g, text(f), con) {
                 turn(TURN_SELECT, 0)
@@ -352,7 +361,7 @@ pub fn next_turn(a: &mut Advice, g: &G, cx: T, last: usize, was: T, f: T, s: &Ve
             }
         }
         _ => 0,
-    }
+    })
 }
 
 // Instructions.
@@ -381,38 +390,41 @@ impl Plan<'_> {
         is_plain(tag(t)) || is_closure(t) && !self.a.code.unshaped.contains(&word(kid(t, 0)))
     }
 
-    fn is_live(&mut self, t: T) -> bool {
-        !is_atom(t) && !is_idle(self.a, self.g, self.cx, t)
+    fn is_live(&mut self, t: T) -> May<bool> {
+        Ok(!is_atom(t) && !is_idle(self.a, self.g, self.cx, t)?)
     }
 
     /// The first answer for a kid.
-    fn any(&mut self, t: T, f: &mut dyn FnMut(&mut Self, usize, T) -> Option<u8>) -> Option<u8> {
+    fn any(&mut self, t: T, f: &mut dyn FnMut(&mut Self, usize, T) -> May<Option<u8>>) -> May<Option<u8>> {
         for k in fixed(t)..if self.is_open(t) { len(t) } else { 0 } {
             self.ways.push(k);
-            if let Some(kind) = f(self, k, kid(t, k)) {
-                return Some(kind);
+            if let Some(kind) = f(self, k, kid(t, k))? {
+                return Ok(Some(kind));
             }
             self.ways.pop();
         }
-        None
+        Ok(None)
     }
 
-    fn reach(&mut self, t: T, all: &mut Words) {
-        stack(self.a);
-        if !is_atom(t) && all.insert(word(t)) && self.is_live(t) {
-            (fixed(t)..len(t)).for_each(|k| self.reach(kid(t, k), all));
+    fn reach(&mut self, t: T, all: &mut Words) -> May {
+        stack(self.a)?;
+        if !is_atom(t) && all.insert(word(t)) && self.is_live(t)? {
+            for k in fixed(t)..len(t) {
+                self.reach(kid(t, k), all)?;
+            }
         }
+        Ok(())
     }
 
     /// Before `t` is outlined, the work that it shares with the rest of the state becomes thunks.
-    fn shared(&mut self, t: T) -> Option<u8> {
-        if !self.is_live(t) || (fixed(t)..len(t)).all(|k| is_atom(kid(t, k))) {
-            return None;
+    fn shared(&mut self, t: T) -> May<Option<u8>> {
+        if !self.is_live(t)? || (fixed(t)..len(t)).all(|k| is_atom(kid(t, k))) {
+            return Ok(None);
         }
         let mut outside = Words::from_iter([word(t)]);
         let tired = self.walked > 400;
         if !tired {
-            self.reach(self.state, &mut outside);
+            self.reach(self.state, &mut outside)?;
             self.walked += outside.len();
         }
         self.among(
@@ -422,20 +434,20 @@ impl Plan<'_> {
         )
     }
 
-    fn among(&mut self, t: T, wanted: &dyn Fn(T) -> bool, seen: &mut Words) -> Option<u8> {
-        stack(self.a);
+    fn among(&mut self, t: T, wanted: &dyn Fn(T) -> bool, seen: &mut Words) -> May<Option<u8>> {
+        stack(self.a)?;
         self.any(
             t,
-            &mut |p, _, x| match p.is_live(x) && seen.insert(word(x)) {
-                true if wanted(x) => Some(p.value(x)),
+            &mut |p, _, x| match p.is_live(x)? && seen.insert(word(x)) {
+                true if wanted(x) => Ok(Some(p.value(x)?)),
                 true => p.among(x, wanted, seen),
-                false => None,
+                false => Ok(None),
             },
         )
     }
 
-    fn parts(&mut self, t: T) -> Option<u8> {
-        self.any(t, &mut |p, _, x| (!is_atom(x)).then(|| p.value(x)))
+    fn parts(&mut self, t: T) -> May<Option<u8>> {
+        self.any(t, &mut |p, _, x| if is_atom(x) { Ok(None) } else { p.value(x).map(Some) })
     }
 
     fn is_successor(&self, t: T) -> bool {
@@ -443,25 +455,25 @@ impl Plan<'_> {
         tag(t) == CON && !is_none(row) && aux(t) == aux(row) * PAIR + 1
     }
 
-    fn node(&mut self, t: T) -> u8 {
-        match self.parts(t) {
+    fn node(&mut self, t: T) -> May<u8> {
+        Ok(match self.parts(t)? {
             Some(kind) => kind,
             None if self.is_successor(t) => DO_COUNT,
             None if (fixed(t)..len(t)).all(|k| is_atom(kid(t, k))) => DO_MAKE,
             None => DO_THUNK,
-        }
+        })
     }
 
-    fn value(&mut self, t: T) -> u8 {
-        stack(self.a);
-        if is_built(t) && self.is_live(t)
+    fn value(&mut self, t: T) -> May<u8> {
+        stack(self.a)?;
+        Ok(if is_built(t) && self.is_live(t)?
             || awaits_arguments(self.g, t)
             || (PRF..=COR).contains(&tag(t))
         {
-            self.node(t)
+            self.node(t)?
         } else {
-            self.shared(t).unwrap_or(DO_THUNK)
-        }
+            self.shared(t)?.unwrap_or(DO_THUNK)
+        })
     }
 
     fn last(&self, last: u8, other: u8) -> u8 {
@@ -469,41 +481,41 @@ impl Plan<'_> {
     }
 
     /// The callee's text keeps the functions, types and constants that it is given, but for what changes from turn to turn.
-    fn call(&mut self, t: T, recursion: bool) -> u8 {
+    fn call(&mut self, t: T, recursion: bool) -> May<u8> {
         if recursion {
             let (h, depth, on) = (kid(t, 0), self.ways.len(), self.at);
             if let Some(kind) =
-                self.any(t, &mut |p, k, x| (k > 0 && !is_atom(x)).then(|| p.value(x)))
+                self.any(t, &mut |p, k, x| if k > 0 && !is_atom(x) { p.value(x).map(Some) } else { Ok(None) })?
             {
                 let sure = matches!(self.ways[depth..], [k] if on == 1 && self.a.eval.carries(self.g, h, text(h), len(t) - 2, k - 1, &mut 512));
                 self.a.code.block().carried = 1 + u64::from(sure);
-                return kind;
+                return Ok(kind);
             }
             if let Some(at) = (1..len(t)).find(|&k| top(kid(t, k)) == 0) {
                 self.at = at;
-                return DO_COPY;
+                return Ok(DO_COPY);
             }
         }
-        self.among(t, &|x| !is_function(x), &mut Words::default())
-            .unwrap_or(self.last(DO_TAIL, DO_CALL))
+        Ok(self.among(t, &|x| !is_function(x), &mut Words::default())?
+            .unwrap_or(self.last(DO_TAIL, DO_CALL)))
     }
 
-    fn down(&mut self, t: T, k: usize) -> u8 {
+    fn down(&mut self, t: T, k: usize) -> May<u8> {
         self.ways.push(k);
         self.demand(kid(t, k))
     }
 
     /// The head form of `t` is needed.
-    fn demand(&mut self, t: T) -> u8 {
-        stack(self.a);
+    fn demand(&mut self, t: T) -> May<u8> {
+        stack(self.a)?;
         match tag(t) {
-            _ if is_atom(t) => return self.last(DO_RETURN, DO_FORCE),
+            _ if is_atom(t) => return Ok(self.last(DO_RETURN, DO_FORCE)),
             PROJ => {
-                return if is_ready(kid(t, 0)) {
+                return Ok(if is_ready(kid(t, 0)) {
                     DO_FIELD
                 } else {
-                    self.down(t, 0)
-                };
+                    self.down(t, 0)?
+                });
             }
             APP => {}
             _ => return self.node(t),
@@ -520,7 +532,7 @@ impl Plan<'_> {
                 {
                     return self.call(t, true);
                 } else if !stuck && tag(on) == FVAR {
-                    return DO_SWITCH;
+                    return Ok(DO_SWITCH);
                 }
             }
         } else if is_function(h) {
@@ -535,19 +547,19 @@ impl Plan<'_> {
                     self.ways.push(0);
                     x = kid(x, 0);
                     if !is_atom(x) && !self.is_successor(x) {
-                        return self.shared(x).unwrap_or(DO_CALL);
+                        return Ok(self.shared(x)?.unwrap_or(DO_CALL));
                     }
                 }
                 return self.demand(x);
             } else if len(t) == 3 {
-                return DO_OPERATE;
+                return Ok(DO_OPERATE);
             }
         }
-        self.parts(t).unwrap_or(self.last(DO_JUMP, DO_APPLY))
+        Ok(self.parts(t)?.unwrap_or(self.last(DO_JUMP, DO_APPLY)))
     }
 }
 
-pub fn plan(a: &mut Advice, g: &G, cx: T, state: T) -> u8 {
+pub fn plan(a: &mut Advice, g: &G, cx: T, state: T) -> May<u8> {
     let Block {
         site,
         steps,
@@ -574,12 +586,12 @@ pub fn plan(a: &mut Advice, g: &G, cx: T, state: T) -> u8 {
     let mut kind = if over && matches!(former(state), APP | PROJ) && top(state) != 0 {
         DO_TAIL
     } else {
-        p.demand(state)
+        p.demand(state)?
     };
     if kind == DO_SWITCH && large && !p.ways.is_empty() {
         // each case would get its own copy of all that waits for it
         p.ways.truncate(1);
-        kind = p.shared(kid(state, p.ways[0])).unwrap_or(DO_CALL);
+        kind = p.shared(kid(state, p.ways[0]))?.unwrap_or(DO_CALL);
     }
     let ways = [p.at].into_iter().chain(p.ways.into_iter().rev()).collect();
     let it = a.code.block();
@@ -589,7 +601,7 @@ pub fn plan(a: &mut Advice, g: &G, cx: T, state: T) -> u8 {
         matches!(kind, DO_THUNK | DO_COPY),
     );
     it.stuck &= kind != DO_APPLY;
-    kind
+    Ok(kind)
 }
 
 pub fn goes_down(a: &mut Advice) -> bool {
@@ -701,8 +713,9 @@ pub fn end_block(a: &mut Advice) -> bool {
 // Runs.
 
 #[inline(always)]
-pub fn ran(a: &mut Advice, registers: usize) {
-    tick(a, registers as u64 / 4 + 1);
+pub fn ran(a: &mut Advice, registers: usize) -> May {
+    tick(a, registers as u64 / 4 + 1)?;
+    Ok(())
 }
 
 /// Not if this is the state of the block that is being made, which has come to be a constant.
@@ -717,8 +730,8 @@ pub fn enters(a: &mut Advice, row: T) -> bool {
 
 /// The call is the node `t` with these kids.
 #[inline(always)]
-pub fn is_remembered(a: &mut Advice, h: &Heap, site: u64, t: T, kids: &Vec<T>) -> bool {
-    tick(a, 1) || a.code.recalls(h, site, t, kids, false, a.spent)
+pub fn is_remembered(a: &mut Advice, h: &Heap, site: u64, t: T, kids: &Vec<T>) -> May<bool> {
+    Ok(tick(a, 1)? || a.code.recalls(h, site, t, kids, false, a.spent))
 }
 
 /// The work that no remembered call stands for.

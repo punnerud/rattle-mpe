@@ -4,7 +4,7 @@
 //! Whether items meet the premises of the theorems (`Cone` and `AxiomFree` in the proof). Not proved.
 use crate::*;
 use std::collections::HashSet;
-use store::{aux, kid, len, tag};
+use store::{May, aux, kid, len, tag};
 
 type Met = HashSet<u64, std::hash::BuildHasherDefault<advice::cof::Mix>>;
 
@@ -20,15 +20,15 @@ pub struct Census {
 
 impl Kernel {
     /// `items`: by table and id, as on the wire.
-    pub fn census(&self, items: &[(u8, u32)]) -> Census {
+    pub fn census(&self, items: &[(u8, u32)]) -> May<Census> {
         let Some(shared) = &self.0 else {
             let absent = items.len();
-            return Census {
+            return Ok(Census {
                 absent,
                 ..Census::default()
-            };
+            });
         };
-        let t = shared.lock();
+        let t = shared.lock()?;
         let asked = items
             .iter()
             .map(|&(table, id)| key([DEF, DATA, RECORD][usize::from(table)], id.into()));
@@ -53,6 +53,6 @@ impl Kernel {
             todo.extend((0..len(below)).map(|i| aux(kid(below, i))));
         }
         it.without_a_body.sort_unstable();
-        it
+        Ok(it)
     }
 }

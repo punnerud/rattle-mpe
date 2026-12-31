@@ -1,5 +1,4 @@
-antt_unwind        c:../unwind/shim.c
-antt_proved_store  ../store/lib.rs    std antt_unwind
+antt_proved_store  ../store/lib.rs    std
 antt_proved_wide   ../wide/lib.rs     std
 antt_proved_kernel ../kernel/lib.rs   std antt_proved_store antt_proved_wide
 workload           rattle.rs          std antt_proved_store antt_proved_kernel

@@ -4,7 +4,7 @@
 //! TRUSTED, and safe: the lasting nodes of a session, in which all its threads look before they make one.
 //! The proof assumes that an answer is no tree or one that was added. That it is the right one is tested.
 
-use super::{NONE, T, hint, raw};
+use super::{May, NONE, Stop, T, hint, raw};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const SHARDS: usize = if cfg!(miri) { 4 } else { 1 << 12 };
@@ -30,20 +30,29 @@ struct Shard {
     count: usize,
 }
 
-fn free(count: usize) -> Vec<Slot> {
+/// For life/tests.rs: as if the process had no address space for a shard.
+#[cfg(test)]
+pub static NO_ADDRESSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn free(count: usize) -> May<Vec<Slot>> {
+    #[cfg(test)]
+    if NO_ADDRESSES.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(Stop::NoRoom);
+    }
     let mut all = Vec::new();
-    all.try_reserve_exact(count)
-        .unwrap_or_else(|_| hint::no_room());
+    if all.try_reserve_exact(count).is_err() {
+        return Err(Stop::NoRoom);
+    }
     all.resize(count, Slot(0, raw::leaf(NONE, 0, 0)));
-    all
+    Ok(all)
 }
 
 impl Pool {
-    pub fn open() -> Pool {
-        Pool {
+    pub fn open() -> May<Pool> {
+        Ok(Pool {
             shards: (0..SHARDS).map(|_| Mutex::default()).collect(),
-            recent: free(RECENT),
-        }
+            recent: free(RECENT)?,
+        })
     }
 }
 
@@ -63,16 +72,17 @@ impl Shard {
     }
 
     #[cold]
-    fn grow(&mut self) {
-        let old = std::mem::replace(&mut self.slots, free(self.count * 7 / 4 + 8).into());
+    fn grow(&mut self) -> May {
+        let old = std::mem::replace(&mut self.slots, free(self.count * 7 / 4 + 8)?.into());
         old.iter()
             .filter(|it| raw::tag(it.1) != NONE)
             .for_each(|it| *self.slot(it.0, |_| false) = *it);
+        Ok(())
     }
 }
 
 /// The pool's node with these parts. If it has none, `new` is added and is the answer. Pass `none()` as `new` to look without adding.
-pub fn share(p: &mut Pool, new: T, tag: u8, aux: u64, kids: &[T]) -> T {
+pub fn share(p: &mut Pool, new: T, tag: u8, aux: u64, kids: &[T]) -> May<T> {
     let key = hint::node_key(0, tag, aux, kids);
     let (hash, at) = ((key >> 48) as u16, (key >> 32) as usize);
     let wanted = |it: Slot| it.0 == hash && super::is(it.1, tag, aux, kids);
@@ -82,7 +92,7 @@ pub fn share(p: &mut Pool, new: T, tag: u8, aux: u64, kids: &[T]) -> T {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if 5 * shard.count >= 4 * shard.slots.len() {
-            shard.grow();
+            shard.grow()?;
         }
         let slot = shard.slot(hash, wanted);
         if raw::tag(slot.1) != NONE {
@@ -91,8 +101,8 @@ pub fn share(p: &mut Pool, new: T, tag: u8, aux: u64, kids: &[T]) -> T {
             (*slot, *recent) = (Slot(hash, new), Slot(hash, new));
             shard.count += 1;
         } else {
-            return new;
+            return Ok(new);
         }
     }
-    recent.1
+    Ok(recent.1)
 }

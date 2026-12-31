@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Small enough for Miri (miri.sh), which judges each access; those named `threads` run under many schedules.
-//! Changed for Rattle: what unwinds with `Full` is caught by `catch::within`; a panic aborts, so the test that caught one
-//! is `should_panic`.
+//! Changed for Rattle: `Full` is a value, and `unwrap` says where none is expected; a panic aborts, so the test that
+//! caught one is `should_panic`.
 
 use super::*;
 use std::sync::Mutex;
 
 fn arena(lasting: bool) -> (Arena, Cells) {
     // SAFETY: each test reads a node only while its arena stands and has not been reset.
-    unsafe { reserve(lasting, 1 << 21) }
+    unsafe { reserve(lasting, 1 << 21).unwrap() }
 }
 
 fn number(n: u64) -> T {
@@ -24,8 +24,8 @@ fn make(a: &mut Arena, parts: &Parts, cells: bool) -> T {
     let (tag, flags, aux, top, weight, kids, mask, loose, list) = parts.clone();
     let kids = Vec::from_iter(kids.into_iter().map(T));
     match flags & 8 {
-        0 => closed_node(a, tag, flags, aux, top, weight, &kids, cells),
-        _ => open_node(a, tag, flags, aux, top, weight, &kids, mask, loose, &list),
+        0 => closed_node(a, tag, flags, aux, top, weight, &kids, cells).unwrap(),
+        _ => open_node(a, tag, flags, aux, top, weight, &kids, mask, loose, &list).unwrap(),
     }
 }
 
@@ -91,17 +91,16 @@ fn nodes_of_each_shape_read_back_beside_those_of_each_other() {
 fn an_arena_is_filled_to_its_last_word_and_no_further() {
     for (lasting, aux) in [(true, 0), (true, 1), (false, 0)] {
         // SAFETY: no node is read after the drop.
-        let (mut a, _) = unsafe { reserve(lasting, 1 << 12) };
+        let (mut a, _) = unsafe { reserve(lasting, 1 << 12).unwrap() };
         let mut made = Vec::new();
         for kids in [100, 7, 1, 0] {
             let kids = vec![number(kids as u64); kids];
-            let fill = || {
+            let mut fill = || -> May {
                 loop {
-                    made.push(closed_node(&mut a, 9, 0, aux, 0, 1, &kids, false));
+                    made.push(closed_node(&mut a, 9, 0, aux, 0, 1, &kids, false)?);
                 }
             };
-            let end: Result<(), i32> = crate::catch::within(fill);
-            assert!(end == Err(crate::catch::FULL));
+            assert!(matches!(fill(), Err(Stop::Full)));
         }
         assert!(used(&a) <= 1 << 12 && used(&a) + 24 > 1 << 12);
         for t in made {
@@ -114,7 +113,7 @@ fn an_arena_is_filled_to_its_last_word_and_no_further() {
 fn a_short_link_reaches_what_age_promises_and_holds_nothing_else() {
     let (mut a, _) = arena(true);
     let short =
-        |a: &mut Arena, kids: usize| closed_node(a, 9, 0, 0, 0, 1, &vec![T(0); kids], false);
+        |a: &mut Arena, kids: usize| closed_node(a, 9, 0, 0, 0, 1, &vec![T(0); kids], false).unwrap();
     let [linked, far] = [(); 2].map(|()| short(&mut a, 0));
     let row = Vec::from_iter((0..60).map(|_| short(&mut a, 0)));
     set_link(&mut a, linked, far);
@@ -123,7 +122,7 @@ fn a_short_link_reaches_what_age_promises_and_holds_nothing_else() {
     let near = *row.iter().find(|&&it| age(&a, it) != 0).expect("in reach");
     // (no node has more before it)
     let list = Vec::from_iter(64..128);
-    let over = open_node(&mut a, 9, 8, 0, 0, 1, &[near], 0, 128, &list);
+    let over = open_node(&mut a, 9, 8, 0, 0, 1, &[near], 0, 128, &list).unwrap();
     set_link(&mut a, near, over);
     let beyond = short(&mut a, 0);
     assert!(same(link(&a, near), over) && same(link(&a, linked), far));
@@ -144,8 +143,8 @@ fn cells_serve_one_key_until_they_are_forgotten() {
     let (key, other) = (number(1), number(2));
     for _ in 0..2 {
         reset(&mut a, &mut c, 1 << 12);
-        let [x, y] = [(); 2].map(|()| closed_node(&mut a, 9, 0, 0, 0, 1, &[key], true));
-        let plain = closed_node(&mut a, 9, 0, 0, 0, 1, &[key], false);
+        let [x, y] = [(); 2].map(|()| closed_node(&mut a, 9, 0, 0, 0, 1, &[key], true).unwrap());
+        let plain = closed_node(&mut a, 9, 0, 0, 0, 1, &[key], false).unwrap();
         assert!(serves(&c, other, x) && !serves(&c, key, plain) && !serves(&c, key, key));
         assert!(same(cell(&c, 0, key, x), T(0)) && same(cell(&c, 1, key, x), T(0)));
         set_cell(&mut c, 1, key, x, y);
@@ -160,8 +159,8 @@ fn cells_serve_one_key_until_they_are_forgotten() {
 #[should_panic]
 fn a_lasting_node_is_not_made_over_a_tasks() {
     let ((mut lasting, _), (mut task, _)) = (arena(true), arena(false));
-    let kid = closed_node(&mut task, 9, 0, 0, 0, 1, &[], false);
-    closed_node(&mut lasting, 9, 0, 0, 0, 1, &[kid], false);
+    let kid = closed_node(&mut task, 9, 0, 0, 0, 1, &[], false).unwrap();
+    closed_node(&mut lasting, 9, 0, 0, 0, 1, &[kid], false).unwrap();
 }
 
 /// As the door does: one thread at a time makes lasting nodes and links them, and all read those that were made, with no lock.
@@ -182,7 +181,7 @@ fn threads_read_nodes_while_their_neighbors_and_links_are_written() {
                         t
                     };
                     assert_eq!(&parts(t), shape);
-                    let over = closed_node(&mut own, 9, 0, 0, 0, 1, &[t], true);
+                    let over = closed_node(&mut own, 9, 0, 0, 0, 1, &[t], true).unwrap();
                     set_link(&mut own, t, over);
                     assert!(same(link(&own, t), T(0)) && len(kid(t, 0)) < 2);
                 }
