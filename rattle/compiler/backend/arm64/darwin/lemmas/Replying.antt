@@ -398,7 +398,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
     (resumes : IsBounded (finds_transfer find) (result_of_transfer s)
         → Returns (finds_transfer find) asker (result_of_transfer s) (moved_back s)
         → host.kernel.Resumes asker (result_of_transfer s) (moved_back s)) where
-  pub may_write : host.system_calls "write" ≡ some mac_write → MayReply more abi host asker s (writes_of s) (result_of_transfer s) (moved_back s)
+  pub may_write : host.system_calls "write" ≡ some mac_write → MayReply more abi host asker s (writes_of s) (received_of (writes_of s) s) (result_of_transfer s) (moved_back s)
   may_write has = record {
     row = mac_write;
     has_row = has;
@@ -407,7 +407,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
     resumes = resumes (transfer_bounded s find) (has_form s asker same (answered s) find);
   }
 
-  pub may_read : host.system_calls "read" ≡ some mac_read → MayReply more abi host asker s (reads_of s) (result_of_transfer s) (moved_back s)
+  pub may_read : host.system_calls "read" ≡ some mac_read → MayReply more abi host asker s (reads_of s) (received_of (reads_of s) s) (result_of_transfer s) (moved_back s)
   may_read has = record {
     row = mac_read;
     has_row = has;
@@ -547,7 +547,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
     (resumes : Returns (finds_transfer find) asker (result_of_transfer s) (moved_back s)
         → Answered long_answer (result_of_transfer s) ((moved_back s).x 0)
         → host.kernel.Resumes asker (told_as_report (result_of_transfer s)) (moved_back s)) where
-  pub may_report : host.system_calls "report" ≡ some report → MayReply more abi host asker s (reports_of s) (told_as_report (result_of_transfer s)) (moved_back s)
+  pub may_report : host.system_calls "report" ≡ some report → MayReply more abi host asker s (reports_of s) (received_of (reports_of s) s) (told_as_report (result_of_transfer s)) (moved_back s)
   may_report has = record {
     row = report;
     has_row = has;

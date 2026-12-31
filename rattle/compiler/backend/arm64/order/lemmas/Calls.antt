@@ -1041,14 +1041,15 @@ abbrev pub filled_bytes : Option (ℕ × ℕ) → Registers → Bytes → (addre
 filled_bytes none _ bytes = bytes
 filled_bytes (some buffer) s _ = λ a. kept_byte s (a - buffer.0 % 2 ^ 64)
 
--- What an earlier word of a call stores `offset` bytes into its buffer: the byte of that number in another answer than
--- the call's own word takes, so that the two buffers can hold any bytes, each without regard to the other.
-abbrev pub part_byte : Registers → (offset : ℕ) → ℕ
-part_byte s offset = answer s 81 / 256 ^ offset % 256
+-- What the word of part `part` of a call stores `offset` bytes into its buffer: the byte of that number in an answer that
+-- no other part takes, nor the call's own word, so that the buffers can hold any bytes, each without regard to the others.
+-- Part 1 takes answer 81 and each further part one 4096 places on.
+abbrev pub part_byte : Registers → (part offset : ℕ) → ℕ
+part_byte s part offset = answer s (81 + (part - 1) * 4096) / 256 ^ offset % 256
 
-abbrev pub part_bytes : Option (ℕ × ℕ) → Registers → Bytes → (address : ℕ) → ℕ
-part_bytes none _ bytes = bytes
-part_bytes (some buffer) s _ = λ a. part_byte s (a - buffer.0 % 2 ^ 64)
+abbrev pub part_bytes : Option (ℕ × ℕ) → Registers → (part : ℕ) → Bytes → (address : ℕ) → ℕ
+part_bytes none _ _ bytes = bytes
+part_bytes (some buffer) s part _ = λ a. part_byte s part (a - buffer.0 % 2 ^ 64)
 
 -- Only the bytes of the access count, so it needn't say of the others that they stay.
 abbrev pub sets : Op → Registers → Bytes → (address : ℕ) → ℕ
@@ -1062,7 +1063,7 @@ sets sends _ bytes = bytes
 sets fills s _ = λ a. kept_byte s (a - s.x 1 % 2 ^ 64)
 sets (silently _) _ bytes = bytes
 sets (answers c) s bytes = filled_bytes (fills_of c s) s bytes
-sets (reads_part c part) s bytes = part_bytes (part_stored c part s) s bytes
+sets (reads_part c part) s bytes = part_bytes (part_stored c part s) s part bytes
 sets closes s _ = λ a. kept_byte s (a - s.x 0 % 2 ^ 64)
 
 -- Whether the call's earlier words read a path (`ByShape`).

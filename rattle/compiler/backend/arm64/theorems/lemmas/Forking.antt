@@ -20,7 +20,7 @@ from Rattle.arm64_processor.specs.Chip use HasWord
 from Rattle.arm64_theorems.specs.Lemmas.Counting use Unborn
 from Rattle.arm64_theorems.specs.Lemmas.InProcess use
     IsBounded, IsSettled, placed, said_at_is, said_before, said_before_more, said_before_none, turns_say_more, turns_say_none, settled_moved, thread_says, turns_say, heard_at, hears, Turned,
-    AnswersFit, CallsReach, FitsAt, Grants, filled_here, HasPageCalls, IsAt, IsBegun, NeverComes, Stands, Turned, by_call, final_byte, held_in, is_said, place_ready, quiet_word, between, can_in, barrier_at, below_count, joined_nothing, said_from, walks_to, Place, knows_from, said_from_none, said_from_next, no_race_at, ready_here, stands_moved, turn
+    AnswersFit, CallsReach, FitsAt, Grants, filled_here, HasPageCalls, IsAt, IsBegun, NeverComes, Stands, Turned, is_said, place_ready, quiet_word, between, can_in, barrier_at, below_count, joined_nothing, said_from, walks_to, Place, knows_from, said_from_none, said_from_next, no_race_at, ready_here, stands_moved, turn
 from Rattle.arm64_theorems.specs.Lemmas.Landed use Goes, IsOut, IsLanded, goes_twice, heard_after, heard_twice
 from Rattle.arm64_theorems.specs.Lemmas.Tabled use IsTabled, Owed, nothing_owed
 from Rattle.arm64_theorems.specs.Lemmas.Shutting use AreShut
@@ -504,7 +504,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
         stands = λ x. at_first_stands x (ℕ_discrete x 0);
         -- No thread has had a turn, so none has stored anything in a call.
         copied = λ x _ a k _ under _ _ _. absurd (omega only (under, seen_begun x));
-        stored = λ x _ _ a _ filled _ _ _. absurd (false≢true (sym (at_origin.unfilled x a) ∙ filled));
+        stored = λ x _ _ a _ filled _ _. absurd (false≢true (sym (at_origin.unfilled x a) ∙ filled));
       };
       unbegun = λ i _ not_first. map_other i not_first;
       standing = λ t i is. stands_first t i is;
@@ -1275,7 +1275,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
                       ∙ ap (λ r. filled_here word_at r a) same_state_
                 ]
               ];
-              stored = λ x can up a low filled cl word held. elim (ℕ_discrete x m) [
+              stored = λ x can up a low filled value held. elim (ℕ_discrete x m) [
                 | yes is_m ↦
                     let ready_ : is_being_filled (now_next.tasks x) a ≡ false =
                       ap (λ y. is_being_filled (now_next.tasks y) a) is_m ∙ ap (λ task. is_being_filled task a) born.2.1 in
@@ -1298,10 +1298,8 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
                           | inl up_before ↦ taken.turned.still x up_before
                           | inr never ↦ absurd (never _ _ can_old)
                         ] in
-                      taken.turned.at_next.stored x can_old up_old a low filled cl
-                        (ap (λ (r : Registers). word_at r.pc) same_state_ ∙ word)
-                        (ap (λ (r : Registers). held_in cl r a) same_state_ ∙ held)
-                      ∙ ap (λ r. final_byte (by_call cl) r a) same_state_
+                      taken.turned.at_next.stored x can_old up_old a low filled value
+                        (rw (← same_state_) at held)
                 ]
               ];
               tabled = owed_less u_next.memory taken.turned.at_next.owed owed_then now_next (one_less taken.turned.at_next.owed m)

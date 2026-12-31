@@ -61,7 +61,7 @@ from RattleMacos.SystemCalls use may_open, meaning
 from RattleLanguage.Bytes use range
 from RattleThreads.Kernel use Transfer, bytes_in, request_for, sent_from
 from Rattle.arm64_order.specs.Lemmas.Calls use kept_byte
-from Rattle.arm64_theorems.specs.Lemmas.InProcess use call_filled, path_from, path_sent, received_of, second_from, with_path
+from Rattle.arm64_theorems.specs.Lemmas.InProcess use call_filled, path_from, path_sent, received_for, received_of, second_from, stored_all, with_path
 from Rattle.arm64_theorems.specs.Lemmas.Scanning use length_by_steps, length_is_path, path_length
 from Rattle.arm64_order.specs.Lemmas.ByShape use path_register, path_limit, second_register, two_paths
 from Rattle.arm64_order.specs.Lemmas.Calls use scans_path
@@ -543,7 +543,7 @@ abbrev pub asked_by : NamedCall → Registers → Transfer
 asked_by c s = record {
   name = name_of c s; arguments = arguments_of_call c s;
   sent = path_sent c s ++ (call_filled (part_of c 0 s) ++ call_filled (sends_of c s)); unshown = 0;
-  filled = call_filled (part_stored c 1 s) ++ call_filled (fills_of c s);
+  filled = stored_all c s ++ call_filled (fills_of c s);
   lent = none;
 }
 
@@ -617,7 +617,7 @@ pub record IsRowOf (c : NamedCall) (s : Registers) (row : Table.Row) : Type 0 wh
       → (meaning row).allows trace
           record {
             request = request_for (asked_by c s) (sent_from memory (asked_by c s));
-            received = received_of (asked_by c s) s; result = result;
+            received = received_for c s; result = result;
           } ≡ true
 
 -- A success is below its row's limit and isn't the word that says failed; a failure's number is below the row's.
@@ -2546,7 +2546,7 @@ getsockname_is s = record {
     }
   where
     go : (trace : List Event) (memory : ℕ → ℕ) (result : ℤ) → InShape zero_shape result
-        → (meaning getsockname_row).allows trace record { request = request_for (asked_by c_getsockname s) (sent_from memory (asked_by c_getsockname s)); received = received_of (asked_by c_getsockname s) s; result = result } ≡ true
+        → (meaning getsockname_row).allows trace record { request = request_for (asked_by c_getsockname s) (sent_from memory (asked_by c_getsockname s)); received = received_for c_getsockname s; result = result } ≡ true
     go _ _ (pos count) small =
         let is = succeeds count 1 small (omega only []) in
         grind_qf only (is.0, is.1)
@@ -2572,7 +2572,7 @@ getpeername_is s = record {
     }
   where
     go : (trace : List Event) (memory : ℕ → ℕ) (result : ℤ) → InShape zero_shape result
-        → (meaning getpeername_row).allows trace record { request = request_for (asked_by c_getpeername s) (sent_from memory (asked_by c_getpeername s)); received = received_of (asked_by c_getpeername s) s; result = result } ≡ true
+        → (meaning getpeername_row).allows trace record { request = request_for (asked_by c_getpeername s) (sent_from memory (asked_by c_getpeername s)); received = received_for c_getpeername s; result = result } ≡ true
     go _ _ (pos count) small =
         let is = succeeds count 1 small (omega only []) in
         grind_qf only (is.0, is.1)
@@ -2598,7 +2598,7 @@ accept_is s = record {
     }
   where
     go : (trace : List Event) (memory : ℕ → ℕ) (result : ℤ) → InShape small_shape result
-        → (meaning accept_row).allows trace record { request = request_for (asked_by c_accept s) (sent_from memory (asked_by c_accept s)); received = received_of (asked_by c_accept s) s; result = result } ≡ true
+        → (meaning accept_row).allows trace record { request = request_for (asked_by c_accept s) (sent_from memory (asked_by c_accept s)); received = received_for c_accept s; result = result } ≡ true
     go _ _ (pos count) small =
         let is = succeeds count (2 ^ 31) small (omega only []) in
         grind_qf only (is.0, is.1)
@@ -2673,7 +2673,7 @@ got_is s o which = record {
     }
   where
     go : (trace : List Event) (memory : ℕ → ℕ) (result : ℤ) → InShape zero_shape result
-        → (meaning (got_row o)).allows trace record { request = request_for (asked_by c_getsockopt s) (sent_from memory (asked_by c_getsockopt s)); received = received_of (asked_by c_getsockopt s) s; result = result } ≡ true
+        → (meaning (got_row o)).allows trace record { request = request_for (asked_by c_getsockopt s) (sent_from memory (asked_by c_getsockopt s)); received = received_for c_getsockopt s; result = result } ≡ true
     go _ _ (pos count) small =
         let is = succeeds count 1 small (omega only []) in
         grind_qf only (is.0, is.1)
