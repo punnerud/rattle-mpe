@@ -102,11 +102,11 @@ mod _ where
   -- What the walk adds at its two calls is what `heard_at` says of them, which is what a run of the words has on its trace.
   pub write_is_heard : let now = (walk 4 (started answers_well 0) []).0 in
       asks_then_hears 1 by_write now.registers now.bytes ≡ heard_at word_at 1 now.registers now.bytes
-  write_is_heard = says_move word_at 1 _ _ by_write refl refl
+  write_is_heard = says_move word_at 1 _ _ by_write refl refl refl
 
   pub report_is_heard : let now = (walk 13 (started answers_well 0) []).0 in
       asks_then_hears 1 by_report now.registers now.bytes ≡ heard_at word_at 1 now.registers now.bytes
-  report_is_heard = says_move word_at 1 _ _ by_report refl refl
+  report_is_heard = says_move word_at 1 _ _ by_report refl refl refl
 
   pub nothing_stops_it : goes 15 (started answers_well 0) ≡ true
   nothing_stops_it = refl

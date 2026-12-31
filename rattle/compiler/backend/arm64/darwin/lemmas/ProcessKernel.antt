@@ -621,7 +621,7 @@ mod _ (declared : List Called) (abi : the_abi declared) (traps_of : Image) where
 
           comes : (before after : Registers) (symbol : Name) (found : Service) (result : ℤ)
               → ((symbol ≡ limits_symbol) × (argument before 0 % 2 ^ 32 ≡ 3))
-                ⊎ ((symbol ≡ count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200))
+                ⊎ ((symbol ≡ count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200) × (the_may count_symbol before.sp ≡ true))
               → before.pc ≡ address symbol
               → service before ≡ some found
               → Resumed (signal_at before.pc) before result after

@@ -8,6 +8,10 @@
 from Arm64.Decode use Instr, decode
 from Arm64.State use Registers
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_order.specs.Lemmas.ByShape use asks_start
+from Rattle.arm64_order.specs.Lemmas.Calls use returned_from_others, row_back
+from RattleThreads.Kernel use yields
+from Rattle.arm64_darwin.specs.Threads use is_transfer
 from Rattle.arm64_darwin.specs.Listed use
     gathering, scattering, sending, gathering_at, scattering_at, receiving
 from Rattle.arm64_darwin.specs.Lemmas.Moving use not_run_unmoved
@@ -77,7 +81,7 @@ from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use InShape, IsShape, IsShaped
 from Rattle.arm64_order.specs.Lemmas.ByShape use
     command_of,
     Gives, Shape, as_int, as_long, as_unsigned, as_length, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir,
-    c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_getattrlistbulk, c_getsockname, c_getsockopt, c_poll, c_openat, c_chdir, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getpeername, c_accept, events_shape, int_at, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, error_of, kept_word, name_of, shape_of,
+    c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_sysconf, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_getattrlistbulk, c_getsockname, c_getsockopt, c_poll, c_openat, c_chdir, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getpeername, c_accept, events_shape, int_at, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, error_of, kept_word, name_of, shape_of,
     small_shape, zero_shape
 from Rattle.arm64_order.specs.Lemmas.Calls use back_from, result_for_call
 from Rattle.arm64_theorems.specs.Lemmas.InProcess use with_path, KeepsCallers, called_of, reports_of
@@ -229,7 +233,9 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (ima
   abbrev pub AtNamed : Service → Registers → Type 0
   AtNamed service s =
       (c : NamedCall) × (s.pc ≡ address_of (function_of c))
-        × (has_room c (argument s) ≡ true) × (service ≡ finds_transfer (find_of_row (plain_row c s) (argument s)))
+        × (((has_room c (argument s) ≡ true) × (service ≡ finds_transfer (find_of_row (plain_row c s) (argument s))))
+          -- `sysconf` asked with the start's question only returns (`IsStarted.serves_count`).
+          ⊎ ((asks_start c s ≡ true) × (service ≡ yields)))
 
   abbrev pub AtMap : Service → Registers → Type 0
   AtMap service s = AtMapping service s ⊎ (AtReport service s ⊎ AtNamed service s)
@@ -254,9 +260,10 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (ima
   abbrev pub HasNamedForm : (before : Registers) (result : ℤ) (after : Registers) → Type 0
   HasNamedForm before result after =
       (c : NamedCall) × (before.pc ≡ address_of (function_of c))
-        × RowReturns (record {
+        × (RowReturns (record {
             name = (base_row c).name; symbol = symbol_of_row (base_row c); answer = answer_of_row (base_row c); kinds = [];
           }) before result after
+          ⊎ ((asks_start c before ≡ true) × Returns yields before result after))
 
   abbrev pub HasStartForm : (before : Registers) (result : ℤ) (after : Registers) → Type 0
   HasStartForm before result after = HasCallForm before result after ⊎ (HasReportForm before result after ⊎ HasNamedForm before result after)
@@ -319,6 +326,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (ima
   answer_of_plain c_kqueue _ = refl
   answer_of_plain c_getpid _ = refl
   answer_of_plain c_getuid _ = refl
+  answer_of_plain c_sysconf _ = refl
   answer_of_plain c_getentropy _ = refl
   answer_of_plain c_clock_gettime _ = refl
   answer_of_plain c_pread _ = refl
@@ -339,15 +347,15 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (ima
   answer_of_plain c_fchmodat _ = refl
   answer_of_plain c_fchownat _ = refl
 
-  pub returns_named : (c : NamedCall) (s asker : Registers) → KeepsCallers s asker
+  returns_row : (c : NamedCall) (s asker : Registers) → KeepsCallers s asker
       → IsShaped (shape_of c s) (result_for_call c s) (kept_word (shape_of c s) (answer s 0))
           (error_of (shape_of c s) (answer s 0) (answer s 80))
       → RowReturns (record {
           name = (base_row c).name; symbol = symbol_of_row (base_row c); answer = answer_of_row (base_row c); kinds = [];
-        }) asker (result_for_call c s) (back_from c s)
-  returns_named c s asker same shape = record {
+        }) asker (result_for_call c s) (row_back c s)
+  returns_row c s asker same shape = record {
       to_caller = ap (λ x. x % 2 ^ 64) (sym same.link);
-      gives_result = subst⁻¹ (λ (form : Answer). Answered form (result_for_call c s) ((back_from c s).x 0)) (answer_of_plain c s)
+      gives_result = subst⁻¹ (λ (form : Answer). Answered form (result_for_call c s) ((row_back c s).x 0)) (answer_of_plain c s)
         shape.gives;
       tells_error = shape.tells;
       keeps_stack = sym same.stack;
@@ -355,16 +363,29 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (ima
       keeps_doubles = λ number from to. half number from to ∙ ap (λ q. q % 2 ^ 64) (sym (same.doubles number from to));
     }
     where
-      kept_there : (number : ℕ) → (leb 19 number && ltb number 30) ≡ true → (back_from c s).x number ≡ s.x number
+      kept_there : (number : ℕ) → (leb 19 number && ltb number 30) ≡ true → (row_back c s).x number ≡ s.x number
       kept_there number kept = grind_qf only kept
 
-      half : (number : ℕ) → 8 ≤ number → number < 16 → (back_from c s).q number % 2 ^ 64 ≡ s.q number % 2 ^ 64
+      half : (number : ℕ) → 8 ≤ number → number < 16 → (row_back c s).q number % 2 ^ 64 ≡ s.q number % 2 ^ 64
       half number low high = grind_qf only (low, high)
+
+  pub returns_named : (c : NamedCall) (s asker : Registers) → asks_start c s ≡ false → KeepsCallers s asker
+      → IsShaped (shape_of c s) (result_for_call c s) (kept_word (shape_of c s) (answer s 0))
+          (error_of (shape_of c s) (answer s 0) (answer s 80))
+      → RowReturns (record {
+          name = (base_row c).name; symbol = symbol_of_row (base_row c); answer = answer_of_row (base_row c); kinds = [];
+        }) asker (result_for_call c s) (back_from c s)
+  returns_named c s asker unasked same shape =
+      subst⁻¹ (λ (q : Bool). RowReturns (record {
+            name = (base_row c).name; symbol = symbol_of_row (base_row c); answer = answer_of_row (base_row c); kinds = [];
+          }) asker (result_for_call c s) (cond q (returned_from_others s) (row_back c s)))
+        unasked (returns_row c s asker same shape)
 
   -- A service of one of these calls is no report's.
   pub not_reporting : {find : (ℕ → ℕ) → Option Transfer} {s asker : Registers} → AtNamed (finds_transfer find) asker
       → (seen : ℕ → ℕ) × IsFound find seen (reports_of s) → ⊥
-  not_reporting {find} {s} {asker} (c, _, room, same) found =
+  not_reporting (_, _, inr (_, is)) _ = absurd (false≢true (sym (ap is_transfer is)))
+  not_reporting {find} {s} {asker} (c, _, inl (room, same)) found =
       let call = found_as c asker room in
       let names : "report" ≡ name_of c (with_path c found.0 asker) =
         served_names find (find_of_row (plain_row c asker) (argument asker)) found.0 _ _ same (found.1 found.0 (λ _ _. refl))
@@ -548,7 +569,8 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (ima
           | inr (inl (inr (inr (inr (inl (_, mapped)))))) ↦ mapped.keeps_stack
           | inr (inl (inr (inr (inr (inr (_, _, returns_it)))))) ↦ returns_it.keeps_stack
           | inr (inr (inl (_, _, (_, returns_it, _, _)))) ↦ returns_it.keeps_stack
-          | inr (inr (inr (_, _, returns_it))) ↦ returns_it.keeps_stack
+          | inr (inr (inr (_, _, inl returns_it))) ↦ returns_it.keeps_stack
+          | inr (inr (inr (_, _, inr (_, returns_it)))) ↦ returns_it.keeps_stack
         ];
         new_stack_has_room = λ parent child forks. elim forks [
           | inl own ↦ it.new_stack_has_room parent child own
@@ -634,7 +656,8 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (ima
           | inr (inl (inr (inr (inr (inl (_, mapped)))))) ↦ mapped.keeps_stack
           | inr (inl (inr (inr (inr (inr (_, _, returns_it)))))) ↦ returns_it.keeps_stack
           | inr (inr (inl (_, _, (_, returns_it, _, _)))) ↦ returns_it.keeps_stack
-          | inr (inr (inr (_, _, returns_it))) ↦ returns_it.keeps_stack
+          | inr (inr (inr (_, _, inl returns_it))) ↦ returns_it.keeps_stack
+          | inr (inr (inr (_, _, inr (_, returns_it)))) ↦ returns_it.keeps_stack
         ];
         new_stack_has_room = λ parent child forks. elim forks [
           | inl own ↦ it.new_stack_has_room parent child own
@@ -660,6 +683,23 @@ is_maps _ = false
 reports_no_map : (asked : Bool) {find : (ℕ → ℕ) → Option Transfer} {size : ℕ} → only_if asked (finds_transfer find) ≡ some (maps size) → ⊥
 reports_no_map false is = none-ne-some _ is
 reports_no_map true is = cc only is
+
+only_no_map : (service : Service) → OnlyReturns service → is_maps service ≡ false
+only_no_map _ may_yield = refl
+only_no_map _ may_wait = refl
+only_no_map _ may_wake = refl
+
+only_no_transfer : (service : Service) → OnlyReturns service → is_transfer service ≡ false
+only_no_transfer _ may_yield = refl
+only_no_transfer _ may_wait = refl
+only_no_transfer _ may_wake = refl
+
+-- A report's call and a row's transfer bytes.
+transfers_more : (asked : Bool) {find : (ℕ → ℕ) → Option Transfer} {service : Service}
+    → only_if asked (finds_transfer find) ≡ some service → OnlyReturns service → ⊥
+transfers_more false is _ = none-ne-some _ is
+transfers_more true {service = service} is only =
+    true≢false (ap is_transfer (some-injective _ _ is) ∙ only_no_transfer service only)
 
 mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (quiet : Quiet) (abi : Abi (wider (silent_steps quiet)))
     (own : Host (processor_of (wider (silent_steps quiet)) abi)) (darwin : IsDarwin abi own.kernel own.image address_of may_call) where
@@ -699,7 +739,8 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
         | inl mapping ↦ mapping
         | inr further ↦ elim further [
             | inl (_, reports) ↦ absurd (reports_no_map (eqb (argument asker 0 % 2 ^ 32) 2) reports)
-            | inr (_, _, _, found) ↦ absurd (true≢false (ap is_maps found))
+            | inr (_, _, inl (_, found)) ↦ absurd (true≢false (ap is_maps found))
+            | inr (_, _, inr (_, found)) ↦ absurd (true≢false (ap is_maps found))
           ]
       ] in
       let is_word : word < 2 ^ 64 = elim may_be [
@@ -841,11 +882,12 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
                 (rows.2 _ is_report)
           | inr (inr named) ↦ absurd (not_reporting address_of may_call own.image quiet {s = s} {asker = asker} named found)
         ],
-        λ c is_call asker find asks is_there found same passes.
+        (λ c is_call unasked asker find asks is_there found same passes.
           elim is_there [
           | inl (_, _, _, is) ↦ absurd (cc only is)
           | inr (inl reports) ↦ absurd (not_called address_of may_call own.image quiet c asker find reports.1 found)
-          | inr (inr (other_call, at, room, served_here)) ↦
+          | inr (inr (_, _, inr (_, is))) ↦ absurd (false≢true (sym (ap is_transfer is)))
+          | inr (inr (other_call, at, inl (room, served_here))) ↦
               let call = found_as other_call asker room in
               let names : name_of c s ≡ name_of other_call (with_path other_call found.0 asker) =
                 served_names find (find_of_row (plain_row other_call asker) (argument asker)) found.0 _ _ served_here
@@ -863,9 +905,19 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
                 allows = λ trace memory. row.allows trace (result_for_call c s) memory shape.in_shape;
                 fits = shaped_fits address_of may_call own.image quiet (shape_of c s) (shape_is c s) (result_for_call c s) shape.in_shape;
                 resumes = inr (inr (inr (c, at ∙ ap (λ (d : NamedCall). address_of (function_of d)) (sym which),
-                  returns_named address_of may_call own.image quiet c s asker same shape)));
+                  inl (returns_named address_of may_call own.image quiet c s asker unasked same shape))));
               }
-        ])
+        ],
+        λ is asked asker service asks_it kind is_there same. elim is_there [
+          | inl (_, _, _, its) ↦ absurd (true≢false (sym (ap is_maps its) ∙ only_no_map service kind))
+          | inr (inl (_, reports)) ↦ absurd (transfers_more _ reports kind)
+          | inr (inr (c, at, inl (_, its))) ↦ absurd (true≢false (sym (ap is_transfer its) ∙ only_no_transfer service kind))
+          | inr (inr (c, at, inr (its_asked, its))) ↦
+              let returns : Returns yields asker (pos 0) (returned_from_others s) =
+                subst (λ (one : Service). Returns one asker (pos 0) (returned_from_others s)) its
+                  (others_may_answer service kind s asker same) in
+              inr (inr (inr (c, at, inr (its_asked, returns))))
+        ]))
 
     -- **It may give each answer that a run takes.**
     pub starting_fits : HasMoveRows word_at host.system_calls

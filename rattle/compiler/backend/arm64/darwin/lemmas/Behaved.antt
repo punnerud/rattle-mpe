@@ -4,7 +4,7 @@
 -- One kernel that is as `IsDarwin` says and as `Behaves` says of every row of the table, so that the two can be
 -- assumed together. It is the kernel of `System.antt` with libSystem's further functions at addresses of their own.
 
-from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use openat_row, renameat_row
+from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use openat_row, renameat_row, sysconf_row
 from Arm64.Decode use decode
 from Arm64.State use Registers
 from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
@@ -1201,3 +1201,35 @@ mod _ (abi : Running.Abi (darwin_chip (calling address witness_may []))) where
         keeps = λ i is. grind_qf only is;
         keeps_doubles = λ _ _ _. refl;
       }
+
+-- ## What is assumed of `sysconf` by name can be true
+
+-- `sysconf(_SC_NPROCESSORS_ONLN)` (58): this file's kernel serves it with the row's transfer and may give a count.
+abbrev sysconf_asks : Registers
+sysconf_asks = registers_at (address (symbol_of_row sysconf_row)) 58 0 0
+
+mod _ (abi : Running.Abi (darwin_chip (calling address witness_may []))) where
+  abbrev sysconf_service : Service
+  sysconf_service = finds_transfer (find_of_row sysconf_row (argument sysconf_asks))
+
+  sysconf_has_row : row_at sysconf_asks ≡ some sysconf_row
+  unfolding Rattle.linux.specs.Lemmas.Operands.path_size
+  sysconf_has_row = refl
+
+  pub sysconf_is_served : (kernel [] abi).service_at sysconf_asks ≡ some sysconf_service
+  unfolding Rattle.linux.specs.Lemmas.Operands.path_size
+  sysconf_is_served = refl
+
+  -- Ten processors.
+  pub sysconf_counts : (kernel [] abi).Resumes sysconf_asks (pos 10) (answered sysconf_asks 10)
+  sysconf_counts =
+      (sysconf_service, sysconf_is_served,
+        subst (λ row. Back [] abi row sysconf_service sysconf_asks (pos 10) (answered sysconf_asks 10)) (sym sysconf_has_row)
+          record {
+            to_caller = refl;
+            gives_result = (refl, omega);
+            tells_error = tt;
+            keeps_stack = refl;
+            keeps = λ i is. grind_qf only is;
+            keeps_doubles = λ _ _ _. refl;
+          })

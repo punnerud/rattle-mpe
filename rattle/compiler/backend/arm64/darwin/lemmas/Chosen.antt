@@ -26,7 +26,7 @@ from Rattle.arm64_order.specs.Lemmas.Calls use
     to_create, to_tell, to_stop, number_of, number_small, same_call, to_call, call_is_for, is_answered,
     first_word_of, to_part, part_call, part_index, is_part, part_is, part_true, part_numbers, numbered, call_numbered
 from Rattle.arm64_order.specs.Lemmas.ByShape use
-    NamedCall, c_openat, c_chdir, c_fstatat, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, parts_of
+    NamedCall, c_openat, c_chdir, c_fstatat, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_sysconf, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, parts_of
 from Rattle.arm64_order.specs.Lemmas.Calls use scans_path, scan_words
 from Rattle.arm64_order.specs.Lemmas.ByShape use path_limit
 from Rattle.arm64_order.specs.Lemmas.Calls use to_part
@@ -260,6 +260,7 @@ call_unpaged c_shutdown = refl
 call_unpaged c_kqueue = refl
 call_unpaged c_getpid = refl
 call_unpaged c_getuid = refl
+call_unpaged c_sysconf = refl
 call_unpaged c_getentropy = refl
 call_unpaged c_clock_gettime = refl
 call_unpaged c_pread = refl
@@ -315,6 +316,7 @@ call_unsilent c_shutdown = refl
 call_unsilent c_kqueue = refl
 call_unsilent c_getpid = refl
 call_unsilent c_getuid = refl
+call_unsilent c_sysconf = refl
 call_unsilent c_getentropy = refl
 call_unsilent c_clock_gettime = refl
 call_unsilent c_pread = refl
@@ -1680,7 +1682,8 @@ mod _ (image : Image) (is_unmap is_map is_other is_create is_close is_mapping is
             let small : chosen s.pc < 2 ^ 32 = is_small s.pc in
             grind_qf only small in
           absurd (false≢true (sym isnt ∙ quiet)),
-        λ c word. absurd (omega only (word, is_small s.pc, first_high c)))
+        (λ c word _. absurd (omega only (word, is_small s.pc, first_high c)),
+          λ word _. absurd (omega only (word, is_small s.pc, first_high c_sysconf))))
 
     replies_high : (c : NamedCall) → 0x100000200 ≤ replies_word c
     replies_high c = by_bool (asks_early c)
@@ -1714,7 +1717,8 @@ mod _ (image : Image) (is_unmap is_map is_other is_create is_close is_mapping is
           λ word. absurd (omega only (word, is_small _)),
           λ word. absurd (omega only (word, is_small _)),
           λ word. absurd (omega only (word, is_small _)),
-          λ c word. absurd (omega only (word, is_small _, replies_high c)))
+          (λ c word _. absurd (omega only (word, is_small _, replies_high c)),
+            λ word _. absurd (omega only (word, is_small _, replies_high c_sysconf))))
 
   mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (called : List Called)
       (abi : Running.Abi (darwin_chip (calling address_of may_call called))) (outside : AreOutside address_of image) where

@@ -11,6 +11,7 @@
 -- under `host` is a step under `stricter`: the two have the same runs.
 
 from Arm64.State use Registers
+from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use sysconf_row
 from Rattle.arm64_darwin.specs.Assumed use IsAssumedBeyond, IsAssumedOfMacos
 from Rattle.arm64_darwin.specs.MacAssumed use ClosesPages
 from Rattle.arm64_darwin.specs.Behaves use Behaves, find_of_row, may_ask_row, row_named, symbol_of_row, is_covered
@@ -38,10 +39,11 @@ from Rattle.arm64_theory.specs.Chip use HasWord
 from Rattle.arm64_darwin.specs.Lemmas.NamedServing use getentropy_row, pread_row, pwrite_row, readlinkat_row, sendto_row, sendto_left_out, bind_row, connect_row
 from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use renameatx_np_row, renameat_row, linkat_row, symlinkat_row, function_of, option_row, row_of_option, ioctl_row, ioctl_tiocgeta_row, ioctl_fionbio_row, poll_row, openat_row, chdir_row, fstatat_row, mkdirat_row, unlinkat_row, fchmodat_row, fchownat_row,
     futimens_row, sigprocmask_block_row, got_row, row_of_got, fstat_row, pipe_row, socketpair_row, proc_pidpath_row, fcopyfile_data_row, getattrlistbulk_row, kevent_row, kevent_change_row, getsockname_row, getpeername_row, accept_row, kevent_row_of, fcntl_row, fcntl_known, base_row, named_among, named_is_name, plain_row, flock_row, fchmod_row, socket_row, has_room, clock_gettime_row, nanosleep_row
+from Rattle.arm64_order.specs.Lemmas.ByShape use asks_start
 from Rattle.arm64_order.specs.Lemmas.ByShape use
     command_of,
     NamedCall, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen,
-    c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_getattrlistbulk, c_getsockname, c_getsockopt, c_getpeername, c_accept, int_at, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, SocketOption,
+    c_shutdown, c_kqueue, c_getpid, c_getuid, c_sysconf, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_getattrlistbulk, c_getsockname, c_getsockopt, c_getpeername, c_accept, int_at, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, SocketOption,
     c_poll, c_openat, c_chdir, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, GetOption, go_error, go_broadcast, go_rcvtimeo, go_sndtimeo, go_nodelay, go_ip_ttl, go_ip_multicast_ttl, go_ip_multicast_loop, go_ipv6_multicast_loop, go_name, getsockopt_of, c_getsockopt, so_reuseaddr, so_broadcast, so_nosigpipe, so_rcvtimeo, so_sndtimeo, so_nodelay, so_ip_ttl, so_ip_multicast_ttl, so_ip_multicast_loop, so_ip_add_membership, so_ip_drop_membership, so_ipv6_v6only, so_ipv6_multicast_loop, so_ipv6_add_membership, so_ipv6_drop_membership, so_name, so_level, so_option, so_size, setsockopt_of, ioctl_known
 from Rattle.arm64_theorems.specs.Lemmas.Landed use Goes, goes_twice, one_step
 from Rattle.arm64_theorems.specs.Lemmas.Wider use More, wider
@@ -213,6 +215,9 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
 
   abbrev pub fchownat_symbol : Name
   fchownat_symbol = function_of c_fchownat
+  abbrev pub sysconf_symbol : Name
+  sysconf_symbol = function_of c_sysconf
+
   abbrev pub right_more : Name → Registers → Bool
   right_more name s =
       cond (same name setsockopt_symbol) (may_ask_row (plain_row c_setsockopt s) (argument s) && has_room c_setsockopt (argument s)) (
@@ -245,7 +250,9 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
       cond (same name renameat_symbol) (may_ask_row (plain_row c_renameat s) (argument s) && has_room c_renameat (argument s)) (
       cond (same name linkat_symbol) (may_ask_row (plain_row c_linkat s) (argument s) && has_room c_linkat (argument s)) (
       cond (same name symlinkat_symbol) (may_ask_row (plain_row c_symlinkat s) (argument s) && has_room c_symlinkat (argument s)) (
-      true))))))))))))))))))))))))))))))
+      -- `sysconf` is asked by name with 58 and by the start with 200.
+      cond (same name sysconf_symbol) (eqb (argument s 0 % 2 ^ 32) 200 || may_ask_row (plain_row c_sysconf s) (argument s)) (
+      true)))))))))))))))))))))))))))))))
 
   abbrev pub right_for : Name → Registers → Bool
   right_for name s =
@@ -519,8 +526,10 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
     pub at_wait : s.pc ≡ address_of wait_symbol → IsAskedWait s
     pub at_wake : s.pc ≡ address_of wake_symbol → IsAskedWake s
     pub at_yield : s.pc ≡ address_of yield_symbol → may_call yield_symbol s.sp ≡ true
+    -- The start's `sysconf`, which is at the same function as the call by name.
+    pub at_count : s.pc ≡ address_of count_symbol → may_call count_symbol s.sp ≡ true
     -- A call by name that touches no memory.
-    pub at_named : (c : NamedCall) → s.pc ≡ address_of (function_of c)
+    pub at_named : (c : NamedCall) → s.pc ≡ address_of (function_of c) → asks_start c s ≡ false
         → (may_call (function_of c) s.sp ≡ true) × ((may_ask_row (plain_row c s) (argument s) ≡ true) × (has_room c (argument s) ≡ true))
 
   -- Each of the guarded names, as a member.
@@ -590,6 +599,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
   named_guarded c_kqueue = ◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail ◌∈◌.head)))))))))))))))))))))))
   named_guarded c_getpid = ◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail ◌∈◌.head))))))))))))))))))))))))
   named_guarded c_getuid = ◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail ◌∈◌.head)))))))))))))))))))))))))
+  named_guarded c_sysconf = ◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail ◌∈◌.head)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   named_guarded c_getentropy = ◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail ◌∈◌.head))))))))))))))))))))))))))
   named_guarded c_clock_gettime = ◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail ◌∈◌.head)))))))))))))))))))))))))))
   named_guarded c_pread = ◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (◌∈◌.tail ◌∈◌.head))))))))))))))))))))))))))))
@@ -674,6 +684,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
   named_room c_kqueue = refl
   named_room c_getpid = refl
   named_room c_getuid = refl
+  named_room c_sysconf = refl
   named_room c_getentropy = refl
   named_room c_clock_gettime = refl
   named_room c_pread = refl
@@ -682,169 +693,172 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
   named_room c_nanosleep = refl
 
   named_right : (c : NamedCall) (s : Registers)
-      → right_for (function_of c) s ≡ true
+      → asks_start c s ≡ false → right_for (function_of c) s ≡ true
       → (may_ask_row (plain_row c s) (argument s) ≡ true) × (has_room c (argument s) ≡ true)
   unfolding right_for
-  named_right c_close _ right = (right, refl)
-  named_right c_lseek _ right = (right, refl)
-  named_right c_fsync _ right = (right, refl)
-  named_right c_ftruncate _ right = (right, refl)
-  named_right c_flock _ right = (right, refl)
-  named_right c_dup2 _ right = (right, refl)
-  named_right c_fchmod _ right = (right, refl)
-  named_right c_fchown _ right = (right, refl)
-  named_right c_fchdir _ right = (right, refl)
-  named_right c_fcntl s right =
+  named_right c_close _ _ right = (right, refl)
+  named_right c_lseek _ _ right = (right, refl)
+  named_right c_fsync _ _ right = (right, refl)
+  named_right c_ftruncate _ _ right = (right, refl)
+  named_right c_flock _ _ right = (right, refl)
+  named_right c_dup2 _ _ right = (right, refl)
+  named_right c_fchmod _ _ right = (right, refl)
+  named_right c_fchown _ _ right = (right, refl)
+  named_right c_fchdir _ _ right = (right, refl)
+  named_right c_fcntl s _ right =
       let each : (may_ask_row (plain_row c_fcntl s) (argument s) ≡ true) × (has_room c_fcntl (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_socket _ right = (right, refl)
-  named_right c_listen _ right = (right, refl)
-  named_right c_shutdown _ right = (right, refl)
-  named_right c_kqueue _ right = (right, refl)
-  named_right c_getpid _ right = (right, refl)
-  named_right c_getuid _ right = (right, refl)
-  named_right c_clock_gettime _ right = (right, refl)
-  named_right c_pread s right =
+  named_right c_socket _ _ right = (right, refl)
+  named_right c_listen _ _ right = (right, refl)
+  named_right c_shutdown _ _ right = (right, refl)
+  named_right c_kqueue _ _ right = (right, refl)
+  named_right c_getpid _ _ right = (right, refl)
+  named_right c_getuid _ _ right = (right, refl)
+  named_right c_clock_gettime _ _ right = (right, refl)
+  named_right c_pread s _ right =
       let each : (may_ask_row pread_row (argument s) ≡ true) × (has_room c_pread (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_pwrite s right =
+  named_right c_pwrite s _ right =
       let each : (may_ask_row pwrite_row (argument s) ≡ true) × (has_room c_pwrite (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_sendto s right =
+  named_right c_sendto s _ right =
       let each : (may_ask_row sendto_row (argument s) ≡ true) × (has_room c_sendto (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_nanosleep s right =
+  named_right c_nanosleep s _ right =
       let each : (may_ask_row nanosleep_row (argument s) ≡ true) × (has_room c_nanosleep (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_setsockopt s right =
+  named_right c_setsockopt s _ right =
       let each : (may_ask_row (plain_row c_setsockopt s) (argument s) ≡ true) × (has_room c_setsockopt (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_futimens s right =
+  named_right c_futimens s _ right =
       let each : (may_ask_row (plain_row c_futimens s) (argument s) ≡ true) × (has_room c_futimens (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_sigprocmask s right =
+  named_right c_sigprocmask s _ right =
       let each : (may_ask_row (plain_row c_sigprocmask s) (argument s) ≡ true) × (has_room c_sigprocmask (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_ioctl s right =
+  named_right c_ioctl s _ right =
       let each : (may_ask_row (plain_row c_ioctl s) (argument s) ≡ true) × (has_room c_ioctl (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_bind s right =
+  named_right c_bind s _ right =
       let each : (may_ask_row (plain_row c_bind s) (argument s) ≡ true) × (has_room c_bind (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_connect s right =
+  named_right c_connect s _ right =
       let each : (may_ask_row (plain_row c_connect s) (argument s) ≡ true) × (has_room c_connect (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_fstat s right =
+  named_right c_fstat s _ right =
       let each : (may_ask_row (plain_row c_fstat s) (argument s) ≡ true) × (has_room c_fstat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_pipe s right =
+  named_right c_pipe s _ right =
       let each : (may_ask_row (plain_row c_pipe s) (argument s) ≡ true) × (has_room c_pipe (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_socketpair s right =
+  named_right c_socketpair s _ right =
       let each : (may_ask_row (plain_row c_socketpair s) (argument s) ≡ true) × (has_room c_socketpair (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_proc_pidpath s right =
+  named_right c_proc_pidpath s _ right =
       let each : (may_ask_row (plain_row c_proc_pidpath s) (argument s) ≡ true) × (has_room c_proc_pidpath (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_fcopyfile s right =
+  named_right c_fcopyfile s _ right =
       let each : (may_ask_row (plain_row c_fcopyfile s) (argument s) ≡ true) × (has_room c_fcopyfile (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_getattrlistbulk s right =
+  named_right c_getattrlistbulk s _ right =
       let each : (may_ask_row (plain_row c_getattrlistbulk s) (argument s) ≡ true) × (has_room c_getattrlistbulk (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_getsockname s right =
+  named_right c_getsockname s _ right =
       let each : (may_ask_row (plain_row c_getsockname s) (argument s) ≡ true) × (has_room c_getsockname (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_getsockopt s right =
+  named_right c_getsockopt s _ right =
       let each : (may_ask_row (plain_row c_getsockopt s) (argument s) ≡ true) × (has_room c_getsockopt (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_poll s right =
+  named_right c_poll s _ right =
       let each : (may_ask_row (plain_row c_poll s) (argument s) ≡ true) × (has_room c_poll (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_openat s right =
+  named_right c_openat s _ right =
       let each : (may_ask_row (plain_row c_openat s) (argument s) ≡ true) × (has_room c_openat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_chdir s right =
+  named_right c_chdir s _ right =
       let each : (may_ask_row (plain_row c_chdir s) (argument s) ≡ true) × (has_room c_chdir (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_fstatat s right =
+  named_right c_fstatat s _ right =
       let each : (may_ask_row (plain_row c_fstatat s) (argument s) ≡ true) × (has_room c_fstatat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_readlinkat s right =
+  named_right c_readlinkat s _ right =
       let each : (may_ask_row (plain_row c_readlinkat s) (argument s) ≡ true) × (has_room c_readlinkat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_renameatx_np s right =
+  named_right c_renameatx_np s _ right =
       let each : (may_ask_row (plain_row c_renameatx_np s) (argument s) ≡ true) × (has_room c_renameatx_np (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_renameat s right =
+  named_right c_renameat s _ right =
       let each : (may_ask_row (plain_row c_renameat s) (argument s) ≡ true) × (has_room c_renameat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_linkat s right =
+  named_right c_linkat s _ right =
       let each : (may_ask_row (plain_row c_linkat s) (argument s) ≡ true) × (has_room c_linkat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_symlinkat s right =
+  named_right c_symlinkat s _ right =
       let each : (may_ask_row (plain_row c_symlinkat s) (argument s) ≡ true) × (has_room c_symlinkat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_mkdirat s right =
+  named_right c_mkdirat s _ right =
       let each : (may_ask_row (plain_row c_mkdirat s) (argument s) ≡ true) × (has_room c_mkdirat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_unlinkat s right =
+  named_right c_unlinkat s _ right =
       let each : (may_ask_row (plain_row c_unlinkat s) (argument s) ≡ true) × (has_room c_unlinkat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_fchmodat s right =
+  named_right c_fchmodat s _ right =
       let each : (may_ask_row (plain_row c_fchmodat s) (argument s) ≡ true) × (has_room c_fchmodat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_fchownat s right =
+  named_right c_fchownat s _ right =
       let each : (may_ask_row (plain_row c_fchownat s) (argument s) ≡ true) × (has_room c_fchownat (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_getpeername s right =
+  named_right c_getpeername s _ right =
       let each : (may_ask_row (plain_row c_getpeername s) (argument s) ≡ true) × (has_room c_getpeername (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_accept s right =
+  named_right c_accept s _ right =
       let each : (may_ask_row (plain_row c_accept s) (argument s) ≡ true) × (has_room c_accept (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_kevent s right =
+  named_right c_kevent s _ right =
       let each : (may_ask_row (plain_row c_kevent s) (argument s) ≡ true) × (has_room c_kevent (argument s) ≡ true) =
         grind only (right) in
       each
-  named_right c_getentropy s right =
+  named_right c_getentropy s _ right =
       let each : (may_ask_row getentropy_row (argument s) ≡ true) × (has_room c_getentropy (argument s) ≡ true) =
         grind only (right) in
       each
+  named_right c_sysconf s unasked right =
+      let other : eqb (argument s 0 % 2 ^ 32) 200 ≡ false = unasked in
+      (grind_qf only (right, other), refl)
 
   pub asked_of : (s : Registers) → is_wrong s ≡ false → IsAsked s
   asked_of s not_wrong = record {
@@ -876,9 +890,10 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
         let it = right_of wake_symbol s wake_guarded not_wrong is in
         record { room = it.0; asks = it.1 };
     at_yield = λ is. (right_of yield_symbol s yield_guarded not_wrong is).0;
-    at_named = λ c is.
+    at_count = λ is. (right_of count_symbol s (named_guarded c_sysconf) not_wrong is).0;
+    at_named = λ c is unasked.
         let it = right_of (function_of c) s (named_guarded c) not_wrong is in
-        (subst (λ (n : Name). may_call n s.sp ≡ true) (named_room c) it.0, named_right c s it.1);
+        (subst (λ (n : Name). may_call n s.sp ≡ true) (named_room c) it.0, named_right c s unasked it.1);
   }
 
   pub spoken_call : (call : Call) → IsSpoken (symbol_of call)
@@ -1305,7 +1320,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
         && (not (same (symbol_of_row row) bind_symbol) || same_name row.name "bind")
         && (not (same (symbol_of_row row) connect_symbol) || same_name row.name "connect")
         && (not (same (symbol_of_row row) fstat_symbol) || same_name row.name "fstat") && (not (same (symbol_of_row row) getsockname_symbol) || same_name row.name "getsockname") && (not (same (symbol_of_row row) getpeername_symbol) || same_name row.name "getpeername") && (not (same (symbol_of_row row) accept_symbol) || same_name row.name "accept") && (not (same (symbol_of_row row) pipe_symbol) || same_name row.name "pipe") && (not (same (symbol_of_row row) socketpair_symbol) || same_name row.name "socketpair") && (not (same (symbol_of_row row) proc_pidpath_symbol) || same_name row.name "proc_pidpath") && (not (same (symbol_of_row row) fcopyfile_symbol) || same_name row.name "fcopyfile_data") && (not (same (symbol_of_row row) getattrlistbulk_symbol) || same_name row.name "getattrlistbulk") && (not (same (symbol_of_row row) kevent_symbol) || (same_name row.name "kevent" || same_name row.name "kevent_change")) && (not (same (symbol_of_row row) getsockopt_symbol) || same_name row.name (go_name (go_named row.name))) && (not (same (symbol_of_row row) poll_symbol) || same_name row.name "poll")
-        && (not (same (symbol_of_row row) openat_symbol) || same_name row.name "openat") && (not (same (symbol_of_row row) mkdirat_symbol) || same_name row.name "mkdirat") && (not (same (symbol_of_row row) unlinkat_symbol) || same_name row.name "unlinkat") && (not (same (symbol_of_row row) fchmodat_symbol) || same_name row.name "fchmodat") && (not (same (symbol_of_row row) fchownat_symbol) || same_name row.name "fchownat") && (not (same (symbol_of_row row) chdir_symbol) || same_name row.name "chdir") && (not (same (symbol_of_row row) fstatat_symbol) || same_name row.name "fstatat") && (not (same (symbol_of_row row) readlinkat_symbol) || same_name row.name "readlinkat") && (not (same (symbol_of_row row) renameatx_np_symbol) || same_name row.name "renameatx_np") && (not (same (symbol_of_row row) renameat_symbol) || same_name row.name "renameat") && (not (same (symbol_of_row row) linkat_symbol) || same_name row.name "linkat") && (not (same (symbol_of_row row) symlinkat_symbol) || same_name row.name "symlinkat")) ≡ true
+        && (not (same (symbol_of_row row) openat_symbol) || same_name row.name "openat") && (not (same (symbol_of_row row) mkdirat_symbol) || same_name row.name "mkdirat") && (not (same (symbol_of_row row) unlinkat_symbol) || same_name row.name "unlinkat") && (not (same (symbol_of_row row) fchmodat_symbol) || same_name row.name "fchmodat") && (not (same (symbol_of_row row) fchownat_symbol) || same_name row.name "fchownat") && (not (same (symbol_of_row row) chdir_symbol) || same_name row.name "chdir") && (not (same (symbol_of_row row) fstatat_symbol) || same_name row.name "fstatat") && (not (same (symbol_of_row row) readlinkat_symbol) || same_name row.name "readlinkat") && (not (same (symbol_of_row row) renameatx_np_symbol) || same_name row.name "renameatx_np") && (not (same (symbol_of_row row) renameat_symbol) || same_name row.name "renameat") && (not (same (symbol_of_row row) linkat_symbol) || same_name row.name "linkat") && (not (same (symbol_of_row row) symlinkat_symbol) || same_name row.name "symlinkat") && (not (same (symbol_of_row row) sysconf_symbol) || same_name row.name "sysconf")) ≡ true
   unfolding all
   rows_of_tested = refl
 
@@ -2032,7 +2047,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
 
   more_right : (s : Registers) (row : Table.Row) → row_named row.name every_row ≡ some row
       → is_covered row (argument s) ≡ true → may_ask_row row (argument s) ≡ true → ((not (same (symbol_of_row row) setsockopt_symbol) || same_name row.name (so_name (so_named row.name))) && (not (same (symbol_of_row row) futimens_symbol) || same_name row.name "futimens") && (not (same (symbol_of_row row) sigprocmask_symbol) || same_name row.name "sigprocmask_block") && (not (same (symbol_of_row row) ioctl_symbol) || (same_name row.name "ioctl_tiocgeta" || same_name row.name "ioctl_fionbio")) && (not (same (symbol_of_row row) bind_symbol) || same_name row.name "bind") && (not (same (symbol_of_row row) connect_symbol) || same_name row.name "connect") && (not (same (symbol_of_row row) fstat_symbol) || same_name row.name "fstat") && (not (same (symbol_of_row row) getsockname_symbol) || same_name row.name "getsockname") && (not (same (symbol_of_row row) getpeername_symbol) || same_name row.name "getpeername") && (not (same (symbol_of_row row) accept_symbol) || same_name row.name "accept") && (not (same (symbol_of_row row) pipe_symbol) || same_name row.name "pipe") && (not (same (symbol_of_row row) socketpair_symbol) || same_name row.name "socketpair") && (not (same (symbol_of_row row) proc_pidpath_symbol) || same_name row.name "proc_pidpath") && (not (same (symbol_of_row row) fcopyfile_symbol) || same_name row.name "fcopyfile_data") && (not (same (symbol_of_row row) getattrlistbulk_symbol) || same_name row.name "getattrlistbulk") && (not (same (symbol_of_row row) kevent_symbol) || (same_name row.name "kevent" || same_name row.name "kevent_change")) && (not (same (symbol_of_row row) getsockopt_symbol) || same_name row.name (go_name (go_named row.name))) && (not (same (symbol_of_row row) poll_symbol) || same_name row.name "poll")
-        && (not (same (symbol_of_row row) openat_symbol) || same_name row.name "openat") && (not (same (symbol_of_row row) mkdirat_symbol) || same_name row.name "mkdirat") && (not (same (symbol_of_row row) unlinkat_symbol) || same_name row.name "unlinkat") && (not (same (symbol_of_row row) fchmodat_symbol) || same_name row.name "fchmodat") && (not (same (symbol_of_row row) fchownat_symbol) || same_name row.name "fchownat") && (not (same (symbol_of_row row) chdir_symbol) || same_name row.name "chdir") && (not (same (symbol_of_row row) fstatat_symbol) || same_name row.name "fstatat") && (not (same (symbol_of_row row) readlinkat_symbol) || same_name row.name "readlinkat") && (not (same (symbol_of_row row) renameatx_np_symbol) || same_name row.name "renameatx_np") && (not (same (symbol_of_row row) renameat_symbol) || same_name row.name "renameat") && (not (same (symbol_of_row row) linkat_symbol) || same_name row.name "linkat") && (not (same (symbol_of_row row) symlinkat_symbol) || same_name row.name "symlinkat")) ≡ true → not (has_arguments (symbol_of_row row)) ≡ true
+        && (not (same (symbol_of_row row) openat_symbol) || same_name row.name "openat") && (not (same (symbol_of_row row) mkdirat_symbol) || same_name row.name "mkdirat") && (not (same (symbol_of_row row) unlinkat_symbol) || same_name row.name "unlinkat") && (not (same (symbol_of_row row) fchmodat_symbol) || same_name row.name "fchmodat") && (not (same (symbol_of_row row) fchownat_symbol) || same_name row.name "fchownat") && (not (same (symbol_of_row row) chdir_symbol) || same_name row.name "chdir") && (not (same (symbol_of_row row) fstatat_symbol) || same_name row.name "fstatat") && (not (same (symbol_of_row row) readlinkat_symbol) || same_name row.name "readlinkat") && (not (same (symbol_of_row row) renameatx_np_symbol) || same_name row.name "renameatx_np") && (not (same (symbol_of_row row) renameat_symbol) || same_name row.name "renameat") && (not (same (symbol_of_row row) linkat_symbol) || same_name row.name "linkat") && (not (same (symbol_of_row row) symlinkat_symbol) || same_name row.name "symlinkat") && (not (same (symbol_of_row row) sysconf_symbol) || same_name row.name "sysconf")) ≡ true → not (has_arguments (symbol_of_row row)) ≡ true
       → same (symbol_of_row row) flock_symbol ≡ false → same (symbol_of_row row) fchmod_symbol ≡ false
       → same (symbol_of_row row) socket_symbol ≡ false → same (symbol_of_row row) getentropy_symbol ≡ false
       → same (symbol_of_row row) clock_gettime_symbol ≡ false → same (symbol_of_row row) pread_symbol ≡ false
@@ -2328,9 +2343,20 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
                                 subst⁻¹ (λ (r : Table.Row). may_ask_row r (argument s) ≡ true) it asks in
                               let right : right_for symlinkat_symbol s ≡ true = rw (may) refl in
                               subst (λ (r : Table.Row). right_for (symbol_of_row r) s ≡ true) it right)
-                            (λ n30.
-                              let more : right_more (symbol_of_row row) s ≡ true = rw (n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24, n25, n26, n27, n28, n29, n30) refl in
-                              rows_right s (symbol_of_row row) plain_ first second third fourth fifth sixth seventh eighth ninth tenth more))))))))))))))))))))))))))))))
+                            (λ n30. by_test (same (symbol_of_row row) sysconf_symbol)
+                            (λ is.
+                              let holds : same_name row.name "sysconf" ≡ true = grind only (each, is) in
+                              let it : sysconf_row ≡ row = is_row row sysconf_row "sysconf" holds refl found in
+                              let may : may_ask_row sysconf_row (argument s) ≡ true =
+                                subst⁻¹ (λ (r : Table.Row). may_ask_row r (argument s) ≡ true) it asks in
+                              let right : right_for sysconf_symbol s ≡ true =
+                                by_test (eqb (argument s 0 % 2 ^ 32) 200)
+                                  (λ yes. rw (yes) refl)
+                                  (λ no. rw (no, may) refl) in
+                              subst (λ (r : Table.Row). right_for (symbol_of_row r) s ≡ true) it right)
+                            (λ n31.
+                              let more : right_more (symbol_of_row row) s ≡ true = rw (n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24, n25, n26, n27, n28, n29, n30, n31) refl in
+                              rows_right s (symbol_of_row row) plain_ first second third fourth fifth sixth seventh eighth ninth tenth more)))))))))))))))))))))))))))))))
 
   -- So a row that may be asked leaves the call right: by its own test, where it has one.
   row_right : (s : Registers) (name : String) (row : Table.Row) → row_named name every_row ≡ some row → row ∈ every_row
@@ -2482,6 +2508,14 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
         unchanged image apart (silent_steps quiet) abi kernel s
           (at_name image apart s report_symbol (IsSpoken.listed "write$NOCANCEL" refl) is (λ _. both room fd))
 
+    -- The start's `sysconf` is guarded as the call by name is, so the kernels agree there where the call has its room.
+    agrees_count : (s : Registers) → s.pc ≡ address_of count_symbol → may_call count_symbol s.sp ≡ true
+        → argument s 0 % 2 ^ 32 ≡ 200 → other.service_at s ≡ kernel.service_at s
+    agrees_count s is room asked =
+        unchanged image apart (silent_steps quiet) abi kernel s
+          (at_name image apart s count_symbol (IsSpoken.listed "sysconf" refl) is
+            (λ _. both room (ap (λ (n : ℕ). eqb n 200 || may_ask_row (plain_row c_sysconf s) (argument s)) asked)))
+
     -- A kernel that serves the report has been passed descriptor 2.
     report_fd : (s : Registers) (service : Service) → report_service (argument s) ≡ some service
         → eqb (argument s 0 % 2 ^ 32) 2 ≡ true
@@ -2553,7 +2587,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
       serves_limits = λ registers is room asked.
           agrees limits_symbol (IsSpoken.listed "getrlimit" refl) refl registers is ∙ it.serves_limits registers is room asked;
       serves_count = λ registers is room asked.
-          agrees count_symbol (IsSpoken.listed "sysconf" refl) refl registers is ∙ it.serves_count registers is room asked;
+          agrees_count registers is room asked ∙ it.serves_count registers is room asked;
       serves_leave = λ registers is room.
           agrees leave_symbol (IsSpoken.listed "exit" refl) refl registers is ∙ it.serves_leave registers is room;
       serves_ignores = λ registers is room first second.
@@ -2567,8 +2601,8 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) wher
       where
         back : (s : Registers) (symbol : Name)
             → ((symbol ≡ limits_symbol) × (argument s 0 % 2 ^ 32 ≡ 3))
-              ⊎ ((symbol ≡ count_symbol) × (argument s 0 % 2 ^ 32 ≡ 200))
+              ⊎ ((symbol ≡ count_symbol) × (argument s 0 % 2 ^ 32 ≡ 200) × (may_call count_symbol s.sp ≡ true))
             → s.pc ≡ address_of symbol
             → other.service_at s ≡ kernel.service_at s
         back s _ (inl which) is = agrees limits_symbol (IsSpoken.listed "getrlimit" refl) refl s (is ∙ ap address_of which.0)
-        back s _ (inr which) is = agrees count_symbol (IsSpoken.listed "sysconf" refl) refl s (is ∙ ap address_of which.0)
+        back s _ (inr which) is = agrees_count s (is ∙ ap address_of which.0) which.2 which.1

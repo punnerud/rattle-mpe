@@ -329,9 +329,12 @@ No program that calls these four was run for this.
 **`fcopyfile_data`.** One stand-in for `fcopyfile`, whose word has no access to the program's memory. The stricter kernel takes
 only the row's arguments (no state, `COPYFILE_DATA`) as a right call. No program that calls it was run for this.
 
-**`sysconf` isn't followed**, and it stays in `NOT_FOLLOWED`. This is open, not settled: `available_parallelism` asks
-`sysconf(58)`, so it is common in programs with threads. The start asks `sysconf(200)` at the same function, and the stricter
-kernel's `right_for` can't both let that pass and give a stand-in's word the row's own condition, 58.
+**`sysconf`** is one function with two questions, so the clause of the calls by name in `CallsReach` and `FitsAt` is split
+by which one is asked (`asks_start`). Asked with 58, as `available_parallelism` does, it is a row's call like the others.
+Asked with 200, the start's question, its stand-in only returns, and the theorem says at it nothing more than at a yield:
+not what the count is, nor that the call succeeds. The stricter kernel takes 200 or what the row allows as a right call.
+`IsStarted.comes_back` speaks of `sysconf(200)` only where the thread has room for the call, which assumes less than
+before.
 
 **`getattrlistbulk`.** Its stand-in has two words in the model, as `nanosleep`'s has: the first loads the 24 bytes of the
 attribute list at X1, and the call's own stores all of the X3 bytes at X2, with any bytes. A null pointer has no access.

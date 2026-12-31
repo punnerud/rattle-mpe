@@ -27,7 +27,7 @@ from Rattle.arm64_order.specs.Lemmas.Stepped use
 from Rattle.arm64_order.specs.Lemmas.Threads use
     Allowed, Code, History, SameBelow, State, and_next, at_first, begins, gave_before, gave_below, gave_here, giving, gives_here, memory_after, or_else, run, slot_here, slot_there, step, then, writes_here
 from Rattle.arm64_theorems.specs.Lemmas.InProcess use
-    scan_parts, asks_early, asks_last, early_cases, called_of, path_sent, unscanned_part, call_filled, after_part, after_part_of, by_part, is_late, is_unheard, scan_cases, scan_silent, says_late, no_part_moves, part_move, move_of_word, MoveKind, heard_for, asks_then_hears, by_call, by_read, by_report, by_write, received_of, result_for, result_of_transfer, heard_at, says_move, says_nothing, joined_nothing, joined_twice, move_of, move_transfer, move_word, said_at, said_before,
+    scan_parts, asks_early, asks_last, early_cases, called_of, path_sent, unscanned_part, call_filled, after_part, after_part_of, by_part, is_late, is_unheard, scan_cases, scan_silent, says_late, says_start, starts_move, no_part_moves, part_move, move_of_word, MoveKind, heard_for, asks_then_hears, by_call, by_read, by_report, by_write, received_of, result_for, result_of_transfer, heard_at, says_move, says_nothing, joined_nothing, joined_twice, move_of, move_transfer, move_word, said_at, said_before,
     said_at_is, said_before_more, said_before_none, said_from, said_from_next, said_from_none, thread_says, turns_say, turns_say_more, turns_say_none
 from RattleDenotation.Platform use Event, replied, requested, map_refused, spawn_refused
 from RattleLanguage.Bytes use Range, in_range, range
@@ -38,7 +38,7 @@ from native.List use take
 from RattleIntegers.Integer use ℤ, pos, negsuc
 from Arm64.Execute use reads as reads_at
 from Rattle.arm64_order.specs.Lemmas.ByShape use path_limit, path_register, c_openat, c_chdir, c_fstatat, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat,
-    NamedCall, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_kevent, c_getattrlistbulk, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, part_stored, address_room, address_size, fills_of, sends_of, part_of, parts_of, long_at, int_at
+    NamedCall, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_sysconf, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_kevent, c_getattrlistbulk, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, part_stored, address_room, address_size, fills_of, sends_of, part_of, parts_of, long_at, int_at
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -232,15 +232,22 @@ heard_cases word_at label s = go (move_of (word_at s.pc)) refl
           ⊎ ((kind : MoveKind) × (move_of (word_at s.pc) ≡ some kind) × (is_unheard kind ≡ false)
               × ((memory : ℕ → ℕ) → heard_at word_at label s memory ≡ asks_then_hears label kind s memory))
     go none is = inl (λ memory. says_nothing word_at label s memory (word_at s.pc) refl is)
-    go (some kind) is = late (is_unheard kind) refl
+    go (some kind) is = asked (starts_move kind s) refl
       where
-        late : (b : Bool) → is_unheard kind ≡ b
+        late : starts_move kind s ≡ false → (b : Bool) → is_unheard kind ≡ b
             → ((memory : ℕ → ℕ) → heard_at word_at label s memory ≡ [])
               ⊎ ((other : MoveKind) × (move_of (word_at s.pc) ≡ some other) × (is_unheard other ≡ false)
                   × ((memory : ℕ → ℕ) → heard_at word_at label s memory ≡ asks_then_hears label other s memory))
-        late true it = inl (λ memory. says_late word_at label s memory kind (word_of_move (word_at s.pc) kind is) it)
-        late false it =
-            inr (kind, is, it, λ memory. sym (says_move word_at label s memory kind (word_of_move (word_at s.pc) kind is) it))
+        late _ true it = inl (λ memory. says_late word_at label s memory kind (word_of_move (word_at s.pc) kind is) it)
+        late row false it =
+            inr (kind, is, it, λ memory. sym (says_move word_at label s memory kind (word_of_move (word_at s.pc) kind is) row it))
+
+        asked : (start : Bool) → starts_move kind s ≡ start
+            → ((memory : ℕ → ℕ) → heard_at word_at label s memory ≡ [])
+              ⊎ ((other : MoveKind) × (move_of (word_at s.pc) ≡ some other) × (is_unheard other ≡ false)
+                  × ((memory : ℕ → ℕ) → heard_at word_at label s memory ≡ asks_then_hears label other s memory))
+        asked true it = inl (λ memory. says_start word_at label s memory kind (word_of_move (word_at s.pc) kind is) it)
+        asked false row = late row (is_unheard kind) refl
 
 -- The events of one call carry its thread's number.
 of_heard : (word_at : (address : ℕ) → ℕ) (i label : ℕ) (s : Registers) (memory : ℕ → ℕ)
@@ -320,15 +327,24 @@ heard_is word_at label s memory = go (move_of (word_at s.pc)) refl
   where
     go : (o : Option MoveKind) → move_of (word_at s.pc) ≡ o → heard_at word_at label s memory ≡ heard_for label o s memory
     go none is = says_nothing word_at label s memory (word_at s.pc) refl is
-    go (some kind) is = late (is_unheard kind) refl
+    go (some kind) is = asked (starts_move kind s) refl
       where
-        late : (b : Bool) → is_unheard kind ≡ b → heard_at word_at label s memory ≡ heard_for label (some kind) s memory
-        late true it =
+        late : starts_move kind s ≡ false → (b : Bool) → is_unheard kind ≡ b
+            → heard_at word_at label s memory ≡ heard_for label (some kind) s memory
+        late row true it =
             says_late word_at label s memory kind (word_of_move (word_at s.pc) kind is) it
-            ∙ sym (ap (λ (b : Bool). cond b no_events (asks_then_hears label kind s memory)) it)
-        late false it =
-            sym (says_move word_at label s memory kind (word_of_move (word_at s.pc) kind is) it)
-            ∙ sym (ap (λ (b : Bool). cond b no_events (asks_then_hears label kind s memory)) it)
+            ∙ sym (ap (λ (q : Bool). cond q no_events (cond (is_unheard kind) no_events (asks_then_hears label kind s memory))) row
+              ∙ ap (λ (b : Bool). cond b no_events (asks_then_hears label kind s memory)) it)
+        late row false it =
+            sym (says_move word_at label s memory kind (word_of_move (word_at s.pc) kind is) row it)
+            ∙ sym (ap (λ (q : Bool). cond q no_events (cond (is_unheard kind) no_events (asks_then_hears label kind s memory))) row
+              ∙ ap (λ (b : Bool). cond b no_events (asks_then_hears label kind s memory)) it)
+
+        asked : (start : Bool) → starts_move kind s ≡ start → heard_at word_at label s memory ≡ heard_for label (some kind) s memory
+        asked true it =
+            says_start word_at label s memory kind (word_of_move (word_at s.pc) kind is) it
+            ∙ sym (ap (λ (q : Bool). cond q no_events (cond (is_unheard kind) no_events (asks_then_hears label kind s memory))) it)
+        asked false row = late row (is_unheard kind) refl
 
 pub upto_same : (one other : ℕ → List Event) → ((n : ℕ) → one n ≡ other n) → (count : ℕ) → upto one count ≡ upto other count
 upto_same _ _ _ zero = refl
@@ -370,6 +386,7 @@ sends_fills c_shutdown _ _ is = absurd (none-ne-some _ is)
 sends_fills c_kqueue _ _ is = absurd (none-ne-some _ is)
 sends_fills c_getpid _ _ is = absurd (none-ne-some _ is)
 sends_fills c_getuid _ _ is = absurd (none-ne-some _ is)
+sends_fills c_sysconf _ _ is = absurd (none-ne-some _ is)
 sends_fills c_getentropy _ _ is = absurd (none-ne-some _ is)
 sends_fills c_clock_gettime _ _ is = absurd (none-ne-some _ is)
 sends_fills c_pread _ _ is = absurd (none-ne-some _ is)
@@ -441,6 +458,7 @@ first_stores_nothing c_shutdown _ = refl
 first_stores_nothing c_kqueue _ = refl
 first_stores_nothing c_getpid _ = refl
 first_stores_nothing c_getuid _ = refl
+first_stores_nothing c_sysconf _ = refl
 first_stores_nothing c_getentropy _ = refl
 first_stores_nothing c_clock_gettime _ = refl
 first_stores_nothing c_pread _ = refl
@@ -506,6 +524,7 @@ loaded_not_stored c_shutdown _ _ _ _ = refl
 loaded_not_stored c_kqueue _ _ _ _ = refl
 loaded_not_stored c_getpid _ _ _ _ = refl
 loaded_not_stored c_getuid _ _ _ _ = refl
+loaded_not_stored c_sysconf _ _ _ _ = refl
 loaded_not_stored c_getentropy _ _ _ _ = refl
 loaded_not_stored c_clock_gettime _ _ _ _ = refl
 loaded_not_stored c_pread _ _ _ _ = refl
@@ -659,6 +678,7 @@ only_parts c_shutdown _ low = absurd (nothing_is_below _ low)
 only_parts c_kqueue _ low = absurd (nothing_is_below _ low)
 only_parts c_getpid _ low = absurd (nothing_is_below _ low)
 only_parts c_getuid _ low = absurd (nothing_is_below _ low)
+only_parts c_sysconf _ low = absurd (nothing_is_below _ low)
 only_parts c_getentropy _ low = absurd (nothing_is_below _ low)
 only_parts c_clock_gettime _ low = absurd (nothing_is_below _ low)
 only_parts c_pread _ low = absurd (nothing_is_below _ low)
@@ -713,6 +733,7 @@ whole_part c_shutdown _ _ = refl
 whole_part c_kqueue _ _ = refl
 whole_part c_getpid _ _ = refl
 whole_part c_getuid _ _ = refl
+whole_part c_sysconf _ _ = refl
 whole_part c_getentropy _ _ = refl
 whole_part c_clock_gettime _ _ = refl
 whole_part c_pread _ _ = refl
@@ -969,6 +990,7 @@ two_cases _ _ _ _ _ c_shutdown never = absurd (false≢true never)
 two_cases _ _ _ _ _ c_kqueue never = absurd (false≢true never)
 two_cases _ _ _ _ _ c_getpid never = absurd (false≢true never)
 two_cases _ _ _ _ _ c_getuid never = absurd (false≢true never)
+two_cases _ _ _ _ _ c_sysconf never = absurd (false≢true never)
 two_cases _ _ _ _ _ c_getentropy never = absurd (false≢true never)
 two_cases _ _ _ _ _ c_clock_gettime never = absurd (false≢true never)
 two_cases _ _ _ _ _ c_pread never = absurd (false≢true never)
@@ -1132,6 +1154,7 @@ sends_moved c_shutdown _ = refl
 sends_moved c_kqueue _ = refl
 sends_moved c_getpid _ = refl
 sends_moved c_getuid _ = refl
+sends_moved c_sysconf _ = refl
 sends_moved c_getentropy _ = refl
 sends_moved c_clock_gettime _ = refl
 sends_moved c_pread _ = refl

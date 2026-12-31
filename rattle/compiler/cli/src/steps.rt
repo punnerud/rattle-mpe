@@ -463,7 +463,7 @@ fn refuse_runtime_names(objects: &[Object]) -> Result<(), String> {
 const NOT_FOLLOWED: &[&str] = &[
     "utimensat",
     "recvfrom",
-    "sysconf", "writev", "readv", "sendmsg", "preadv", "pwritev",
+    "writev", "readv", "sendmsg", "preadv", "pwritev",
     "recvmsg",
 ];
 
