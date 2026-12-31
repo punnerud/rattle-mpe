@@ -141,7 +141,7 @@ def saved_code(path, windows, sources, crate):
     proved = {}  # checksum -> path, of the program's own source files that the theorem read
     for line in said.get("source", []):
         owner, sum_, name = line.split(" ", 2)
-        if owner == crate and not name.endswith(".interface"):
+        if owner == crate and not name.endswith((".interface", ".rtc")):
             proved[sum_] = name
     given = {}
     for name in sources:
