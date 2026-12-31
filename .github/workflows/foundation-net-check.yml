@@ -1,0 +1,64 @@
+# Runs four network tests of rattle-foundation/rattle that their own Mac CI skips ("Bazel runs it only when it is named"),
+# with the compiler that their CI built for commit 3e22653e6 (their run 52912950512). The one change to their checkout is
+# that check_programs.py no longer skips tests that open loopback sockets. Started by a push to foundation-net-check.
+name: foundation-net-check
+
+on:
+  push:
+    branches: [foundation-net-check]
+
+permissions:
+  contents: read
+
+jobs:
+  net:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: 3e22653e6
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a
+          path: ${{ runner.temp }}/stage-a
+          repository: rattle-foundation/rattle
+          run-id: 52912950512
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: facade-and-antt
+          path: ${{ runner.temp }}/built
+          repository: rattle-foundation/rattle
+          run-id: 52912950512
+          github-token: ${{ github.token }}
+      - name: The compiler folder and the computed crates, as their workflow makes them
+        run: |
+          package="$RUNNER_TEMP/package"
+          mkdir -p "$package"
+          cp "$RUNNER_TEMP/built/libantt_facade.dylib" "$RUNNER_TEMP/stage-a/rattle" "$package/"
+          chmod +x "$package/rattle" "$RUNNER_TEMP/built/antt"
+          for lib in core os access heap global alloc std; do
+            mkdir -p "$package/library/$lib"
+            cp -RL "rattle/library/$lib/src" "$package/library/$lib/src"
+          done
+          python3 -B rattle/bootstrap/macos/generate_mounts.py
+          python3 -B rattle/bootstrap/macos/generate_sources.py "$RUNNER_TEMP/built/antt"
+      - name: The network tests
+        run: |
+          sw_vers
+          sed -i '' 's/ or test.attributes.get("loopback")//; s/& {"manual"}/\& set()/' rattle/bootstrap/macos/check_programs.py
+          git diff --stat
+          python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/package/rattle" --jobs 1 \
+            --report "$RUNNER_TEMP/net.json" tests/library/net tests/programs/linux/tcp 2>&1 | tee "$RUNNER_TEMP/net.log" || true
+          cat "$RUNNER_TEMP/net.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: net-${{ matrix.os }}
+          path: ${{ runner.temp }}/net.*
