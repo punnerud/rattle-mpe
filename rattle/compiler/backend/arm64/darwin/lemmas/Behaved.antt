@@ -4,7 +4,7 @@
 -- One kernel that is as `IsDarwin` says and as `Behaves` says of every row of the table, so that the two can be
 -- assumed together. It is the kernel of `System.antt` with libSystem's further functions at addresses of their own.
 
-from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use openat_row
+from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use openat_row, renameat_row
 from Arm64.Decode use decode
 from Arm64.State use Registers
 from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
@@ -1129,6 +1129,71 @@ mod _ (abi : Running.Abi (darwin_chip (calling address witness_may []))) where
   pub openat_finds_no_file : (kernel [] abi).Resumes openat_asks (negsuc 1) (refused openat_asks 2)
   openat_finds_no_file =
       openat_resumes (negsuc 1) (refused openat_asks 2) record {
+        to_caller = refl;
+        gives_result = refl;
+        tells_error = (refl, omega);
+        keeps_stack = refl;
+        keeps = λ i is. grind_qf only is;
+        keeps_doubles = λ _ _ _. refl;
+      }
+
+-- ## What is assumed of a call with two paths can be true
+--
+-- The same for `renameat`'s row, with one buffer as both paths: they are only read, so they may be the same bytes. The
+-- call sends the path twice and fills nothing, and may succeed and may find no file.
+--
+-- `renameat (AT_FDCWD, path, AT_FDCWD, path)`.
+abbrev renameat_asks : Registers
+renameat_asks = record (registers_at (address (symbol_of_row renameat_row)) (2 ^ 64 - 2) path_at (2 ^ 64 - 2))
+    { x = λ i. get_or [ 2 ^ 64 - 2, path_at, 2 ^ 64 - 2, path_at ] i 0 }
+
+pub renameat_reads_both_paths :
+    elim (find_of_row renameat_row (argument renameat_asks) dev_null) [ some it ↦ sent_from dev_null it | none ↦ [] ]
+      ≡ [ dev_null_bytes, dev_null_bytes ]
+unfolding Rattle.linux.specs.Lemmas.Operands.path_size
+renameat_reads_both_paths = refl
+
+pub renameat_fills_nothing :
+    elim (find_of_row renameat_row (argument renameat_asks) dev_null) [ some it ↦ length it.filled | none ↦ 1 ]
+      ≡ 0
+unfolding Rattle.linux.specs.Lemmas.Operands.path_size
+renameat_fills_nothing = refl
+
+mod _ (abi : Running.Abi (darwin_chip (calling address witness_may []))) where
+  abbrev renameat_service : Service
+  renameat_service = finds_transfer (find_of_row renameat_row (argument renameat_asks))
+
+  renameat_has_row : row_at renameat_asks ≡ some renameat_row
+  unfolding Rattle.linux.specs.Lemmas.Operands.path_size
+  renameat_has_row = refl
+
+  pub renameat_is_served : (kernel [] abi).service_at renameat_asks ≡ some renameat_service
+  unfolding Rattle.linux.specs.Lemmas.Operands.path_size
+  renameat_is_served = refl
+
+  renameat_resumes : (result : ℤ) (after : Registers) → RowReturns (record {
+          name = renameat_row.name; symbol = symbol_of_row renameat_row; answer = answer_of_row renameat_row; kinds = [];
+        }) renameat_asks result after
+      → (kernel [] abi).Resumes renameat_asks result after
+  renameat_resumes result after returns =
+      (renameat_service, renameat_is_served,
+        subst (λ row. Back [] abi row renameat_service renameat_asks result after) (sym renameat_has_row) returns)
+
+  pub renameat_succeeds : (kernel [] abi).Resumes renameat_asks (pos 0) (answered renameat_asks 0)
+  renameat_succeeds =
+      renameat_resumes (pos 0) (answered renameat_asks 0) record {
+        to_caller = refl;
+        gives_result = (refl, omega);
+        tells_error = tt;
+        keeps_stack = refl;
+        keeps = λ i is. grind_qf only is;
+        keeps_doubles = λ _ _ _. refl;
+      }
+
+  -- `ENOENT` (2).
+  pub renameat_finds_no_file : (kernel [] abi).Resumes renameat_asks (negsuc 1) (refused renameat_asks 2)
+  renameat_finds_no_file =
+      renameat_resumes (negsuc 1) (refused renameat_asks 2) record {
         to_caller = refl;
         gives_result = refl;
         tells_error = (refl, omega);
