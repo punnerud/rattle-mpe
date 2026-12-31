@@ -230,11 +230,17 @@ fn no_axiom_hides_behind_its_name() {
     );
     // (a line end, an escape and a change of direction, in an item's name and in a file's)
     let odd = "axiom \"a\\u{a}\\u{1b}\\u{202e}\" : Type 0\n";
-    let (status, said) = core(&[&dir.put("\u{1b}\u{202e}.core.antt", odd)]);
+    // (Windows takes no control character in a name: there the files' names have the change of direction alone)
+    let (file, folder, inside) = if cfg!(windows) {
+        ("\u{202e}.core.antt", "\u{202e}", "\u{202e}.oantt")
+    } else {
+        ("\u{1b}\u{202e}.core.antt", "\u{1b}\n", "\u{202e}.oantt")
+    };
+    let (status, said) = core(&[&dir.put(file, odd)]);
     assert_eq!(status, 1);
     assert!(said.contains("a\\u{a}\\u{1b}\\u{202e}"), "{said}");
-    dir.put("\u{1b}\n/\u{202e}.oantt", forged("N", FALSE, ""));
-    let said = said + &core(&[&dir.at("\u{1b}\n")]).1;
+    dir.put(&format!("{folder}/{inside}"), forged("N", FALSE, ""));
+    let said = said + &core(&[&dir.at(folder)]).1;
     assert!(!said.contains(['\u{1b}', '\u{202e}']), "{said:?}");
 }
 

@@ -450,8 +450,18 @@ fn a_wrong_call_ends_with_2() {
     ends(&["-j", "1", "-j", "2", "x"], 2, &["given twice"]);
     ends(&[&dir.at("nothing")], 2, &["nothing"]);
     ends(&[&dir.at("")], 1, &["hold no item"]);
-    ends(&[&dir.put("\u{1b}", "")], 2, &["\\u{1b}\" is no folder"]);
+    // (Windows takes no control character in a name)
+    let (name, shown) = if cfg!(windows) {
+        ("\u{202e}", "\\u{202e}\" is no folder")
+    } else {
+        ("\u{1b}", "\\u{1b}\" is no folder")
+    };
+    ends(&[&dir.put(name, "")], 2, &[shown]);
     ends(&["-j", "\u{1b}"], 2, &["\\u{1b}"]);
+    // (Windows has no pipe that is a file in a folder)
+    if cfg!(windows) {
+        return;
+    }
     let pipe = dir.at("pipe.core.antt");
     let made = std::process::Command::new("mkfifo").arg(&pipe).status();
     assert!(made.expect("it runs").success());
