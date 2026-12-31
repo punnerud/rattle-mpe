@@ -210,6 +210,7 @@ def encoder(types, functions):
 RUNTIME = """
 /// Calls as they will be sent. It writes only with `copy_from_slice`: `extend_from_slice` takes several times
 /// as long in a build of the baseline.
+#[derive(Drop)]
 pub struct Out {
     bytes: Vec<u8>,
     at: usize,

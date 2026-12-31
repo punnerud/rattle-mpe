@@ -33,11 +33,13 @@ pub(crate) fn fault(what: &str) -> !
 }
 
 /// The calls of one stream that haven't been sent.
+#[derive(Drop)]
 pub(crate) struct Stream {
     pub(crate) number: u32,
     pub(crate) out: Mutex<Out>,
 }
 
+#[derive(Drop)]
 struct Connection {
     input: PipeWriter,
     output: PipeReader,
@@ -213,6 +215,7 @@ pub(crate) fn ask(number: u32, out: &mut Out) -> Vec<u8> {
 }
 
 /// What is left of an answer. All of it must read.
+#[derive(Drop)]
 pub(crate) struct Answer<'a> {
     rest: &'a [u8],
 }

@@ -22,7 +22,7 @@ pub struct State {
     project_table: Table<antt_facade::Project>,
 }
 
-pub const VERSION: &str = "bc496e13aaca9230bfec8d92ee7596e4e892c2beb106c6dafc9d595a0200b78c";
+pub const VERSION: &str = "6f937ae3fe2f3110a1c62c4b5a77fe3f92e937dc862a75ccbeacf64c92ec0c8d";
 
 /// Reads one call of one stream and makes it. Only `Parts` is shared between streams.
 #[allow(clippy::too_many_lines)]

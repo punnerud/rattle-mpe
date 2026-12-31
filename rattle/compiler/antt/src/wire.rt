@@ -9,10 +9,11 @@
 ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 
 /// The server must say the same.
-pub const VERSION: &str = "bc496e13aaca9230bfec8d92ee7596e4e892c2beb106c6dafc9d595a0200b78c";
+pub const VERSION: &str = "6f937ae3fe2f3110a1c62c4b5a77fe3f92e937dc862a75ccbeacf64c92ec0c8d";
 
 /// Calls as they will be sent. It writes only with `copy_from_slice`: `extend_from_slice` takes several times
 /// as long in a build of the baseline.
+#[derive(Drop)]
 pub struct Out {
     bytes: Vec<u8>,
     at: usize,
