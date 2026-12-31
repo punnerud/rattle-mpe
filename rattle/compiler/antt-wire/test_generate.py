@@ -25,6 +25,10 @@ class Wire(unittest.TestCase):
     def test_generated_files_are_current(self):
         subprocess.run([sys.executable, str(Path(generate.__file__)), "check"], check=True)
 
+    def test_the_client_is_current(self):
+        client = Path(generate.__file__).with_name("generate_client.py")
+        subprocess.run([sys.executable, "-B", str(client), "check"], check=True)
+
     # The comparison has to fail when the two differ.
     def differs(self, old, new):
         changed = self.facade.replace(old, new, 1)
