@@ -22,7 +22,7 @@ from Rattle.arm64_order.specs.Lemmas.Calls use
     Op, after_map, after_pages, back_from, call_base, call_numbered, call_of_others, carries_out, chip, is_answered, is_for_call,
     is_for_pages, is_silent, op_of, silent_base, sizes_of, page_step, to_close, to_create, to_map, to_map_start, to_map_zeros,
     to_read, to_report, to_tell, to_write, takes, clears, spoils, gives, to_stop, stop_has_no_op, is_part,
-    part_after_goes, part_call, part_index, scans_at, segment_index, segment_pair, segment_register, pair_apart
+    part_after_goes, part_registers, lists_buffers, part_call, part_index, scans_at, segment_index, segment_pair, segment_register, pair_apart
 from Rattle.arm64_order.specs.Lemmas.Fenced use Begins, IsCalled
 from Rattle.arm64_order.specs.Lemmas.NeverPast use ArrivesBadly, CreatesBadly, every_step_is_good, given_step_is_good
 from Rattle.arm64_order.specs.Lemmas.OfRun use got
@@ -34,7 +34,8 @@ from Rattle.arm64_order.specs.Lemmas.Strayed use Strays
 from Rattle.arm64_order.specs.Lemmas.Turned use WordsRun
 from native.Bool use eqb
 from native.Decide use ℕ_discrete, dec_lt
-from std.Bool use Bool, cond, false, false≢true, not, true, ◌||◌
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from Rattle.arm64_order.specs.Lemmas.ByShape use NamedCall
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -54,6 +55,18 @@ link : (s : Registers) → (bytes : ℕ → ℕ) → (test : Bool) → (op : Op)
 link _ _ true _ _ here _ = here
 link _ _ false _ _ _ further = further refl
 
+part_goes : (c : NamedCall) (part : ℕ) (s : Registers) (bytes : ℕ → ℕ)
+    → ((part_registers c part s bytes).pc ≡ s.pc + 2 ^ 64) × ((part_registers c part s bytes).x 30 ≡ s.x 30)
+part_goes c part s bytes = by (lists_buffers c && eqb part 0) refl
+  where
+    by : (listed : Bool) → lists_buffers c && eqb part 0 ≡ listed
+        → ((part_registers c part s bytes).pc ≡ s.pc + 2 ^ 64) × ((part_registers c part s bytes).x 30 ≡ s.x 30)
+    by true is = (rw (is) refl, rw (is) refl)
+    by false isnt =
+        let after = part_after_goes (scans_at c part) (segment_pair c part) (segment_register c part) (segment_index c part)
+            s bytes (pair_apart c part).0 (pair_apart c part).1 in
+        (rw (isnt) after.0, rw (isnt) after.1)
+
 -- A word with no operation is left out: no thread takes a step there (`to_stop`).
 pub call_goes : (word : ℕ) → (s : Registers) → (bytes : ℕ → ℕ) → is_for_call word ≡ true → is_known (op_of word) ≡ true
     → Back s (after (op_of word) s bytes).registers
@@ -71,7 +84,7 @@ call_goes word s bytes is known =
     link s bytes (eqb word to_report) _ _ (inl refl) (λ n11.
     link s bytes (is_answered word) _ _ (inl refl) (λ n12.
     link s bytes (is_silent word) _ _ (inl refl) (λ n13.
-    link s bytes (is_part word) _ _ (inr (part_after_goes (scans_at (part_call word) (part_index word)) (segment_pair (part_call word) (part_index word)) (segment_register (part_call word) (part_index word)) (segment_index (part_call word) (part_index word)) s bytes (pair_apart (part_call word) (part_index word)).0 (pair_apart (part_call word) (part_index word)).1)) (λ n14.
+    link s bytes (is_part word) _ _ (inr (part_goes (part_call word) (part_index word) s bytes)) (λ n14.
       by_bool (eqb word to_stop)
         (λ stops.
           let same : word ≡ to_stop = grind_qf only stops in

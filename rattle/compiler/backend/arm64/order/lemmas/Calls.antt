@@ -26,7 +26,7 @@ from Arm64.State use Registers
 from RattleIntegers.Integer use ℤ
 from Rattle.arm64_order.specs.Lemmas.ByShape use path_register,
     fills_of, sends_of, parts_of, part_of, part_stored, may_leave_out, path_limit, two_paths, second_register, path_ended_at, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_getsockname, c_getsockopt, c_poll, c_openat, c_chdir, c_fstatat, c_readlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, path_ended, c_getpeername, c_accept, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, int_at, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect,
-    NamedCall, c_close, c_dup2, c_fchdir, c_fchmod, c_fchown, c_fcntl, c_flock, c_fsync, c_ftruncate, c_getpid, c_getuid,
+    NamedCall, c_writev, entries_at, c_close, c_dup2, c_fchdir, c_fchmod, c_fchown, c_fcntl, c_flock, c_fsync, c_ftruncate, c_getpid, c_getuid,
     c_kqueue, c_listen, c_lseek, c_shutdown, c_socket, error_of, kept_word, result_of, shape_of
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from native.Bool use eqb, leb, ltb
@@ -229,6 +229,7 @@ number_of c_renameatx_np = 48
 number_of c_renameat = 49
 number_of c_linkat = 50
 number_of c_symlinkat = 51
+number_of c_writev = 52
 
 abbrev pub call_numbered : (number : ℕ) → NamedCall
 call_numbered zero = c_close
@@ -282,13 +283,14 @@ call_numbered (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (
 call_numbered (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))))))))))))))))))))))))))))) = c_renameatx_np
 call_numbered (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))))))))))))))))))))))))))))))) = c_renameat
 call_numbered (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))))))))))))))))))))))))))))))) = c_linkat
-call_numbered (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _))))))))))))))))))))))))))))))))))))))))))))))))))) = c_symlinkat
+call_numbered (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))))))))))))))))))))))))))))))))) = c_symlinkat
+call_numbered (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))))))))))))))))))))))))))))))))))))))))))))) = c_writev
 
 abbrev pub to_call : NamedCall → ℕ
 to_call c = call_base + number_of c
 
 abbrev pub is_answered : (word : ℕ) → Bool
-is_answered word = ltb (call_base - 1) word && ltb word (call_base + 52)
+is_answered word = ltb (call_base - 1) word && ltb word (call_base + 53)
 
 pub numbered : (c : NamedCall) → call_numbered (to_call c - call_base) ≡ c
 numbered c_close = refl
@@ -339,6 +341,7 @@ numbered c_renameatx_np = refl
 numbered c_renameat = refl
 numbered c_linkat = refl
 numbered c_symlinkat = refl
+numbered c_writev = refl
 numbered c_mkdirat = refl
 numbered c_unlinkat = refl
 numbered c_fchmodat = refl
@@ -479,6 +482,7 @@ call_op c_renameatx_np = refl
 call_op c_renameat = refl
 call_op c_linkat = refl
 call_op c_symlinkat = refl
+call_op c_writev = refl
 call_op c_mkdirat = refl
 call_op c_unlinkat = refl
 call_op c_fchmodat = refl
@@ -533,6 +537,7 @@ call_is_for c_renameatx_np = refl
 call_is_for c_renameat = refl
 call_is_for c_linkat = refl
 call_is_for c_symlinkat = refl
+call_is_for c_writev = refl
 call_is_for c_mkdirat = refl
 call_is_for c_unlinkat = refl
 call_is_for c_fchmodat = refl
@@ -587,6 +592,7 @@ number_small c_renameatx_np = omega
 number_small c_renameat = omega
 number_small c_linkat = omega
 number_small c_symlinkat = omega
+number_small c_writev = omega
 number_small c_mkdirat = omega
 number_small c_unlinkat = omega
 number_small c_fchmodat = omega
@@ -604,6 +610,7 @@ parts_few c_renameatx_np = omega
 parts_few c_renameat = omega
 parts_few c_linkat = omega
 parts_few c_symlinkat = omega
+parts_few c_writev = omega
 parts_few c_mkdirat = omega
 parts_few c_unlinkat = omega
 parts_few c_fchmodat = omega
@@ -704,7 +711,7 @@ first_part_op c k there =
     ∙ ap (λ call. some (reads_part call (part_index (to_part c k)))) numbers.0
     ∙ ap (λ part. some (reads_part c part)) numbers.1
 
-number_again : (n : ℕ) → n < 52 → number_of (call_numbered n) ≡ n
+number_again : (n : ℕ) → n < 53 → number_of (call_numbered n) ≡ n
 number_again zero _ = refl
 number_again (suc zero) _ = refl
 number_again (suc (suc zero)) _ = refl
@@ -756,12 +763,13 @@ number_again (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (s
 number_again (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))))))))))))))))))))))))))))) _ = refl
 number_again (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))))))))))))))))))))))))))))))) _ = refl
 number_again (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))))))))))))))))))))))))))))))) _ = refl
-number_again (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (m)))))))))))))))))))))))))))))))))))))))))))))))))))) small = omega only (small)
+number_again (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))))))))))))))))))))))))))))))))) _ = refl
+number_again (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc m)))))))))))))))))))))))))))))))))))))))))))))))))))) small = omega only (small)
 
 pub answered_is : (word : ℕ) → is_answered word ≡ true → word ≡ to_call (call_numbered (word - call_base))
 answered_is word it =
     let low : call_base ≤ word = grind_qf only it in
-    let small : word - call_base < 52 = grind_qf only it in
+    let small : word - call_base < 53 = grind_qf only it in
     let again = number_again (word - call_base) small in
     omega only (again, low)
 
@@ -1131,6 +1139,28 @@ pair_apart c part = by (in_second c part) refl
     by true is = (rw (is) refl, rw (is) refl)
     by false is = (rw (is) refl, rw (is) refl)
 
+-- The eight bytes at `from`, as a number.
+abbrev pub long_in : (bytes : ℕ → ℕ) (from : ℕ) → ℕ
+long_in bytes from =
+    bytes from + 256 * (bytes (from + 1) + 256 * (bytes (from + 2) + 256 * (bytes (from + 3)
+      + 256 * (bytes (from + 4) + 256 * (bytes (from + 5) + 256 * (bytes (from + 6) + 256 * bytes (from + 7)))))))
+
+abbrev pub entry_registers : Registers → Bytes → Registers
+entry_registers s bytes =
+    record s { x = λ n. cond (ltb (n - entries_at) 2048 && leb entries_at n)
+          (cond (ltb (n - entries_at) (2 * int_at s 2)) (long_in bytes ((s.x 1 % 2 ^ 64 + 8 * (n - entries_at)) % 2 ^ 64)) 0)
+          (s.x n);
+      pc = s.pc + 2 ^ 64 }
+
+abbrev pub lists_buffers : NamedCall → Bool
+lists_buffers c_writev = true
+lists_buffers _ = false
+
+abbrev pub part_registers : NamedCall → (part : ℕ) → Registers → Bytes → Registers
+part_registers c part s bytes =
+    cond (lists_buffers c && eqb part 0) (entry_registers s bytes)
+      (part_after (scans_at c part) (segment_pair c part) (segment_register c part) (segment_index c part) s bytes)
+
 abbrev pub carries_out : Op → Machine → Machine
 carries_out (mapping it) now =
     record { registers = after_map it now.registers now.bytes; bytes = map_sets it now.registers now.bytes }
@@ -1149,7 +1179,7 @@ carries_out (answers c) now =
     record { registers = back_from c now.registers; bytes = filled_bytes (fills_of c now.registers) now.registers now.bytes }
 -- As `creates`: the next word of the call is at `pc + 2 ^ 64` (but a path's, which is met again: `part_after`).
 carries_out (reads_part c part) now =
-    record { registers = part_after (scans_at c part) (segment_pair c part) (segment_register c part) (segment_index c part) now.registers now.bytes; bytes = sets (reads_part c part) now.registers now.bytes }
+    record { registers = part_registers c part now.registers now.bytes; bytes = sets (reads_part c part) now.registers now.bytes }
 carries_out closes now = record { registers = returned now.registers; bytes = sets closes now.registers now.bytes }
 
 -- The first step of `pthread_create` leaves the answers where they are, and the program gets in X0 what decided the start.
