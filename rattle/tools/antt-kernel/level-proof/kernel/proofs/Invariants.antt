@@ -1,0 +1,70 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.antt_proved_kernel.crate.given use
+    level-add_instance-given, level-add_level-given, level-add_param-given, level-at_most-given,
+    level-each_equal-given, level-normals-given, level-written-given
+from Rattle.antt_proved_kernel.specs use
+    AllNormal, Equal, Good, Instances, Pairs, kid_or, kids_of, offsets_value, pairs_value, sum_value, value
+from Rattle.antt_proved_store.specs use rows_of
+from RattleGenerated.Prelude use List, max, ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌++◌
+from native.List use drop, length
+
+abbrev pub level-add_param {𝓁} : level-add_param-given {𝓁, _}
+level-add_param = record {
+  loop-sum = λ now.
+    ((ρ : ℕ → ℕ) (b : ℕ) → offsets_value ρ b now.sum.old.offsets ≡ offsets_value ρ b now.args.sum.old.offsets)
+    × ((c : ℕ) → Good c now.args.sum.old.offsets → Good c now.sum.old.offsets);
+}
+
+abbrev pub level-add_level {𝓁} : level-add_level-given {𝓁, _}
+level-add_level = record {
+  loop-i = λ now.
+    ((ρ : ℕ → ℕ) →
+      max (sum_value ρ now.sum.old.constant now.sum.old.offsets)
+          (pairs_value ρ now.k (drop now.i (kids_of now.l)))
+      ≡ max (sum_value ρ now.args.sum.old.constant now.args.sum.old.offsets) (value ρ now.l + now.k))
+    × (Good now.args.sum.old.constant now.args.sum.old.offsets → Good now.sum.old.constant now.sum.old.offsets);
+}
+
+abbrev pub level-add_instance {𝓁} : level-add_instance-given {𝓁, _}
+level-add_instance = record {
+  loop-i = λ now.
+    ((ρ : ℕ → ℕ) →
+      max (sum_value ρ now.sum.old.constant now.sum.old.offsets)
+          (pairs_value (λ p. value ρ (kid_or now.lv p)) 0 (drop now.i (kids_of now.l)))
+      ≡ max (sum_value ρ now.args.sum.old.constant now.args.sum.old.offsets)
+            (value (λ p. value ρ (kid_or now.lv p)) now.l))
+    × (Good now.args.sum.old.constant now.args.sum.old.offsets → Good now.sum.old.constant now.sum.old.offsets);
+}
+
+abbrev pub level-written {𝓁} : level-written-given {𝓁, _}
+level-written = record {
+  loop-p = λ now.
+    ((rs : List _) → Pairs now.p (drop now.p now.sum.now.offsets) rs → Pairs 0 now.sum.now.offsets (now.kids ++ rs))
+    × (rows_of now.m.old.memo ≡ rows_of now.args.m.old.memo) × (now.m.old.memo ≡ now.args.m.old.memo);
+}
+
+abbrev pub level-normals {𝓁} : level-normals-given {𝓁, _}
+level-normals = record {
+  loop-i = λ now.
+    ((rs : List _) → Instances now.lv (drop now.i (kids_of now.ls)) rs → Instances now.lv (kids_of now.ls) (now.kids ++ rs))
+    × (AllNormal (kids_of now.lv) → (rs : List _) → AllNormal rs → AllNormal (now.kids ++ rs))
+    × (now.m.old.memo ≡ now.args.m.old.memo);
+}
+
+abbrev pub level-at_most {𝓁} : level-at_most-given {𝓁, _}
+level-at_most = record {
+  loop-i = λ now.
+    ((ρ : ℕ → ℕ) → pairs_value ρ 0 (kids_of now.a)
+        ≤ max (pairs_value ρ 0 (kids_of now.b)) (pairs_value ρ 0 (drop now.i (kids_of now.a))))
+    × ((ρ : ℕ → ℕ) → pairs_value ρ 0 (drop now.j (kids_of now.b)) ≤ pairs_value ρ 0 (kids_of now.b));
+}
+
+abbrev pub level-each_equal {𝓁} : level-each_equal-given {𝓁, _}
+level-each_equal = record {
+  loop-i = λ now.
+    length (kids_of now.a) ≡ length (kids_of now.b)
+    → Equal (drop now.i (kids_of now.a)) (drop now.i (kids_of now.b))
+    → Equal (kids_of now.a) (kids_of now.b);
+}

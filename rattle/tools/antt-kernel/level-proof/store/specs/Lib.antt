@@ -1,0 +1,32 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a clause sees of the store. A `T` is read as a tree through three functions, and a memo as its rows through a
+-- fourth. They are `unfoldable`, so nothing outside this file knows what they are: what is proved of level.rs holds for
+-- any such functions for which the store's contracts hold.
+
+from RattleGenerated.Prelude use List, [], ℕ, ◌∷◌, ◌⊎◌, ◌≡◌
+pub from Rattle.antt_proved_store.types use Memo, T
+
+unfoldable pub tag_of : T → ℕ
+tag_of _ = 0
+
+unfoldable pub aux_of : T → ℕ
+aux_of _ = 0
+
+unfoldable pub kids_of : T → List T
+kids_of _ = []
+
+pub data Row : Type 0 where
+  row : (kind : ℕ) (cx a b c v : T) → Row
+
+unfoldable pub rows_of : Memo → List Row
+rows_of _ = []
+
+abbrev pub Mem : Row → List Row → Type 0
+Mem _ [] = ⊥
+Mem r (x ∷ rows) = (r ≡ x) ⊎ Mem r rows
+
+-- The tree `t` has this tag, aux and these kids.
+abbrev pub IsNode : T → ℕ → ℕ → List T → Type 0
+IsNode t tag aux kids = (tag_of t ≡ tag) × (aux_of t ≡ aux) × (kids_of t ≡ kids)

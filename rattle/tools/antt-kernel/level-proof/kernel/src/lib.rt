@@ -1,0 +1,87 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! What kernel/level.rs needs of the kernel, so that it can be proved alone. level.rt and tag.rs are links to the
+//! kernel's own files. The wrappers of `machine` are copied from kernel/machine.rs.
+#![targets("x86_64-linux", "aarch64-macos")]
+#![dialect(Rust)]
+
+extern crate antt_proved_store as store;
+
+pub mod tag;
+
+pub mod machine {
+    use crate::advice::Advice;
+    use crate::prelude::*;
+    use store::{Heap, Memo, give, mk, take};
+
+    pub struct M {
+        pub h: Heap,
+        pub memo: Memo,
+        pub adv: Advice,
+    }
+
+    #[inline(always)]
+    pub fn is_none(t: T) -> bool
+        ensures { result ≡ eqb (specs.tag_of t) 0 }
+    {
+        tag(t) == NONE
+    }
+
+    #[inline(always)]
+    pub fn mk0(m: &mut M, tag: u8, aux: u64) -> T
+        ensures made { specs.IsNode result tag aux [] }
+        ensures memo { m.new.memo ≡ m.old.memo }
+    {
+        let kids: [T; 0] = [];
+        mk(&mut m.h, tag, aux, &kids)
+    }
+
+    #[inline(always)]
+    pub fn mk1(m: &mut M, tag: u8, aux: u64, a: T) -> T
+        ensures made { specs.IsNode result tag aux [ a ] }
+        ensures memo { m.new.memo ≡ m.old.memo }
+    {
+        let kids: [T; 1] = [a];
+        mk(&mut m.h, tag, aux, &kids)
+    }
+
+    #[inline(always)]
+    pub fn buffer(m: &mut M) -> Vec<T>
+        ensures made { result ≡ [] }
+        ensures memo { m.new.memo ≡ m.old.memo }
+    {
+        take(&mut m.h)
+    }
+
+    #[inline(always)]
+    pub fn finish(m: &mut M, tag: u8, aux: u64, kids: Vec<T>) -> T
+        ensures made { specs.IsNode result tag aux kids }
+        ensures memo { m.new.memo ≡ m.old.memo }
+    {
+        let t = mk(&mut m.h, tag, aux, &kids);
+        give(&mut m.h, kids);
+        t
+    }
+}
+
+pub mod advice {
+    pub struct Advice {
+        spent: u64,
+    }
+
+    /// It may count and stop, and reaches nothing but the advice.
+    pub fn tick(a: &mut Advice, work: u64) -> bool {
+        a.spent = a.spent.wrapping_add(work);
+        a.spent > 0
+    }
+}
+
+pub mod prelude {
+    pub use crate::advice;
+    pub use crate::machine::*;
+    pub use crate::tag::*;
+    pub use store::{T, aux, kid, lasting, len, none, same, tag};
+}
+
+pub mod level;

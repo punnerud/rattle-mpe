@@ -1,0 +1,566 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Some, [], Bool, cond, eqb, false, inl, inr, max, true, ℕ, ⊤, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌++◌, ◌≡◌, ◌≤◌
+from native.List use drop, get_elem?, length, set
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.List use append-nil, append_assoc
+from Rattle.antt_proved_kernel.specs use
+    AllNormal, Equal, Good, InstanceOf, Instances, IsNode, Mem, Normal, Ordered, Pairs, RightRow, Row, RowsRight,
+    SameValue, T,
+    aux_of, entry, kid_or, kids_of, level_of, offsets_value, pairs_value, rows_of, sum_value, tag_of, under, value
+from Rattle.antt_proved_kernel.crate.needs use
+    level-add_instance-loop-i-init-goal, level-add_instance-loop-i-preserved-goal, level-add_instance-returns-goal,
+    level-add_level-loop-i-init-goal, level-add_level-loop-i-preserved-goal, level-add_level-returns-goal,
+    level-add_param-loop-sum-preserved-goal, level-add_param-returns-clause-good-goal, level-add_param-returns-goal,
+    level-at_most-loop-i-preserved-goal, level-at_most-returns-clause-sound-goal,
+    level-each_equal-loop-i-preserved-goal, level-equal-returns-clause-sound-goal,
+    level-instances-returns-then-not-is_none-clause-right-goal, level-normals-loop-i-preserved-goal,
+    level-normals-returns-clause-right-goal, level-one_instance-returns-clause-form-goal,
+    level-one_instance-returns-goal, level-param-returns-clause-pair-goal, level-written-loop-p-preserved-goal,
+    level-written-returns-clause-form-goal, level-written-returns-goal
+
+pub mod Values
+
+from Rattle.antt_proved_kernel.crate.proofs.Values use
+    at-or, drop-next, drop-past, equal-past, equal-refl, equal-step, good-get, good-mono, good-push, good-set,
+    keep-value, kid-at, kids-past, normal-get, offsets-push, pairs-ordered, pairs-past, pairs-step, pairs-two,
+    pairs-value, set-value, shift-pairs, take-next-kid, under-list
+
+pub ruleset default_tactic = (auto)
+
+abbrev more-is : ℕ → ℕ → Type 0
+more-is more x = more ≤ x
+
+-- max (max c k) after ≡ max (max c before) (ρ p + k), the value that `add_param` ensures.
+abbrev ov-goal : (ρ : ℕ → ℕ) (old new k p before after : ℕ) → Type 0
+ov-goal ρ old new k p before after = max (max old k) after ≡ max (max old before) (ρ p + k)
+
+-- ---- add_param
+
+pub level-add_param-loop-sum-preserved {𝓁} : level-add_param-loop-sum-preserved-goal {𝓁}
+level-add_param-loop-sum-preserved known =
+  let pushed : known.borrow-push.new ≡ known.loop-sum.sum-offsets ++ [ 0 ] = known.push.ensures.value in
+  (λ ρ b. ap (offsets_value ρ b) pushed ∙ offsets-push ρ b known.loop-sum.sum-offsets
+          ∙ known.loop-sum.invariant.0 ρ b,
+   λ c good. subst (Good c) (sym pushed) (good-push c known.loop-sum.sum-offsets (known.loop-sum.invariant.1 c good)))
+
+pub level-add_param-returns {𝓁} : level-add_param-returns-goal {𝓁}
+level-add_param-returns known ρ =
+  let xs = known.loop-sum.sum-offsets in
+  let p = known.args.p in
+  let k = known.args.k in
+  let x = known.element-value.value in
+  let got : get_elem? xs p ≡ Some x = grind (known.deref.ensures.value, known.element-value.is) in
+  let whole : offsets_value ρ 0 xs ≡ offsets_value ρ 0 known.args.sum.old.offsets = known.loop-sum.invariant.0 ρ 0 in
+  let at : 0 + p ≡ p = omega in
+  let ρat : ρ (0 + p) ≡ ρ p = ap ρ at in
+  let constant : known.args.sum.new.constant ≡ max known.args.sum.old.constant k = known.add_constant.ensures.constant in
+  let offsets : known.args.sum.new.offsets ≡ known.if-deref-more.sum-offsets = known.add_constant.ensures.offsets in
+  let value : ov-goal ρ known.args.sum.old.constant known.args.sum.new.constant k p
+      (offsets_value ρ 0 known.args.sum.old.offsets) (offsets_value ρ 0 known.if-deref-more.sum-offsets) =
+    elim known.if-deref-more.branch [
+      inl way ↦
+        let more : known.more.result ≡ k + 1 = known.more.is in
+        let less : x < known.more.result = way.if-deref-more.is in
+        let le : x ≤ suc k = omega in
+        let set-to : known.if-deref-more.sum-offsets ≡ set xs p (suc k) =
+          grind (way.sum-offsets-is, way.end-value, way.deref_mut.ensures, more) in
+        let at-set = set-value ρ 0 p x k xs got le in
+        let now = ap (offsets_value ρ 0) set-to ∙ at-set in
+        grind only (now, whole, ρat, constant, ov-goal)
+      |
+      inr way ↦
+        let more : known.more.result ≡ k + 1 = known.more.is in
+        let big : more-is known.more.result x = way.if-deref-more.is in
+        let le : suc k ≤ x = grind only (big, more, more-is) in
+        let kept : known.if-deref-more.sum-offsets ≡ xs = way.sum-offsets-is in
+        let below = keep-value ρ 0 p x k xs got le in
+        let now = ap (offsets_value ρ 0) kept ∙ whole in
+        grind only (now, whole, ρat, below, constant, ov-goal)
+    ] in
+  grind only (value, offsets, constant, sum_value, ov-goal)
+
+pub level-add_param-returns-clause-good {𝓁} : level-add_param-returns-clause-good-goal {𝓁}
+level-add_param-returns-clause-good known good =
+  let xs = known.loop-sum.sum-offsets in
+  let p = known.args.p in
+  let k = known.args.k in
+  let before : Good known.args.sum.old.constant xs = known.loop-sum.invariant.1 known.args.sum.old.constant good in
+  let constant : known.args.sum.new.constant ≡ max known.args.sum.old.constant k = known.add_constant.ensures.constant in
+  let offsets : known.args.sum.new.offsets ≡ known.if-deref-more.sum-offsets = known.add_constant.ensures.offsets in
+  let c = max known.args.sum.old.constant k in
+  let c-old : known.args.sum.old.constant ≤ c = omega in
+  let wide : Good c xs = good-mono known.args.sum.old.constant c xs c-old before in
+  let after : Good c known.if-deref-more.sum-offsets =
+    elim known.if-deref-more.branch [
+      inl way ↦
+        let more : known.more.result ≡ k + 1 = known.more.is in
+        let set-to : known.if-deref-more.sum-offsets ≡ set xs p (suc k) =
+          grind (way.sum-offsets-is, way.end-value, way.deref_mut.ensures, more) in
+        let le : suc k ≤ suc c = omega in
+        subst (Good c) (sym set-to) (good-set c p (suc k) xs wide le)
+      |
+      inr way ↦ subst (Good c) (sym way.sum-offsets-is) wide
+    ] in
+  subst (λ n. Good n known.args.sum.new.offsets) (sym constant) (subst (Good c) (sym offsets) after)
+
+-- ---- param
+
+pub level-param-returns-clause-pair {𝓁} : level-param-returns-clause-pair-goal {𝓁}
+level-param-returns-clause-pair known =
+  let l = known.args.l in
+  let i = known.args.i in
+  let at : kid_or l i ≡ known.kid.result = kid-at l i known.kid.result known.kid.ensures.value in
+  let is : known.aux.result ≡ aux_of known.kid.result = known.aux.ensures.value in
+  grind only (at, is, known.aux.range, known.wide_words, known.target-width)
+
+-- ---- add_level
+
+pub level-add_level-loop-i-init {𝓁} : level-add_level-loop-i-init-goal {𝓁}
+level-add_level-loop-i-init known =
+  let l = known.args.l in
+  let k = known.args.k in
+  let old = known.args.sum.old in
+  let n = known.aux.result + k in
+  let is : known.aux.result ≡ aux_of l = known.aux.ensures.value in
+  let constant : known.borrow-add_constant.new.constant ≡ max old.constant n = known.add_constant.ensures.constant in
+  let offsets : known.borrow-add_constant.new.offsets ≡ old.offsets = known.add_constant.ensures.offsets in
+  (λ ρ.
+    let shift = shift-pairs ρ k (aux_of l) (kids_of l) in
+    let value-is : value ρ l ≡ max (aux_of l) (pairs_value ρ 0 (kids_of l)) = refl in
+    let sum-new : sum_value ρ known.borrow-add_constant.new.constant known.borrow-add_constant.new.offsets
+        ≡ max (max old.constant n) (offsets_value ρ 0 old.offsets) =
+      ap (λ c. max c (offsets_value ρ 0 known.borrow-add_constant.new.offsets)) constant
+      ∙ ap (λ xs. max (max old.constant n) (offsets_value ρ 0 xs)) offsets in
+    let sum-old : sum_value ρ old.constant old.offsets ≡ max old.constant (offsets_value ρ 0 old.offsets) = refl in
+    grind only (shift, value-is, sum-new, sum-old, is),
+   λ good.
+    let wide : Good (max old.constant n) old.offsets = good-mono old.constant (max old.constant n) old.offsets (omega) good in
+    subst (λ c. Good c known.borrow-add_constant.new.offsets) (sym constant) (subst (Good (max old.constant n)) (sym offsets) wide))
+
+pub level-add_level-loop-i-preserved {𝓁} : level-add_level-loop-i-preserved-goal {𝓁}
+level-add_level-loop-i-preserved known =
+  let l = known.args.l in
+  let k = known.args.k in
+  let i = known.loop-i.i in
+  let x = kid_or l i in
+  let y = known.kid.result in
+  let below : suc i ≤ length (kids_of l) = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let got-x : get_elem? (kids_of l) i ≡ Some x = at-or (kids_of l) i l below in
+  let next : i + 1 ≡ suc i = omega in
+  let got-y : get_elem? (kids_of l) (suc i) ≡ Some y =
+    subst (λ j. get_elem? (kids_of l) j ≡ Some y) next known.kid.ensures.value in
+  let p-is : known.param.result ≡ aux_of x = known.param.ensures.pair in
+  let y-is : known.aux-2.result ≡ aux_of y = known.aux-2.ensures.value in
+  let i-next : known.i.result ≡ suc (suc i) = grind (known.i.is) in
+  (λ ρ.
+    let step = pairs-step ρ k i (kids_of l) x y got-x got-y in
+    let added = known.add_param.ensures.value ρ in
+    let ρp : ρ known.param.result ≡ ρ (aux_of x) = ap ρ p-is in
+    let rest : pairs_value ρ k (drop known.i.result (kids_of l)) ≡ pairs_value ρ k (drop (suc (suc i)) (kids_of l)) =
+      ap (λ j. pairs_value ρ k (drop j (kids_of l))) i-next in
+    let before = known.loop-i.invariant.0 ρ in
+    grind only (step, added, ρp, y-is, rest, before),
+   λ good. known.add_param.ensures.good (known.loop-i.invariant.1 good))
+
+pub level-add_level-returns {𝓁} : level-add_level-returns-goal {𝓁}
+level-add_level-returns known ρ =
+  let l = known.args.l in
+  let k = known.args.k in
+  let over : length (kids_of l) ≤ known.loop-i.i = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let none-left = pairs-past ρ k known.loop-i.i (kids_of l) over in
+  let before = known.loop-i.invariant.0 ρ in
+  let ends : sum_value ρ known.args.sum.new.constant known.args.sum.new.offsets
+      ≡ sum_value ρ known.loop-i.sum.constant known.loop-i.sum.offsets =
+    ap (λ s. sum_value ρ s.constant s.offsets) known.end-sum in
+  grind only (ends, none-left, before)
+
+-- ---- add_instance
+
+pub level-add_instance-loop-i-init {𝓁} : level-add_instance-loop-i-init-goal {𝓁}
+level-add_instance-loop-i-init known =
+  let l = known.args.l in
+  let lv = known.args.lv in
+  let old = known.args.sum.old in
+  let n = known.aux.result in
+  let is : known.aux.result ≡ aux_of l = known.aux.ensures.value in
+  let constant : known.borrow-add_constant.new.constant ≡ max old.constant n = known.add_constant.ensures.constant in
+  let offsets : known.borrow-add_constant.new.offsets ≡ old.offsets = known.add_constant.ensures.offsets in
+  (λ ρ.
+    let u = λ (p : ℕ). value ρ (kid_or lv p) in
+    let value-is : value u l ≡ max (aux_of l) (pairs_value u 0 (kids_of l)) = refl in
+    let sum-new : sum_value ρ known.borrow-add_constant.new.constant known.borrow-add_constant.new.offsets
+        ≡ max (max old.constant n) (offsets_value ρ 0 old.offsets) =
+      ap (λ c. max c (offsets_value ρ 0 known.borrow-add_constant.new.offsets)) constant
+      ∙ ap (λ xs. max (max old.constant n) (offsets_value ρ 0 xs)) offsets in
+    let sum-old : sum_value ρ old.constant old.offsets ≡ max old.constant (offsets_value ρ 0 old.offsets) = refl in
+    grind only (value-is, sum-new, sum-old, is),
+   λ good.
+    let wide : Good (max old.constant n) old.offsets = good-mono old.constant (max old.constant n) old.offsets (omega) good in
+    subst (λ c. Good c known.borrow-add_constant.new.offsets) (sym constant) (subst (Good (max old.constant n)) (sym offsets) wide))
+
+pub level-add_instance-loop-i-preserved {𝓁} : level-add_instance-loop-i-preserved-goal {𝓁}
+level-add_instance-loop-i-preserved known =
+  let l = known.args.l in
+  let lv = known.args.lv in
+  let i = known.loop-i.i in
+  let x = kid_or l i in
+  let y = known.kid-2.result in
+  let z = known.kid.result in
+  let below : suc i ≤ length (kids_of l) = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let got-x : get_elem? (kids_of l) i ≡ Some x = at-or (kids_of l) i l below in
+  let next : i + 1 ≡ suc i = omega in
+  let got-y : get_elem? (kids_of l) (suc i) ≡ Some y =
+    subst (λ j. get_elem? (kids_of l) j ≡ Some y) next known.kid-2.ensures.value in
+  let p-is : known.param.result ≡ aux_of x = known.param.ensures.pair in
+  let y-is : known.aux-2.result ≡ aux_of y = known.aux-2.ensures.value in
+  let z-is : kid_or lv (aux_of x) ≡ z =
+    ap (kid_or lv) (sym p-is) ∙ kid-at lv known.param.result z known.kid.ensures.value in
+  let i-next : known.i.result ≡ suc (suc i) = grind (known.i.is) in
+  (λ ρ.
+    let u = λ (p : ℕ). value ρ (kid_or lv p) in
+    let step = pairs-step u 0 i (kids_of l) x y got-x got-y in
+    let added = known.add_level.ensures.value ρ in
+    let ux : u (aux_of x) ≡ value ρ z = ap (value ρ) z-is in
+    let rest : pairs_value u 0 (drop known.i.result (kids_of l)) ≡ pairs_value u 0 (drop (suc (suc i)) (kids_of l)) =
+      ap (λ j. pairs_value u 0 (drop j (kids_of l))) i-next in
+    let before = known.loop-i.invariant.0 ρ in
+    grind only (step, added, ux, y-is, rest, before),
+   λ good. known.add_level.ensures.good (known.loop-i.invariant.1 good))
+
+pub level-add_instance-returns {𝓁} : level-add_instance-returns-goal {𝓁}
+level-add_instance-returns known ρ =
+  let l = known.args.l in
+  let u = λ (p : ℕ). value ρ (kid_or known.args.lv p) in
+  let over : length (kids_of l) ≤ known.loop-i.i = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let none-left = pairs-past u 0 known.loop-i.i (kids_of l) over in
+  let before = known.loop-i.invariant.0 ρ in
+  let ends : sum_value ρ known.args.sum.new.constant known.args.sum.new.offsets
+      ≡ sum_value ρ known.loop-i.sum.constant known.loop-i.sum.offsets =
+    ap (λ s. sum_value ρ s.constant s.offsets) known.end-sum in
+  grind only (ends, none-left, before)
+
+-- ---- at_most
+
+pub level-at_most-loop-i-preserved {𝓁} : level-at_most-loop-i-preserved-goal {𝓁}
+level-at_most-loop-i-preserved known =
+  let a = known.args.a in
+  let b = known.args.b in
+  let i = known.loop-i.i in
+  let j = known.loop-i.j in
+  let xs = kids_of a in
+  let ys = kids_of b in
+  let j-next : known.j.result ≡ suc (suc j) = grind (known.j.is) in
+  let right : (ρ : ℕ → ℕ) → pairs_value ρ 0 (drop known.j.result ys) ≤ pairs_value ρ 0 ys =
+    λ ρ.
+      let two = pairs-two ρ 0 j ys in
+      let at : pairs_value ρ 0 (drop known.j.result ys) ≡ pairs_value ρ 0 (drop (suc (suc j)) ys) =
+        ap (λ n. pairs_value ρ 0 (drop n ys)) j-next in
+      let before = known.loop-i.invariant.1 ρ in
+      grind only (two, at, before) in
+  let keep : known.after-if-param-param.i ≡ i
+      → (ρ : ℕ → ℕ) → pairs_value ρ 0 xs ≤ max (pairs_value ρ 0 ys) (pairs_value ρ 0 (drop known.after-if-param-param.i xs)) =
+    λ same ρ. subst (λ n. pairs_value ρ 0 xs ≤ max (pairs_value ρ 0 ys) (pairs_value ρ 0 (drop n xs))) (sym same)
+        (known.loop-i.invariant.0 ρ) in
+  let left : (ρ : ℕ → ℕ) → pairs_value ρ 0 xs ≤ max (pairs_value ρ 0 ys) (pairs_value ρ 0 (drop known.after-if-param-param.i xs)) =
+    elim known.after-if-param-param.branch [
+      inl way ↦
+        λ ρ.
+          let x = kid_or a i in
+          let y = way.kid.result in
+          let x2 = kid_or b j in
+          let y2 = way.kid-then-param-param.result in
+          let below-a : suc i ≤ length xs = grind (known.if-i-len.is, known.len.ensures.value) in
+          let below-b : suc j ≤ length ys = grind (known.if-j-len.is, known.len-then-i-len.ensures.value) in
+          let got-x : get_elem? xs i ≡ Some x = at-or xs i a below-a in
+          let got-x2 : get_elem? ys j ≡ Some x2 = at-or ys j b below-b in
+          let next-i : i + 1 ≡ suc i = omega in
+          let next-j : j + 1 ≡ suc j = omega in
+          let got-y : get_elem? xs (suc i) ≡ Some y = subst (λ n. get_elem? xs n ≡ Some y) next-i way.kid.ensures.value in
+          let got-y2 : get_elem? ys (suc j) ≡ Some y2 =
+            subst (λ n. get_elem? ys n ≡ Some y2) next-j way.kid-then-param-param.ensures.value in
+          let params : aux_of x ≡ aux_of x2 =
+            sym known.param.ensures.pair ∙ way.if-param-param.is ∙ known.param-then-j-len.ensures.pair in
+          let offsets : aux_of y ≤ aux_of y2 =
+            grind (way.if-aux-aux.is, way.aux.ensures.value, way.aux-then-param-param.ensures.value) in
+          let ρx : ρ (aux_of x) ≡ ρ (aux_of x2) = ap ρ params in
+          let step-a = pairs-step ρ 0 i xs x y got-x got-y in
+          let step-b = pairs-step ρ 0 j ys x2 y2 got-x2 got-y2 in
+          let i-next : known.after-if-param-param.i ≡ suc (suc i) = grind (way.i-is, way.i.is) in
+          let at : pairs_value ρ 0 (drop known.after-if-param-param.i xs) ≡ pairs_value ρ 0 (drop (suc (suc i)) xs) =
+            ap (λ n. pairs_value ρ 0 (drop n xs)) i-next in
+          let before-a = known.loop-i.invariant.0 ρ in
+          let before-b = known.loop-i.invariant.1 ρ in
+          grind only (step-a, step-b, ρx, offsets, at, before-a, before-b)
+      | inr way ↦ keep way.i-is
+    ] in
+  (left, right)
+
+pub level-at_most-returns-clause-sound {𝓁} : level-at_most-returns-clause-sound-goal {𝓁}
+level-at_most-returns-clause-sound known won ρ =
+  let a = known.args.a in
+  let b = known.args.b in
+  let i = known.loop-i.i in
+  elim known.after-if-i-len-2.branch [
+    inl way ↦
+      let over : length (kids_of a) ≤ i = grind (way.if-i-len-2.is, known.len-2.ensures.value) in
+      let none-left = pairs-past ρ 0 i (kids_of a) over in
+      let constants : aux_of a ≤ aux_of b =
+        grind (way.if-aux-aux-then-i-len.is, way.aux-then-i-len.ensures.value, way.aux-then-i-len-2.ensures.value) in
+      let before = known.loop-i.invariant.0 ρ in
+      let left : value ρ a ≡ max (aux_of a) (pairs_value ρ 0 (kids_of a)) = refl in
+      let right : value ρ b ≡ max (aux_of b) (pairs_value ρ 0 (kids_of b)) = refl in
+      grind only (none-left, constants, before, left, right)
+    | inr way ↦ absurd (grind (won, way.value-is))
+  ]
+
+-- ---- each_equal, equal
+
+pub level-each_equal-loop-i-preserved {𝓁} : level-each_equal-loop-i-preserved-goal {𝓁}
+level-each_equal-loop-i-preserved known lengths rest =
+  let a = known.args.a in
+  let b = known.args.b in
+  let i = known.loop-i.i in
+  let x = known.kid.result in
+  let y = known.kid-then-i-len.result in
+  let next : known.i.result ≡ suc i = grind (known.i.is) in
+  let rest2 : Equal (drop (suc i) (kids_of a)) (drop (suc i) (kids_of b)) =
+    subst (λ n. Equal (drop n (kids_of a)) (drop n (kids_of b))) next rest in
+  let x2 : known.kid-then-at_most-2.result ≡ x =
+    sym (kid-at a i known.kid-then-at_most-2.result known.kid-then-at_most-2.ensures.value)
+    ∙ kid-at a i x known.kid.ensures.value in
+  let y2 : known.kid-then-at_most.result ≡ y =
+    sym (kid-at b i known.kid-then-at_most.result known.kid-then-at_most.ensures.value)
+    ∙ kid-at b i y known.kid-then-i-len.ensures.value in
+  let same : SameValue x y =
+    λ ρ.
+      let le = known.at_most.ensures.sound known.if-at_most.is ρ in
+      let ge = known.at_most-then-at_most.ensures.sound known.if-at_most-then-at_most.is ρ in
+      let ge2 : value ρ y ≤ value ρ x =
+        subst (λ t. value ρ t ≤ value ρ x) y2 (subst (λ t. value ρ known.kid-then-at_most.result ≤ value ρ t) x2 ge) in
+      omega in
+  known.loop-i.invariant lengths
+    (equal-step i (kids_of a) (kids_of b) x y known.kid.ensures.value known.kid-then-i-len.ensures.value same rest2)
+
+pub level-equal-returns-clause-sound {𝓁} : level-equal-returns-clause-sound-goal {𝓁}
+level-equal-returns-clause-sound known won =
+  let a = known.args.a in
+  let b = known.args.b in
+  elim known.after-if-same.branch [
+    inl way ↦
+      elim way.after-if-same-2.branch [
+        inl w ↦
+          let one : a ≡ b = known.same.ensures.value w.if-same.is in
+          subst (λ t. Equal (kids_of a) (kids_of t)) one (equal-refl (kids_of a))
+        | inr w ↦
+          let lengths : length (kids_of a) ≡ length (kids_of b) =
+            grind (w.if-len-len.is, w.len.ensures.value, w.len-else-same.ensures.value) in
+          w.each_equal.ensures.sound w.if-each_equal.is lengths
+      ]
+    | inr way ↦ absurd (grind (won, way.value-is))
+  ]
+
+-- ---- normals, instances
+
+pub level-normals-loop-i-preserved {𝓁} : level-normals-loop-i-preserved-goal {𝓁}
+level-normals-loop-i-preserved known =
+  let lv = known.args.lv in
+  let ls = kids_of known.args.ls in
+  let kids = known.loop-i.kids in
+  let i = known.loop-i.i in
+  let l = known.kid.result in
+  let k = known.one_instance.result in
+  let next : known.i.result ≡ suc i = grind (known.i.is) in
+  let pushed : known.borrow-push.new ≡ kids ++ [ k ] = known.push.ensures.value in
+  let moved : (rs : List T) → known.borrow-push.new ++ rs ≡ kids ++ (k ∷ rs) =
+    λ rs. ap (λ v. v ++ rs) pushed ∙ append_assoc kids [ k ] rs in
+  let cut : drop i ls ≡ l ∷ drop (suc i) ls = take-next-kid ls i l known.kid.ensures.value in
+  (λ rs more.
+     let more2 : Instances lv (drop (suc i) ls) rs = subst (λ n. Instances lv (drop n ls) rs) next more in
+     let whole : Instances lv (drop i ls) (k ∷ rs) =
+       subst (λ xs. Instances lv xs (k ∷ rs)) (sym cut) (known.one_instance.ensures.value, more2) in
+     subst (Instances lv ls) (sym (moved rs)) (known.loop-i.invariant.0 (k ∷ rs) whole),
+   λ all rs more.
+     subst AllNormal (sym (moved rs))
+       (known.loop-i.invariant.1 all (k ∷ rs) (known.one_instance.ensures.form all, more)),
+   known.one_instance.ensures.memo ∙ known.loop-i.invariant.2)
+
+pub level-normals-returns-clause-right {𝓁} : level-normals-returns-clause-right-goal {𝓁}
+level-normals-returns-clause-right known =
+  let lv = known.args.lv in
+  let ls = kids_of known.args.ls in
+  let kids = known.loop-i.kids in
+  let i = known.loop-i.i in
+  let over : length ls ≤ i = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let cut : drop i ls ≡ [] = kids-past ls i over in
+  let empty : Instances lv (drop i ls) [] = subst (λ xs. Instances lv xs []) (sym cut) tt in
+  let tag-is = known.finish.ensures.made.0 in
+  let kids-are : kids_of known.finish.result ≡ kids = known.finish.ensures.made.2 in
+  let same : kids ++ [] ≡ kids = append-nil kids in
+  (tag-is,
+   subst (Instances lv ls) (sym kids-are) (subst (Instances lv ls) same (known.loop-i.invariant.0 [] empty)),
+   λ all. subst AllNormal (sym kids-are) (subst AllNormal same (known.loop-i.invariant.1 all [] tt)))
+
+pub level-instances-returns-then-not-is_none-clause-right {𝓁} : level-instances-returns-then-not-is_none-clause-right-goal {𝓁}
+level-instances-returns-then-not-is_none-clause-right known right =
+  let memo : rows_of known.args.m.new.memo ≡ rows_of known.args.m.old.memo = ap (λ m. rows_of m.memo) known.end-m in
+  let found : InstanceOf known.args.lv known.args.ls known.get-known.result =
+    elim known.get-known.ensures.held [
+      inl none-there ↦
+        absurd (grind (none-there, known.is_none.ensures.value, known.if-not-is_none.is))
+      | inr there ↦ right _ there refl
+    ] in
+  (found, subst (λ rows. (r : Row) → Mem r rows → RightRow r) (sym memo) right)
+
+-- ---- written
+
+pub level-written-loop-p-preserved {𝓁} : level-written-loop-p-preserved-goal {𝓁}
+level-written-loop-p-preserved known =
+  let offs = known.args.sum.now.offsets in
+  let p = known.loop-p.p in
+  let kids = known.loop-p.kids in
+  let x = known.element-value.value in
+  let got : get_elem? offs p ≡ Some x = grind (known.deref.ensures.value, known.element-value.is) in
+  let cut : drop p offs ≡ x ∷ drop (suc p) offs = drop-next offs p x got in
+  let next : known.p.result ≡ suc p = grind (known.p.is) in
+  elim known.if-deref-ne0.branch [
+    inl way ↦
+      let o = way.element-value-2.value - 1 in
+      let got2 : get_elem? offs p ≡ Some way.element-value-2.value =
+        grind (way.deref-then-deref-ne0.ensures.value, way.element-value-2.is) in
+      let two : x ≡ suc o = grind (got, got2, way.sub.passed) in
+      let a = way.mk0.result in
+      let b = way.mk0-then-deref-ne0.result in
+      let one : way.borrow-push.new ≡ kids ++ [ a ] = way.push.ensures.value in
+      let both : way.borrow-push-then-deref-ne0.new ≡ way.borrow-push.new ++ [ b ] = way.push-then-deref-ne0.ensures.value in
+      let moved : (rs : List T) → known.if-deref-ne0.kids ++ rs ≡ kids ++ (a ∷ b ∷ rs) =
+        λ rs. ap (λ v. v ++ rs) (way.kids-is ∙ both) ∙ append_assoc way.borrow-push.new [ b ] rs
+              ∙ ap (λ v. v ++ (b ∷ rs)) one ∙ append_assoc kids [ a ] (b ∷ rs) in
+      let memo : known.if-deref-ne0.m.memo ≡ known.args.m.old.memo =
+        ap (λ m. m.memo) way.m-is ∙ way.mk0-then-deref-ne0.ensures.memo ∙ way.mk0.ensures.memo
+        ∙ known.loop-p.invariant.2 in
+      ((λ rs more.
+          let more2 : Pairs (suc p) (drop (suc p) offs) rs = subst (λ n. Pairs n (drop n offs) rs) next more in
+          let whole : Pairs p (suc o ∷ drop (suc p) offs) (a ∷ b ∷ rs) =
+            (way.mk0.ensures.made, way.mk0-then-deref-ne0.ensures.made, more2) in
+          let here : Pairs p (drop p offs) (a ∷ b ∷ rs) =
+            subst (λ xs. Pairs p xs (a ∷ b ∷ rs)) (sym (cut ∙ ap (λ n. n ∷ drop (suc p) offs) two)) whole in
+          subst (Pairs 0 offs) (sym (moved rs)) (known.loop-p.invariant.0 (a ∷ b ∷ rs) here)),
+       ap rows_of memo, memo)
+    | inr way ↦
+      let zero-is : x ≡ 0 = way.if-deref-ne0.is in
+      let memo : known.if-deref-ne0.m.memo ≡ known.args.m.old.memo =
+        ap (λ m. m.memo) way.m-is ∙ known.loop-p.invariant.2 in
+      ((λ rs more.
+          let more2 : Pairs (suc p) (drop (suc p) offs) rs = subst (λ n. Pairs n (drop n offs) rs) next more in
+          let whole : Pairs p (0 ∷ drop (suc p) offs) rs = more2 in
+          let here : Pairs p (drop p offs) rs =
+            subst (λ xs. Pairs p xs rs) (sym (cut ∙ ap (λ n. n ∷ drop (suc p) offs) zero-is)) whole in
+          subst (λ v. Pairs 0 offs (v ++ rs)) (sym way.kids-is) (known.loop-p.invariant.0 rs here)),
+       ap rows_of memo, memo)
+  ]
+
+pub level-written-returns {𝓁} : level-written-returns-goal {𝓁}
+level-written-returns known ρ =
+  let offs = known.args.sum.now.offsets in
+  let c = known.args.sum.now.constant in
+  let p = known.loop-p.p in
+  let kids = known.loop-p.kids in
+  let over : length offs ≤ p = grind (known.loop-p-test.is, known.len-2.ensures.value) in
+  let empty : Pairs p (drop p offs) [] = subst (λ xs. Pairs p xs []) (sym (drop-past offs p over)) tt in
+  let made : Pairs 0 offs kids = subst (Pairs 0 offs) (append-nil kids) (known.loop-p.invariant.0 [] empty) in
+  let t = known.finish.result in
+  let aux-is : aux_of t ≡ c = known.finish.ensures.made.1 in
+  let kids-are : kids_of t ≡ kids = known.finish.ensures.made.2 in
+  let whole : value ρ t ≡ max (aux_of t) (pairs_value ρ 0 (kids_of t)) = refl in
+  let right : sum_value ρ c offs ≡ max c (offsets_value ρ 0 offs) = refl in
+  let inner : pairs_value ρ 0 (kids_of t) ≡ offsets_value ρ 0 offs =
+    ap (pairs_value ρ 0) kids-are ∙ pairs-value ρ 0 offs kids made in
+  grind only (whole, right, inner, aux-is)
+
+pub level-written-returns-clause-form {𝓁} : level-written-returns-clause-form-goal {𝓁}
+level-written-returns-clause-form known good =
+  let offs = known.args.sum.now.offsets in
+  let c = known.args.sum.now.constant in
+  let p = known.loop-p.p in
+  let kids = known.loop-p.kids in
+  let over : length offs ≤ p = grind (known.loop-p-test.is, known.len-2.ensures.value) in
+  let empty : Pairs p (drop p offs) [] = subst (λ xs. Pairs p xs []) (sym (drop-past offs p over)) tt in
+  let made : Pairs 0 offs kids = subst (Pairs 0 offs) (append-nil kids) (known.loop-p.invariant.0 [] empty) in
+  let t = known.finish.result in
+  let aux-is : aux_of t ≡ c = known.finish.ensures.made.1 in
+  let kids-are : kids_of t ≡ kids = known.finish.ensures.made.2 in
+  let ordered : Ordered 0 c kids = pairs-ordered c 0 0 offs kids made good (omega) in
+  (known.finish.ensures.made.0,
+   subst (λ n. Ordered 0 n (kids_of t)) (sym aux-is) (subst (Ordered 0 c) (sym kids-are) ordered))
+
+-- ---- one_instance
+
+pub level-one_instance-returns {𝓁} : level-one_instance-returns-goal {𝓁}
+level-one_instance-returns known ρ =
+  let lv = known.args.lv in
+  let l = known.args.l in
+  let u = under ρ lv in
+  let whole : value u l ≡ max (aux_of l) (pairs_value u 0 (kids_of l)) = refl in
+  elim known.if-len-eq0.branch [
+    inl way ↦
+      let t = way.mk0.result in
+      let none-there : length (kids_of l) ≤ 0 = grind (way.if-len-eq0.is, known.len.ensures.value) in
+      let no-pairs : pairs_value u 0 (kids_of l) ≡ 0 = pairs-past u 0 0 (kids_of l) none-there in
+      let aux-is : aux_of t ≡ aux_of l = way.mk0.ensures.made.1 ∙ way.aux.ensures.value in
+      let kids-are : kids_of t ≡ [] = way.mk0.ensures.made.2 in
+      let made : value ρ t ≡ max (aux_of t) (pairs_value ρ 0 (kids_of t)) = refl in
+      let empty : pairs_value ρ 0 (kids_of t) ≡ 0 = ap (pairs_value ρ 0) kids-are in
+      let result : known.if-len-eq0.value ≡ t = way.value-is in
+      ap (value ρ) result ∙ grind only (made, empty, aux-is, whole, no-pairs)
+    | inr way ↦
+      ap (value ρ) way.value-is ∙
+      elim way.after-if-len-eq2.branch [
+        inl w ↦
+          let x = kid_or l 0 in
+          let y = w.kid.result in
+          let t = w.kid-then-not-lasting.result in
+          let two : length (kids_of l) ≡ 2 = grind (w.if-len-eq2.is, way.len-else-len-eq0.ensures.value) in
+          let got-x : get_elem? (kids_of l) 0 ≡ Some x = at-or (kids_of l) 0 l (omega) in
+          let got-y : get_elem? (kids_of l) 1 ≡ Some y = w.kid.ensures.value in
+          let step = pairs-step u 0 0 (kids_of l) x y got-x got-y in
+          let rest : pairs_value u 0 (drop 2 (kids_of l)) ≡ 0 = pairs-past u 0 2 (kids_of l) (omega) in
+          let constant : aux_of l ≡ 0 = grind (w.if-aux-eq0.is, w.aux-then-len-eq2.ensures.value) in
+          let offset : aux_of y ≡ 0 = grind (w.if-aux-eq0-then-aux-eq0.is, w.aux-then-aux-eq0.ensures.value) in
+          let tagged : tag_of lv ≡ 7 = grind (w.if-tag-eq7.is, w.tag.ensures.value) in
+          let p-is : w.param.result ≡ aux_of x = w.param.ensures.pair in
+          let t-is : kid_or lv (aux_of x) ≡ t =
+            ap (kid_or lv) (sym p-is) ∙ kid-at lv w.param.result t w.kid-then-not-lasting.ensures.value in
+          let u-is : u (aux_of x) ≡ value ρ t =
+            (λ i. under-list ρ lv tagged i (aux_of x)) ∙ ap (value ρ) t-is in
+          let drop0 : pairs_value u 0 (drop 0 (kids_of l)) ≡ pairs_value u 0 (kids_of l) = refl in
+          ap (value ρ) w.value-is ∙ grind only (whole, step, drop0, rest, constant, offset, u-is)
+        | inr w ↦ ap (value ρ) w.value-is ∙ w.normal.ensures.value ρ
+      ]
+  ]
+
+pub level-one_instance-returns-clause-form {𝓁} : level-one_instance-returns-clause-form-goal {𝓁}
+level-one_instance-returns-clause-form known all =
+  elim known.if-len-eq0.branch [
+    inl way ↦
+      let made = way.mk0.ensures.made in
+      let normal : Normal way.mk0.result =
+        (made.0, subst (λ n. Ordered 0 n (kids_of way.mk0.result)) (sym made.1)
+                   (subst (Ordered 0 way.aux.result) (sym made.2) tt)) in
+      subst Normal (sym way.value-is) normal
+    | inr way ↦
+      subst Normal (sym way.value-is)
+        (elim way.after-if-len-eq2.branch [
+           inl w ↦
+             subst Normal (sym w.value-is)
+               (normal-get (kids_of known.args.lv) w.param.result w.kid-then-not-lasting.result all
+                  w.kid-then-not-lasting.ensures.value)
+           | inr w ↦ subst Normal (sym w.value-is) w.normal.ensures.form
+         ])
+  ]

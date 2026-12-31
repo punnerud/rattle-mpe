@@ -1,0 +1,104 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a level denotes: max(n, αᵢ + oᵢ …), a number for each valuation ρ of the parameters (antt/docs/kernel/core.md,
+-- "Universes"). A LEVEL node is `node 8 n [PARAM α, NAT o, …]`, and the statements read the auxes of the kids.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], cond, eqb, max, ℕ, ⊤, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use drop, get_or, length, set
+pub from Rattle.antt_proved_store.specs use IsNode, Mem, Row, T, aux_of, kids_of, row, rows_of, tag_of
+
+-- The kid at `i`, or `l` itself past the end.
+abbrev pub kid_or : T → ℕ → T
+kid_or l i = get_or (kids_of l) i l
+
+-- The greatest ρ α + (o + k) of the pairs, or 0.
+abbrev pub pairs_value : (ℕ → ℕ) → ℕ → List T → ℕ
+pairs_value ρ k (p ∷ o ∷ rest) = max (ρ (aux_of p) + (aux_of o + k)) (pairs_value ρ k rest)
+pairs_value _ _ _ = 0
+
+abbrev pub value : (ℕ → ℕ) → T → ℕ
+value ρ l = max (aux_of l) (pairs_value ρ 0 (kids_of l))
+
+-- The valuation after the LIST `lv` of levels, or none, is put for the parameters.
+abbrev pub under : (ℕ → ℕ) → T → ℕ → ℕ
+under ρ lv p = cond (eqb (tag_of lv) 0) (ρ p) (value ρ (kid_or lv p))
+
+-- ---- A `Sum`: its constant, and for each parameter from `p` on 0 or one more than its offset.
+
+abbrev pub entry : (ℕ → ℕ) → ℕ → ℕ → ℕ
+entry _ _ zero = 0
+entry ρ p (suc o) = ρ p + o
+
+abbrev pub offsets_value : (ℕ → ℕ) → ℕ → List ℕ → ℕ
+offsets_value _ _ [] = 0
+offsets_value ρ p (x ∷ xs) = max (entry ρ p x) (offsets_value ρ (suc p) xs)
+
+abbrev pub sum_value : (ℕ → ℕ) → ℕ → List ℕ → ℕ
+sum_value ρ constant offsets = max constant (offsets_value ρ 0 offsets)
+
+-- The constant is at least each offset.
+abbrev pub Good : ℕ → List ℕ → Type 0
+Good _ [] = ⊤
+Good constant (x ∷ xs) = (x ≤ suc constant) × Good constant xs
+
+-- ---- The normal form
+
+-- `kids` are the pairs that `written` makes of the offsets from the parameter `p` on.
+abbrev pub Pairs : ℕ → List ℕ → List T → Type 0
+Pairs _ [] [] = ⊤
+Pairs p (zero ∷ xs) kids = Pairs (suc p) xs kids
+Pairs p (suc o ∷ xs) (a ∷ b ∷ kids) = IsNode a 3 p [] × IsNode b 4 o [] × Pairs (suc p) xs kids
+Pairs _ _ _ = ⊥
+
+-- PARAM and NAT leaves in pairs, the parameters from `low` on and in strict order, each offset at most the constant.
+abbrev pub Ordered : ℕ → ℕ → List T → Type 0
+Ordered _ _ [] = ⊤
+Ordered low constant (p ∷ o ∷ rest) =
+    IsNode p 3 (aux_of p) [] × IsNode o 4 (aux_of o) [] × (low ≤ aux_of p) × (aux_of o ≤ constant)
+    × Ordered (suc (aux_of p)) constant rest
+Ordered _ _ (_ ∷ []) = ⊥
+
+abbrev pub Normal : T → Type 0
+Normal l = (tag_of l ≡ 8) × Ordered 0 (aux_of l) (kids_of l)
+
+abbrev pub AllNormal : List T → Type 0
+AllNormal [] = ⊤
+AllNormal (l ∷ ls) = Normal l × AllNormal ls
+
+-- ---- Lists of levels
+
+abbrev pub SameValue : T → T → Type 0
+SameValue a b = (ρ : ℕ → ℕ) → value ρ a ≡ value ρ b
+
+abbrev pub Equal : List T → List T → Type 0
+Equal [] [] = ⊤
+Equal (a ∷ xs) (b ∷ ys) = SameValue a b × Equal xs ys
+Equal _ _ = ⊥
+
+-- `k` is `l` with `lv` put in.
+abbrev pub Instance : T → T → T → Type 0
+Instance lv l k = (ρ : ℕ → ℕ) → value ρ k ≡ value (under ρ lv) l
+
+abbrev pub Instances : T → List T → List T → Type 0
+Instances _ [] [] = ⊤
+Instances lv (l ∷ ls) (k ∷ ks) = Instance lv l k × Instances lv ls ks
+Instances _ _ _ = ⊥
+
+-- The LIST `r` is the LIST `ls` with `lv` put in, in normal form if the levels of `lv` are.
+abbrev pub InstanceOf : T → T → T → Type 0
+InstanceOf lv ls r =
+    (tag_of r ≡ 7) × Instances lv (kids_of ls) (kids_of r) × (AllNormal (kids_of lv) → AllNormal (kids_of r))
+
+-- Every memo row of the kind MEMO_LEVELS claims what the function that wrote it ensures.
+abbrev pub RightRow : Row → Type 0
+RightRow (row kind cx a _ _ v) = kind ≡ 3 → InstanceOf cx a v
+
+abbrev pub RowsRight : List Row → Type 0
+RowsRight rows = (r : Row) → Mem r rows → RightRow r
+
+-- ---- Universes: a UNIV (80) has a LIST of one LEVEL.
+
+abbrev pub level_of : T → T
+level_of u = kid_or (kid_or u 0) 0

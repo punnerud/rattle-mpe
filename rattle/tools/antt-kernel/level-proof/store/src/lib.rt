@@ -1,0 +1,94 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The store as the proof of level.rs sees it: the signatures of store/lib.rs that level.rs reaches, with contracts.
+//! **No body runs and nothing here is shown of the real store.** The contracts are the premise of that proof.
+#![dialect(Rust)]
+
+ghost { from native.List use get_elem? };
+
+/// What it holds is nothing to the proof, which reads it through `specs` alone.
+#[derive(Clone, Copy)]
+pub struct T {
+    word: u64,
+}
+
+pub struct Memo {
+    cells: u64,
+}
+
+pub struct Heap {
+    nodes: u64,
+}
+
+pub fn none() -> T
+    ensures { specs.IsNode result 0 0 [] }
+{
+    loop {}
+}
+
+pub fn tag(t: T) -> u8
+    ensures { result ≡ specs.tag_of t }
+{
+    loop {}
+}
+
+pub fn aux(t: T) -> u64
+    ensures { result ≡ specs.aux_of t }
+{
+    loop {}
+}
+
+pub fn len(t: T) -> usize
+    ensures { result ≡ length (specs.kids_of t) }
+{
+    loop {}
+}
+
+pub fn kid(t: T, i: usize) -> T
+    ensures { get_elem? (specs.kids_of t) i ≡ Some result }
+{
+    loop {}
+}
+
+pub fn same(a: T, b: T) -> bool
+    ensures { result ≡ true → a ≡ b }
+{
+    loop {}
+}
+
+pub fn lasting(t: T) -> bool {
+    loop {}
+}
+
+pub fn mk(h: &mut Heap, tag: u8, aux: u64, kids: &[T]) -> T
+    ensures { specs.IsNode result tag aux kids.now }
+{
+    loop {}
+}
+
+pub fn take(h: &mut Heap) -> Vec<T>
+    ensures { result ≡ [] }
+{
+    loop {}
+}
+
+pub fn give(h: &mut Heap, v: Vec<T>) {
+    loop {}
+}
+
+pub fn get(t: &Memo, kind: u8, cx: T, a: T, b: T, c: T) -> T
+    ensures held {
+        (specs.tag_of result ≡ 0) ⊎ specs.Mem (specs.row kind cx a b c result) (specs.rows_of t.now)
+    }
+{
+    loop {}
+}
+
+pub fn put(t: &mut Memo, kind: u8, cx: T, a: T, b: T, c: T, v: T)
+    ensures kept {
+        (r : specs.Row) → specs.Mem r (specs.rows_of t.new) → (r ≡ specs.row kind cx a b c v) ⊎ specs.Mem r (specs.rows_of t.old)
+    }
+{
+    loop {}
+}

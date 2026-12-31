@@ -1,0 +1,218 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Facts on what levels and sums denote.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Some, [], cond, eqb, max, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌++◌, ◌≡◌, ◌≤◌
+from native.List use drop, get_elem?, get_or, length, set
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.antt_proved_kernel.specs use
+    AllNormal, Equal, Good, IsNode, Normal, Ordered, Pairs, SameValue, T, aux_of, entry, kid_or, kids_of,
+    level_of, tag_of, under, offsets_value, pairs_value, value
+
+-- ---- kids
+
+pub or-of-elem : (xs : List T) (i : ℕ) (x d : T) → get_elem? xs i ≡ Some x → get_or xs i d ≡ x
+or-of-elem [] i x d h = grind
+or-of-elem (y ∷ ys) zero x d h = grind
+or-of-elem (y ∷ ys) (suc i) x d h = or-of-elem ys i x d h
+
+pub kid-at : (l : T) (i : ℕ) (x : T) → get_elem? (kids_of l) i ≡ Some x → kid_or l i ≡ x
+kid-at l i x h = or-of-elem (kids_of l) i x l h
+
+pub at-or : (xs : List T) (i : ℕ) (d : T) → suc i ≤ length xs → get_elem? xs i ≡ Some (get_or xs i d)
+at-or [] i d h = absurd (omega)
+at-or (y ∷ ys) zero d h = refl
+at-or (y ∷ ys) (suc i) d h = at-or ys i d (omega)
+
+pub take-next-kid : (xs : List T) (i : ℕ) (x : T) → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (suc i) xs
+take-next-kid [] i x h = grind
+take-next-kid (y ∷ ys) zero x h = grind
+take-next-kid (y ∷ ys) (suc i) x h = take-next-kid ys i x h
+
+pub kids-past : (xs : List T) (i : ℕ) → length xs ≤ i → drop i xs ≡ []
+kids-past [] zero h = refl
+kids-past [] (suc i) h = refl
+kids-past (y ∷ ys) zero h = absurd (omega)
+kids-past (y ∷ ys) (suc i) h = kids-past ys i (omega)
+
+pub under-list : (ρ : ℕ → ℕ) (lv : T) → tag_of lv ≡ 7 → under ρ lv ≡ (λ p. value ρ (kid_or lv p))
+under-list ρ lv is = λ i p. cond (eqb (is i) 0) (ρ p) (value ρ (kid_or lv p))
+
+-- ---- pairs
+
+pub shift-pairs : (ρ : ℕ → ℕ) (k a : ℕ) (xs : List T)
+    → max (a + k) (pairs_value ρ k xs) ≡ max a (pairs_value ρ 0 xs) + k
+shift-pairs ρ k a [] = omega
+shift-pairs ρ k a (x ∷ []) = omega
+shift-pairs ρ k a (x ∷ y ∷ rest) =
+  let ih = shift-pairs ρ k (max a (ρ (aux_of x) + aux_of y)) rest in omega
+
+pub pairs-past : (ρ : ℕ → ℕ) (k i : ℕ) (xs : List T) → length xs ≤ i → pairs_value ρ k (drop i xs) ≡ 0
+pairs-past ρ k zero [] h = refl
+pairs-past ρ k zero (x ∷ xs) h = absurd (omega)
+pairs-past ρ k (suc i) [] h = refl
+pairs-past ρ k (suc i) (x ∷ xs) h = pairs-past ρ k i xs (omega)
+
+pub pairs-step : (ρ : ℕ → ℕ) (k i : ℕ) (xs : List T) (x y : T)
+    → get_elem? xs i ≡ Some x → get_elem? xs (suc i) ≡ Some y
+    → pairs_value ρ k (drop i xs) ≡ max (ρ (aux_of x) + (aux_of y + k)) (pairs_value ρ k (drop (suc (suc i)) xs))
+pairs-step ρ k zero [] x y h1 h2 = grind
+pairs-step ρ k zero (a ∷ []) x y h1 h2 = grind
+pairs-step ρ k zero (a ∷ b ∷ rest) x y h1 h2 = grind
+pairs-step ρ k (suc i) [] x y h1 h2 = grind
+pairs-step ρ k (suc i) (a ∷ rest) x y h1 h2 = pairs-step ρ k i rest x y h1 h2
+
+pub pairs-two : (ρ : ℕ → ℕ) (k i : ℕ) (xs : List T)
+    → pairs_value ρ k (drop (suc (suc i)) xs) ≤ pairs_value ρ k (drop i xs)
+pairs-two ρ k zero [] = omega
+pairs-two ρ k zero (a ∷ []) = omega
+pairs-two ρ k zero (a ∷ b ∷ rest) =
+  let same : drop 2 (a ∷ b ∷ rest) ≡ rest = refl in
+  let here : pairs_value ρ k rest ≤ max (ρ (aux_of a) + (aux_of b + k)) (pairs_value ρ k rest) = omega in
+  here
+pairs-two ρ k (suc i) [] = omega
+pairs-two ρ k (suc i) (x ∷ xs) = pairs-two ρ k i xs
+
+-- ---- a `Sum`'s offsets
+
+pub offsets-push : (ρ : ℕ → ℕ) (b : ℕ) (xs : List ℕ) → offsets_value ρ b (xs ++ [ 0 ]) ≡ offsets_value ρ b xs
+offsets-push ρ b [] = grind
+offsets-push ρ b (x ∷ xs) = ap (max (entry ρ b x)) (offsets-push ρ (suc b) xs)
+
+pub good-push : (c : ℕ) (xs : List ℕ) → Good c xs → Good c (xs ++ [ 0 ])
+good-push c [] h = (omega, tt)
+good-push c (x ∷ xs) h = (h.0, good-push c xs h.1)
+
+pub good-mono : (c d : ℕ) (xs : List ℕ) → c ≤ d → Good c xs → Good d xs
+good-mono c d [] le h = tt
+good-mono c d (x ∷ xs) le h = (let first = h.0 in omega, good-mono c d xs le h.1)
+
+pub good-get : (c p x : ℕ) (xs : List ℕ) → Good c xs → get_elem? xs p ≡ Some x → x ≤ suc c
+good-get c p x [] h got = grind
+good-get c zero x (y ∷ ys) h got = let first = h.0 in grind
+good-get c (suc p) x (y ∷ ys) h got = good-get c p x ys h.1 got
+
+pub good-set : (c p x : ℕ) (xs : List ℕ) → Good c xs → x ≤ suc c → Good c (set xs p x)
+good-set c p x [] h le = tt
+good-set c zero x (y ∷ ys) h le = (le, h.1)
+good-set c (suc p) x (y ∷ ys) h le = (h.0, good-set c p x ys h.1 le)
+
+pub entry-join : (ρ : ℕ → ℕ) (b x k : ℕ) → x ≤ suc k → entry ρ b (suc k) ≡ max (entry ρ b x) (ρ b + k)
+entry-join ρ b zero k h = omega
+entry-join ρ b (suc o) k h = omega
+
+pub set-value : (ρ : ℕ → ℕ) (b p x k : ℕ) (xs : List ℕ) → get_elem? xs p ≡ Some x → x ≤ suc k
+    → offsets_value ρ b (set xs p (suc k)) ≡ max (offsets_value ρ b xs) (ρ (b + p) + k)
+set-value ρ b p x k [] got le = grind
+set-value ρ b zero x k (y ∷ ys) got le =
+  let is : y ≡ x = grind in
+  let join = entry-join ρ b y k (omega) in
+  let at : b + 0 ≡ b = omega in
+  let ρat : ρ (b + 0) ≡ ρ b = ap ρ at in
+  grind only (join, ρat, offsets_value)
+set-value ρ b (suc p) x k (y ∷ ys) got le =
+  let ih = set-value ρ (suc b) p x k ys got le in
+  let at : suc b + p ≡ b + suc p = omega in
+  let ρat : ρ (suc b + p) ≡ ρ (b + suc p) = ap ρ at in
+  grind only (ih, ρat, offsets_value)
+
+pub keep-value : (ρ : ℕ → ℕ) (b p x k : ℕ) (xs : List ℕ) → get_elem? xs p ≡ Some x → suc k ≤ x
+    → ρ (b + p) + k ≤ offsets_value ρ b xs
+keep-value ρ b p x k [] got le = grind
+keep-value ρ b zero zero k (y ∷ ys) got le = absurd (omega)
+keep-value ρ b zero (suc o) k (y ∷ ys) got le =
+  let is : y ≡ suc o = grind in
+  let at : b + 0 ≡ b = omega in
+  let ρat : ρ (b + 0) ≡ ρ b = ap ρ at in
+  let head : entry ρ b y ≡ ρ b + o = ap (entry ρ b) is in
+  let whole : offsets_value ρ b (y ∷ ys) ≡ max (entry ρ b y) (offsets_value ρ (suc b) ys) = refl in
+  omega
+keep-value ρ b (suc p) x k (y ∷ ys) got le =
+  let ih = keep-value ρ (suc b) p x k ys got le in
+  let at : suc b + p ≡ b + suc p = omega in
+  let ρat : ρ (suc b + p) ≡ ρ (b + suc p) = ap ρ at in
+  let whole : offsets_value ρ b (y ∷ ys) ≡ max (entry ρ b y) (offsets_value ρ (suc b) ys) = refl in
+  omega
+
+pub drop-next : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (suc i) xs
+drop-next [] i x h = grind
+drop-next (y ∷ ys) zero x h = grind
+drop-next (y ∷ ys) (suc i) x h = drop-next ys i x h
+
+pub drop-past : (xs : List ℕ) (i : ℕ) → length xs ≤ i → drop i xs ≡ []
+drop-past [] zero h = refl
+drop-past [] (suc i) h = refl
+drop-past (y ∷ ys) zero h = absurd (omega)
+drop-past (y ∷ ys) (suc i) h = drop-past ys i (omega)
+
+-- ---- what `written` makes
+
+pub pairs-value : (ρ : ℕ → ℕ) (p : ℕ) (xs : List ℕ) (ks : List T) → Pairs p xs ks
+    → pairs_value ρ 0 ks ≡ offsets_value ρ p xs
+pairs-value ρ p [] [] h = refl
+pairs-value ρ p [] (a ∷ ks) h = absurd h
+pairs-value ρ p (zero ∷ xs) ks h =
+  let ih = pairs-value ρ (suc p) xs ks h in
+  let whole : offsets_value ρ p (zero ∷ xs) ≡ max 0 (offsets_value ρ (suc p) xs) = refl in
+  omega
+pairs-value ρ p (suc o ∷ xs) [] h = absurd h
+pairs-value ρ p (suc o ∷ xs) (a ∷ []) h = absurd h
+pairs-value ρ p (suc o ∷ xs) (a ∷ b ∷ ks) ((tag-a, aux-a, kids-a), (tag-b, aux-b, kids-b), more) =
+  let ih = pairs-value ρ (suc p) xs ks more in
+  let ρa : ρ (aux_of a) ≡ ρ p = ap ρ aux-a in
+  let left : pairs_value ρ 0 (a ∷ b ∷ ks) ≡ max (ρ (aux_of a) + (aux_of b + 0)) (pairs_value ρ 0 ks) = refl in
+  let right : offsets_value ρ p (suc o ∷ xs) ≡ max (ρ p + o) (offsets_value ρ (suc p) xs) = refl in
+  omega
+
+pub pairs-ordered : (c low p : ℕ) (xs : List ℕ) (ks : List T) → Pairs p xs ks → Good c xs → low ≤ p
+    → Ordered low c ks
+pairs-ordered c low p [] [] h good le = tt
+pairs-ordered c low p [] (a ∷ ks) h good le = absurd h
+pairs-ordered c low p (zero ∷ xs) ks h good le = pairs-ordered c low (suc p) xs ks h good.1 (omega)
+pairs-ordered c low p (suc o ∷ xs) [] h good le = absurd h
+pairs-ordered c low p (suc o ∷ xs) (a ∷ []) h good le = absurd h
+pairs-ordered c low p (suc o ∷ xs) (a ∷ b ∷ ks) ((tag-a, aux-a, kids-a), (tag-b, aux-b, kids-b), more) good le =
+  let first = good.0 in
+  let rest = pairs-ordered c (suc (aux_of a)) (suc p) xs ks more good.1 (omega) in
+  ((tag-a, refl, kids-a), (tag-b, refl, kids-b), omega, omega, rest)
+
+-- ---- lists of levels
+
+pub equal-refl : (xs : List T) → Equal xs xs
+equal-refl [] = tt
+equal-refl (x ∷ xs) = (λ ρ. refl, equal-refl xs)
+
+pub equal-step : (i : ℕ) (xs ys : List T) (x y : T) → get_elem? xs i ≡ Some x → get_elem? ys i ≡ Some y
+    → SameValue x y → Equal (drop (suc i) xs) (drop (suc i) ys) → Equal (drop i xs) (drop i ys)
+equal-step i [] ys x y h1 h2 same rest = absurd grind
+equal-step i (a ∷ xs) [] x y h1 h2 same rest = absurd grind
+equal-step zero (a ∷ xs) (b ∷ ys) x y h1 h2 same rest =
+  let is-a : a ≡ x = grind in
+  let is-b : b ≡ y = grind in
+  (λ ρ. ap (value ρ) is-a ∙ same ρ ∙ sym (ap (value ρ) is-b), rest)
+equal-step (suc i) (a ∷ xs) (b ∷ ys) x y h1 h2 same rest =
+  equal-step i xs ys x y h1 h2 same rest
+
+pub equal-past : (i : ℕ) (xs ys : List T) → length xs ≡ length ys → length xs ≤ i → Equal (drop i xs) (drop i ys)
+equal-past zero [] [] same le = tt
+equal-past zero [] (b ∷ ys) same le = absurd (omega)
+equal-past zero (a ∷ xs) ys same le = absurd (omega)
+equal-past (suc i) [] [] same le = tt
+equal-past (suc i) [] (b ∷ ys) same le = absurd (omega)
+equal-past (suc i) (a ∷ xs) [] same le = absurd (omega)
+equal-past (suc i) (a ∷ xs) (b ∷ ys) same le = equal-past i xs ys (omega) (omega)
+
+pub normal-get : (xs : List T) (i : ℕ) (x : T) → AllNormal xs → get_elem? xs i ≡ Some x → Normal x
+normal-get [] i x all got = absurd grind
+normal-get (a ∷ xs) zero x all got =
+  let is : a ≡ x = grind in subst Normal is all.0
+normal-get (a ∷ xs) (suc i) x all got = normal-get xs i x all.1 got
+
+pub level-of-made : (u ls l : T) → kids_of u ≡ [ ls ] → kids_of ls ≡ [ l ] → level_of u ≡ l
+level-of-made u ls l one two =
+  let outer : kid_or u 0 ≡ ls = kid-at u 0 ls (ap (λ xs. get_elem? xs 0) one) in
+  let inner : kid_or ls 0 ≡ l = kid-at ls 0 l (ap (λ xs. get_elem? xs 0) two) in
+  ap (λ t. kid_or t 0) outer ∙ inner
