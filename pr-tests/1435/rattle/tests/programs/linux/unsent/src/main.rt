@@ -1,0 +1,38 @@
+// Copyright 2026 Rattle Foundation contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! How many bytes a socket has sent and the peer has not taken: `TIOCOUTQ` asks, as on Linux.
+
+#![dialect(Rust)]
+
+use std::io::{self, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
+use std::os::linux;
+
+const TIOCOUTQ: u32 = 0x5411;
+
+fn main() -> io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut client = TcpStream::connect(listener.local_addr()?)?;
+    let _server = listener.accept()?;
+    client.set_nonblocking(true)?;
+
+    // On a Mac the queue can drain into the peer's buffer between the last write and the question, so both are
+    // repeated, a limited number of times.
+    let mut count = [0; 4];
+    for _ in 0..100 {
+        while client.write(&[0; 4096]).is_ok() {}
+        let answer = linux::ioctl_tiocoutq(client.as_raw_fd() as u32, TIOCOUTQ, &mut count);
+        assert!(answer == 0);
+        if u32::from_le_bytes(count) > 0 {
+            break;
+        }
+    }
+    assert!(u32::from_le_bytes(count) > 0);
+
+    // What is not a socket is still asked by `TIOCOUTQ`, and a pipe is no terminal: -25 is ENOTTY.
+    let (reader, _writer) = io::pipe()?;
+    assert!(linux::ioctl_tiocoutq(reader.as_raw_fd() as u32, TIOCOUTQ, &mut count) == -25);
+    Ok(())
+}

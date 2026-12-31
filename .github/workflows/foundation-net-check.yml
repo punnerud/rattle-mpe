@@ -1,11 +1,12 @@
-# Runs four network tests of rattle-foundation/rattle that their own Mac CI skips ("Bazel runs it only when it is named"),
-# with the compiler that their CI built for commit 3e22653e6 (their run 52912950512). The one change to their checkout is
-# that check_programs.py no longer skips tests that open loopback sockets. Started by a push to foundation-net-check.
+# Runs the tests that two pull requests to rattle-foundation/rattle change, before the change is sent there. For each, their
+# checkout is at the pull request's head, the compiler is the one that their CI built for that commit, and the changed test
+# files are copied in from pr-tests/. Their Mac CI skips these tests ("Bazel runs it only when it is named"), so
+# check_programs.py no longer skips tests that open loopback sockets. Started by a push to pr-review-check.
 name: foundation-net-check
 
 on:
   push:
-    branches: [foundation-net-check]
+    branches: [pr-review-check]
 
 permissions:
   contents: read
@@ -15,30 +16,44 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
+        include:
+          - pr: 1435
+            sha: 68d44094887a3986ee8bf18b494a609ba2742f98
+            run: 52965078624
+            tests: tests/programs/linux/unsent
+          - pr: 1436
+            sha: 218fa917846de5d41b303f5c43ca1cd84f5d91aa
+            run: 52965081878
+            tests: tests/library/net:no_room tests/library/net:empty
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
+          path: ours
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           repository: rattle-foundation/rattle
-          ref: 3e22653e6810e6b75ae012f654f33dd083a10882
+          ref: ${{ matrix.sha }}
+          path: theirs
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: stage-a
           path: ${{ runner.temp }}/stage-a
           repository: rattle-foundation/rattle
-          run-id: 52912950512
+          run-id: ${{ matrix.run }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
           name: facade-and-antt
           path: ${{ runner.temp }}/built
           repository: rattle-foundation/rattle
-          run-id: 52912950512
+          run-id: ${{ matrix.run }}
           github-token: ${{ github.token }}
       - name: The compiler folder and the computed crates, as their workflow makes them
+        working-directory: theirs
         run: |
           package="$RUNNER_TEMP/package"
           mkdir -p "$package"
@@ -50,15 +65,25 @@ jobs:
           done
           python3 -B rattle/bootstrap/macos/generate_mounts.py
           python3 -B rattle/bootstrap/macos/generate_sources.py "$RUNNER_TEMP/built/antt"
-      - name: The network tests
+      - name: The changed tests
+        working-directory: theirs
+        env:
+          PR: ${{ matrix.pr }}
+          TESTS: ${{ matrix.tests }}
         run: |
+          set -o pipefail
           sw_vers
+          cp -R "../ours/pr-tests/$PR/." .
           sed -i '' 's/ or test.attributes.get("loopback")//; s/& {"manual"}/\& set()/' rattle/bootstrap/macos/check_programs.py
+          git status --short
           git diff --stat
           python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/package/rattle" --jobs 1 \
-            --report "$RUNNER_TEMP/net.json" tests/library/net tests/programs/linux/tcp 2>&1 | tee "$RUNNER_TEMP/net.log" || true
+            --report "$RUNNER_TEMP/net.json" $TESTS 2>&1 | tee "$RUNNER_TEMP/net.log"
           cat "$RUNNER_TEMP/net.json"
+          # A test that was skipped or excepted has not passed.
+          python3 -c 'import json, sys; results = json.load(open(sys.argv[1])); sys.exit(not results or any(it["result"] != "ok" for it in results))' "$RUNNER_TEMP/net.json"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: net-${{ matrix.os }}
+          name: net-pr-${{ matrix.pr }}
           path: ${{ runner.temp }}/net.*
