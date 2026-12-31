@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""check.py --exe PROGRAM.exe --map MAP --windows OBJECT... --linux OBJECT... [--crate app] [--verdict]
+"""check.py --exe PROGRAM.exe --map MAP --windows OBJECT... --linux OBJECT... [--crate app]
          [--linker-sources compiler/backend/windows/src]
 
 Holds a program for x86_64-windows against the objects that it was linked from and against the machine code for Linux.
@@ -9,8 +9,8 @@ distance leads to the same function, constant or variable, and each constant or 
 too. Everything else in the file is counted as not covered, or fails the check. MAP is what `link_windows` writes with
 RATTLE_LINK_MAP; nothing in it is trusted, and each line is held against the file's bytes.
 
-`--verdict` says that the --linux objects are the ones that a Linux verdict linked; without it, the words say that no
-verdict was run. This is no theorem about the .exe: that Windows loads it as its headers say, the runtime and the calls
+The --linux objects are a separate compile, one per crate. They are NOT the code that a verdict is given on: a verdict
+compiles the whole program together, and many functions differ. So a match ties nothing to a verdict. This is no theorem about the .exe: that Windows loads it as its headers say, the runtime and the calls
 into Windows are only tested. The imports are printed, and each DLL and name is held against the lists in the
 linker's sources (known_imports.rt, and the runtime's in routines.rt); which call goes to which import is not checked. The idea of comparing the .exe with Linux's code is from qubitpage/rattle-windows
 (Apache-2.0); no code of theirs is used.
@@ -376,7 +376,7 @@ def declared_imports(folder):
     return pairs
 
 
-def report(check, windows, linux, crate, verdict, known, out=print):
+def report(check, windows, linux, crate, known, out=print):
     check.against_objects(windows)
     same = same_as_linux(check, windows, linux)
 
@@ -406,7 +406,7 @@ def report(check, windows, linux, crate, verdict, known, out=print):
             row[2] += size
         else:
             rest.append((entry.name, "code" if is_code else "data", entry.size))
-    what = "proved by the Linux verdict" if verdict else "that Linux's build has (no verdict was run)"
+    what = "that a per-crate build for Linux has (not the code that a verdict is given on)"
     program, library, runtime = groups["program"], groups["library"], groups["runtime"]
     out(f"Of the program's own code, {program[0]} of {program[1]} functions ({program[2]} of {program[3]} bytes) are "
           f"the code {what}; of the library, {library[0]} of {library[1]} ({library[2]} of {library[3]} bytes). "
@@ -429,7 +429,6 @@ def main():
     parser.add_argument("--windows", nargs="+", required=True)
     parser.add_argument("--linux", nargs="+", required=True)
     parser.add_argument("--crate", default="app")
-    parser.add_argument("--verdict", action="store_true")
     parser.add_argument("--linker-sources", default=LINKER_SOURCES)
     parser.add_argument("--not-covered", help="write the name, kind and size of each thing not covered here")
     args = parser.parse_args()
@@ -439,7 +438,7 @@ def main():
         with open(args.map, encoding="utf-8") as file:
             entries = [Entry(line) for line in file.read().split("\n") if line]
         check = Check(image, entries)
-        rest = report(check, definitions(args.windows), definitions(args.linux), args.crate, args.verdict, declared_imports(args.linker_sources))
+        rest = report(check, definitions(args.windows), definitions(args.linux), args.crate, declared_imports(args.linker_sources))
     except (Wrong, ValueError, OSError) as error:
         print(f"error: the check could not be made: {error}", file=sys.stderr)
         return 2

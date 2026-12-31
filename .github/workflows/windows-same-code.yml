@@ -1,5 +1,6 @@
-# EXPERIMENTAL: how much of the code of a program for x86_64-windows is the same as for x86_64-linux, at the levels a
-# verdict compiles at. Nothing about Windows is verified, and no proof runs.
+# EXPERIMENTAL: how much of the code of a program for x86_64-windows is the same as for x86_64-linux, at the levels that
+# dev builds and -O3 use. Both are per-crate builds, not the whole-program code that a verdict is given on. Nothing about
+# Windows is verified, and no proof runs.
 name: windows-same-code
 
 on:
