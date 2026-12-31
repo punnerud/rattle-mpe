@@ -14,16 +14,18 @@ ghost { from RattleLemmas.Results use IfOk };
 ghost { from std.List use map };
 
 use crate::ids::Ids;
+use crate::inputs::Inputs;
 use crate::{bodies, config, notes};
 use backend::{Built, Config, Program, Retry, Scope};
 use base::ItemId;
 use chosen::Chosen;
 use cli::arguments::{Arguments, Level};
 use cli::{disk, messages, mir_file, steps};
-use codegen::{BuildError, NoBackend, Unit};
+use codegen::{BuildError, NoBackend, Unit, Unlinked};
 use o3_worker::Worker;
 use mir_library::Bodies;
 use object::{Object, Rope};
+use link_versions::Versions;
 use pool::Pool;
 use prover::Verdict;
 use rewrite::Rewrite;
@@ -38,13 +40,15 @@ pub fn write_executable(
     arguments: &Arguments<'_>,
     verdict: &Verdict,
     ids: Ids,
+    made_from: &[Inputs],
     config: RuntimeConfig,
     pool: &Pool,
 ) -> Result<(), String> {
     if !matches!(verdict.system(), prover::System::Linux) {
         return Err(String::from("error: a verdict of the macOS system can't be an x86_64-linux program"));
     }
-    let bytes = executable(arguments, verdict, config, pool)?;
+    let mut code = None;
+    let bytes = executable(arguments, verdict, config, &mut code, pool)?;
     ids.with_own()?;
 
     let (mut file, partial) = disk::begin_executable(arguments.output)?;
@@ -53,7 +57,57 @@ pub fn write_executable(
         arguments.output,
         &error,
     ));
-    disk::end_executable(arguments.output, file, &partial, outcome)
+    disk::end_executable(arguments.output, file, &partial, outcome)?;
+    if let (Some(path), Some(code)) = (arguments.save_code, code) {
+        save_code(arguments, path, code, made_from, pool)?;
+    }
+    Ok(())
+}
+
+/// The file beside `--save-code`'s that says what the code is of.
+#[never_panics]
+#[unconfined]
+pub fn origin_of(path: &str) -> String {
+    format!("{path}.from")
+}
+
+/// Writes the code that was linked into the executable, after it, so only for a verdict that said yes. The other file
+/// names it and the executable, the theorems and the sources they were made from, by checksum. This catches accidents,
+/// and not forgery.
+#[never_panics]
+#[unconfined]
+fn save_code(
+    arguments: &Arguments<'_>,
+    path: &str,
+    code: Unlinked,
+    made_from: &[Inputs],
+    pool: &Pool,
+) -> Result<(), String> {
+    disk::write_object(path, Versions::none(), arguments.limits, &code.into_object(), pool)?;
+    let level = match arguments.level() {
+        Level::Baseline => "baseline",
+        Level::Dev => "dev",
+        Level::O3 => "o3",
+    };
+    let mut lines = format!("level {level}\ncode {}\n", sum_of(path)?);
+    lines.push_str(&format!("executable {}\n", sum_of(arguments.output)?));
+    for input in &arguments.inputs {
+        lines.push_str(&format!("theorem {}\n", sum_of(input)?));
+    }
+    'crates: for inputs in made_from {
+        let (krate, files) = inputs.read_files();
+        let krate = krate.map_or("", |name| name.as_str());
+        'files: for (file, sum) in files {
+            lines.push_str(&format!("source {krate} {sum:016x} {}\n", file.as_str()));
+        }
+    }
+    disk::write(&origin_of(path), lines.as_bytes())
+}
+
+#[never_panics]
+#[unconfined]
+fn sum_of(path: &str) -> Result<String, String> {
+    Ok(format!("{:016x}", u64::from_le_bytes(encoding::checksum_of(&disk::read(path)?))))
 }
 
 /// The last `requires` is for a verdict with an `asm fn`.
@@ -334,6 +388,7 @@ fn executable<level l>(
     arguments: &Arguments<'_>,
     verdict: &Verdict,
     sizes: RuntimeConfig,
+    kept: &mut Option<Unlinked>,
     pool: &Pool,
 ) -> Result<Rope, String>
 where
@@ -371,6 +426,9 @@ where
         runtime: config,
     };
     let built = build(arguments, program, config::of_whole_build(arguments), pool)?;
+    if arguments.save_code.is_some() {
+        *kept = Some(built.unlinked.clone());
+    }
     Ok(built.bytes)
 }
 

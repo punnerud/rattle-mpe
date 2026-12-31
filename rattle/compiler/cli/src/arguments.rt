@@ -75,6 +75,8 @@ options:
   --mir                     make a verdict write the MIR that it verified, in place of an executable;
                             `verified compile` reads that file. For aarch64-macos, a verdict takes this
                             or `--baseline --executable`
+  --save-code FILE          make a verdict for Linux also write the machine code that it linked, and at
+                            FILE.from the hashes of the sources, the executable and the theorems
   --checked-logic FOLDER    the output of the logic step
   --contracts FILE          the contracts of a crate below; given its own, a theorem reuses them
   --antt NAME=FILE          a file of specs/ or proofs/, like Lib.antt=specs/Lib.antt;
@@ -229,6 +231,8 @@ pub struct Arguments<'a> {
     pub is_trial: bool,
     pub skips_callees: bool,
     pub writes_mir: bool,
+    /// Where a verdict for Linux also writes the code that it linked, and beside it, at `.from`, what it is of.
+    pub save_code: Option<&'a str>,
     /// Whose calls the program names: macOS's for aarch64-macos, and Linux's else. `--system` is left out of the usage
     /// text, since it can only say what the target says already.
     pub names_macos_calls: bool,
@@ -302,6 +306,7 @@ impl<'a> Arguments<'a> {
             is_trial: false,
             skips_callees: false,
             writes_mir: false,
+            save_code: None,
             names_macos_calls: false,
             given_system_is_macos: None,
             verdict_mir: None,
@@ -412,6 +417,7 @@ impl<'a> Arguments<'a> {
         arguments.check_executable()?;
         arguments.check_processor()?;
         arguments.check_mir()?;
+        arguments.check_save_code()?;
         arguments.check_system()?;
         arguments.check_verdict_target()?;
         if arguments.is_trial && !matches!(arguments.step, Step::Theorem) {
@@ -507,6 +513,23 @@ impl<'a> Arguments<'a> {
             return Err(String::from(
                 "error: only `theorem`, and `verdict` with no `--image`, take this `--processor`",
             ));
+        }
+        Ok(())
+    }
+
+    fn check_save_code(&self) -> Result<(), String> {
+        let Some(path) = self.save_code else {
+            return Ok(());
+        };
+        let is_taken = self.writes_mir
+            || self.image.is_some()
+            || !matches!(self.step, Step::Verdict)
+            || matches!(self.target, BuildTarget::Arm64Macos);
+        if is_taken {
+            return Err(String::from("error: only a verdict for Linux that writes an executable takes `--save-code`"));
+        }
+        if self.may_read(path) || path == self.output {
+            return Err(format!("error: writing {path} would overwrite an input or the executable"));
         }
         Ok(())
     }
@@ -771,6 +794,7 @@ impl<'a> Arguments<'a> {
             "--output" => self.output = value,
             "--interface" => self.interfaces.push(value),
             "--codegen-interface" => self.codegen_interfaces.push(value),
+            "--save-code" => self.save_code = Some(value),
             "--export-output" if value.ends_with(".rtg") => self.export_output = Some(value),
             "--export-output" => return Err(format!("error: {value} doesn't end in `.rtg`")),
             "--codegen-output" if value.ends_with(".rtc") => self.codegen_output = Some(value),

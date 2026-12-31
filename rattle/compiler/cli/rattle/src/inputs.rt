@@ -122,6 +122,12 @@ impl Inputs {
         }
     }
 
+    /// The crate's name, and the path and checksum of each file that the step read.
+    #[never_panics]
+    pub fn read_files(&self) -> (Option<&Name>, &[(Name, u64)]) {
+        (self.options.as_slice().first().map(|(krate, _)| krate), self.files.as_slice())
+    }
+
     #[never_panics]
     pub fn add_antt_files(&mut self, other: &Inputs) {
         for (path, sum) in other.antt_files.as_slice() {

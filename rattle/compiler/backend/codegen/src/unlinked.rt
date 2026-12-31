@@ -37,6 +37,12 @@ impl Unlinked {
         }
     }
 
+    /// The code alone, as one object, to be compared with and not to be linked.
+    #[never_panics]
+    pub fn into_object(self) -> Object {
+        Object::from_batches(self.batches, Vec::new())
+    }
+
     /// The objects of a program for arm64 macOS, with its runtime, for the `macho` crate to write as one file. `crates`
     /// are those that the code is of. Fails if something else has thread locals, or statics with tables.
     #[never_panics]
