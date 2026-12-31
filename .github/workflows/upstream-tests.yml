@@ -93,7 +93,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
@@ -137,7 +137,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3]
     steps:
@@ -176,7 +176,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         include:
           - { name: compiler-runs-1, words: --group runs --shard 1/2 }
@@ -222,7 +222,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 3
       matrix:
         os: [ubuntu-24.04, macos-15]
         part:
