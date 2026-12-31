@@ -68,7 +68,8 @@ options:
   --dev                     aarch64-macos: the verdict writes a dev build (the specializer and `flat`), not the
                             baseline generator's; --fuel COUNT and --no-fallback go with it
   -O3, --baseline, --notes, --fuel COUNT, --no-fallback, --stack-size BYTES, --table-space BYTES,
-  --processor NAME, --mir   passed to the verdict (the processor to theorem too)
+  --processor NAME, --mir, --save-code FILE
+                            passed to the verdict (the processor to theorem too)
 
 The verdict writes the executable: it compiles the MIR that it proved. For aarch64-macos the baseline generator
 does it, and no C of ours is linked in. With -O3 each function gets the code of O3, of Quick for what O3
@@ -148,7 +149,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --help | -h) usage; exit 0 ;;
     --output | --rattle | --source | --cache | --system-cache | --key-cache | --key-source | --key-rattle | --work | --threads | --target | --max-type-depth | \
-      --library-crates | --proof | --spec | --fuel | --stack-size | --table-space | --processor | --objects | --validation-inputs | --system | --axiom)
+      --library-crates | --proof | --spec | --fuel | --stack-size | --table-space | --processor | --objects | --validation-inputs | --system | --axiom | --save-code)
       [ $# -ge 2 ] || usage_error "$1 needs a value"
       case $1 in
         --output) output=$2 ;;
@@ -203,6 +204,10 @@ source_dir=$(cd "$source_dir" && pwd)
 case $threads in '' | *[!0-9]*) usage_error "--threads takes a number" ;; esac
 if [ -n "$output" ]; then output=$(absolute "$output"); fi
 if [ -z "$work" ]; then if [ -n "$output" ]; then work=$output.proofs; else work=rattle-prove.work; fi; fi
+# Saved code of an earlier run mustn't stay where a step refuses before the verdict, which would remove it.
+for ((i = 0; i < ${#verdict_options[@]}; i++)); do
+  [ "${verdict_options[i]}" != --save-code ] || rm -f -- "${verdict_options[i + 1]}" "${verdict_options[i + 1]}.from"
+done
 mkdir -p "$work" "$cache" || die "can't create $work or $cache"
 work=$(cd "$work" && pwd)
 cache=$(cd "$cache" && pwd)
