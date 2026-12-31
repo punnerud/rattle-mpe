@@ -10,5 +10,11 @@ publish.workspace = true
 
 [dependencies]
 
+# for tests/commit.rs, which measures what a session commits
+[target.'cfg(windows)'.dev-dependencies]
+antt-appendvec = { path = "../antt-appendvec" }
+antt-proved = { path = "../../kernels/proved" }
+antt-terms = { path = "../antt-terms" }
+
 [lints]
 workspace = true

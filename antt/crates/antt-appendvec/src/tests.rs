@@ -454,3 +454,32 @@ fn a_reservation_above_isize_max_bytes_is_refused() {
         Some(ReserveError::TooLarge)
     );
 }
+
+/// Committed a tier at a time, as on Windows (here on every system): an entry of every tier that was reached is
+/// found, while a reader probes, and asking for room first changes nothing.
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no page protections")]
+fn an_index_committed_by_tiers_finds_all_that_went_in() {
+    let hash = |k: u32| u64::from(k).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    // past the first two tiers, into the third
+    let n: u32 = 200_000;
+    let (index, mut writer) = AtomicIndex::committed(1 << 22, true).unwrap();
+    let reader = std::thread::spawn({
+        let index = Arc::clone(&index);
+        move || {
+            for k in (0..n).step_by(37) {
+                if let Some(id) = index.find(hash(k), n, |id| id == k) {
+                    assert_eq!(id, k);
+                }
+            }
+        }
+    });
+    for k in 0..n {
+        writer.make_room().unwrap();
+        writer.insert(hash(k), k).unwrap();
+    }
+    reader.join().unwrap();
+    for k in 0..n {
+        assert_eq!(index.find(hash(k), n, |id| id == k), Some(k));
+    }
+}

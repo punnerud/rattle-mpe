@@ -382,7 +382,7 @@ const FIXED_NAMES: &[&str] = &["_", "*", "0", "j", "w", "x", "y", "z"];
 /// How much a session's shared arena reserves, per table (entries, not bytes). Address space
 /// only — memory is committed as entries are written (`antt_appendvec`), except the three
 /// interner indexes, committed whole when the session opens (their untouched pages stay the zero
-/// page) — so the large figures cost nothing resident; what they must stay under is the process's address-space limit and the
+/// page; on Windows, a tier at a time: `AtomicIndex`) — so the large figures cost nothing resident; what they must stay under is the process's address-space limit and the
 /// `u32` id space. `LARGE`, `SMALL` and `with_nodes` give each run table as many entries as the node table.
 /// [`Terms::final_lengths`] tells how full those four are.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1288,6 +1288,14 @@ fn level_of_atoms(atoms: &[u64]) -> Level {
     Level::from_normal_summands(atoms[0], summands)
 }
 
+/// Commits what the next insert into `ix` needs, before the entry is written; else the commit refusal.
+#[inline]
+fn index_room(ix: &IndexWriter) {
+    if ix.make_room().is_err() {
+        arena_full_at(ArenaFull::Commit, 0)
+    }
+}
+
 const INDEX_FULL: &str =
     "an index of the term arena filled before its table: a KERNEL BUG, please report it";
 
@@ -2076,6 +2084,7 @@ impl Terms {
                 if let Some(&id) = w.level_ids.get(&l) {
                     return id;
                 }
+                index_room(&w.level_ix);
                 let off = pushed(
                     w.level_atoms.extend_from_slice(&atoms),
                     ArenaTable::LevelAtoms,
@@ -2155,6 +2164,7 @@ impl Terms {
                 if let Some(id) = in_turn.then(find).flatten() {
                     return (LitId(id), false);
                 }
+                index_room(&w.lit_ix);
                 let len = u32::try_from(l.bytes.len()).unwrap_or_else(|_| arena_full());
                 let off = place(
                     w.lit_bytes.extend_from_slice(&l.bytes),
@@ -2232,6 +2242,7 @@ impl Terms {
                 if let Some(id) = in_turn.then(find).flatten() {
                     return Name(id);
                 }
+                index_room(&w.name_ix);
                 let off = pushed(
                     w.name_bytes.extend_from_slice(s.as_bytes()),
                     ArenaTable::NameBytes,

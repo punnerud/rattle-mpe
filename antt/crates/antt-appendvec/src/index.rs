@@ -15,6 +15,10 @@
 //! The slots lie in TIERS, each sixteen times the one before, but for the last, which has the whole
 //! capacity and may be fewer times. The writer fills one to a half and goes on to the next, so the
 //! pages that are written go by the entries and not by the capacity.
+//!
+//! All tiers are committed when the index is made, but on Windows, which counts what is committed
+//! against its limit whether it is touched or not: there a tier is committed before it is first
+//! used ([`IndexWriter::make_room`]).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -27,6 +31,9 @@ const OCCUPIED: u64 = 1 << 63;
 
 /// The slots of the first tier. (Few under Miri, so that its small tests reach the others.)
 const FIRST_TIER: usize = if cfg!(miri) { 16 } else { 1 << 14 };
+
+/// Whether an index is committed a tier at a time.
+const BY_TIERS: bool = cfg!(windows);
 
 /// Where each tier of an index of `cap` slots begins, and its size.
 fn tiers(cap: usize) -> impl Iterator<Item = (usize, usize)> {
@@ -44,7 +51,8 @@ pub struct AtomicIndex {
     all_slots: usize,
     /// How many tiers are probed: the one that is being filled and those before it. It is stored before a tier's first slot, so whoever can see an entry sees its tier.
     in_use: AtomicUsize,
-    _region: Region,
+    /// the tiers in use are committed
+    region: Region,
 }
 
 // SAFETY: the slots are atomics, read and written only through atomic operations; the region
@@ -76,8 +84,16 @@ impl AtomicIndex {
     }
 
     /// An empty index of `cap` slots (rounded up to a power of two, at least 16) and its smaller tiers, all of it
-    /// committed up front (8 bytes a slot; zero pages stay shared until written).
+    /// committed up front (8 bytes a slot; zero pages stay shared until written), or on Windows its first tier.
     pub fn with_capacity(cap: usize) -> Result<(Arc<AtomicIndex>, IndexWriter), ReserveError> {
+        AtomicIndex::committed(cap, BY_TIERS)
+    }
+
+    /// [`Self::with_capacity`], told whether to commit a tier at a time.
+    pub(crate) fn committed(
+        cap: usize,
+        by_tiers: bool,
+    ) -> Result<(Arc<AtomicIndex>, IndexWriter), ReserveError> {
         let cap = cap
             .max(16)
             .checked_next_power_of_two()
@@ -86,16 +102,24 @@ impl AtomicIndex {
         let all_slots = AtomicIndex::slots_for(cap);
         let bytes = all_slots * 8;
         let region = Region::reserve(bytes, std::mem::align_of::<AtomicU64>())?;
+        let at_once = if by_tiers {
+            FIRST_TIER.min(cap) * 8
+        } else {
+            bytes
+        };
         region
-            .ensure_writable(bytes)
-            .map_err(|errno| ReserveError::CommitRefused { bytes, errno })?;
+            .ensure_writable(at_once)
+            .map_err(|errno| ReserveError::CommitRefused {
+                bytes: at_once,
+                errno,
+            })?;
         let slots = region.start().cast::<AtomicU64>().as_ptr().cast_const();
         let index = Arc::new(AtomicIndex {
             slots,
             cap,
             all_slots,
             in_use: AtomicUsize::new(1),
-            _region: region,
+            region,
         });
         let writer = IndexWriter {
             index: Arc::clone(&index),
@@ -114,8 +138,10 @@ impl AtomicIndex {
     fn slot(&self, i: usize) -> &AtomicU64 {
         assert!(i < self.all_slots, "a slot past the index's capacity");
         // SAFETY: i < all_slots; the region holds so many AtomicU64s, page-aligned (so aligned for u64),
-        // readable and writable since construction, zero-initialized by the kernel (a valid
-        // AtomicU64), alive as long as self; all access is atomic, so sharing is sound.
+        // zero-initialized by the kernel (a valid AtomicU64), alive as long as self; all access is
+        // atomic, so sharing is sound. It is readable and writable: `find` and `insert` ask only for
+        // slots of tiers that `in_use` counts, and a tier is committed before it is counted (the
+        // first when the index is made, the others by `make_room`, ahead of the Release that counts).
         unsafe { &*self.slots.add(i) }
     }
 
@@ -148,6 +174,23 @@ impl AtomicIndex {
 }
 
 impl IndexWriter {
+    /// Commit what the next [`Self::insert`] writes to, if that is a tier that no entry has reached. A caller
+    /// asks before it writes the entry, so that a refusal leaves no entry without its slot. It does nothing
+    /// where the index is committed whole.
+    ///
+    /// # Errors
+    /// The `errno`, if the system will not commit more.
+    #[inline]
+    pub fn make_room(&self) -> Result<(), i32> {
+        let index = &*self.index;
+        if self.in_tier < self.tier.1 / 2 || self.occupied >= index.cap / 2 {
+            return Ok(());
+        }
+        let next = index.in_use.load(Ordering::Relaxed);
+        let (at, size) = tiers(index.cap).nth(next).expect("the last has room");
+        index.region.ensure_writable((at + size) * 8)
+    }
+
     /// Record `id` under `hash`. The caller has written `id`'s entry (published or not: see the
     /// module's note) and has checked, as the one writer, that the key is absent — the index does
     /// not dedup by itself, it cannot read keys.
@@ -158,6 +201,10 @@ impl IndexWriter {
         }
         // (the last tier is never half full before the index is)
         if self.in_tier >= self.tier.1 / 2 {
+            // (a caller that has asked `make_room` finds it done)
+            self.make_room()
+                .expect("an index's next tier could not be committed");
+            let index = &*self.index;
             let next = index.in_use.fetch_add(1, Ordering::Release);
             self.tier = tiers(index.cap).nth(next).expect("the last has room");
             self.in_tier = 0;

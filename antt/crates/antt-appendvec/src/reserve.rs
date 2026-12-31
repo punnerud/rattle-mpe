@@ -15,7 +15,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How much of the reservation is made writable at a time: large enough that the system call
 /// is rare (one per 64 MiB written), small enough that commit charge tracks use.
+#[cfg(not(windows))]
 const CHUNK: usize = 64 << 20;
+/// On Windows what is committed counts against the system's commit limit whether it is touched or
+/// not, and a session has ten tables: 1 MiB at a time.
+#[cfg(windows)]
+const CHUNK: usize = 1 << 20;
 
 /// True only under Miri (`cargo miri` alone sets `cfg(miri)`), which checks the crate's `unsafe`
 /// against Rust's aliasing and memory models (docs/parallelism.md, "Tested how"). Miri models an

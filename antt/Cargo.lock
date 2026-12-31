@@ -250,6 +250,11 @@ dependencies = [
 [[package]]
 name = "antt-win"
 version = "0.0.0"
+dependencies = [
+ "antt-appendvec",
+ "antt-proved",
+ "antt-terms",
+]
 
 [[package]]
 name = "autocfg"

@@ -31,6 +31,7 @@ pub const MAP_ANON: c_int = 0x20;
 pub const MAP_ANONYMOUS: c_int = MAP_ANON;
 pub const MAP_NORESERVE: c_int = 0x4000;
 pub const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
+pub const MADV_DONTNEED: c_int = 4;
 pub const MADV_FREE: c_int = 8;
 pub const RLIMIT_AS: c_int = 9;
 pub const RLIMIT_DATA: c_int = 2;
@@ -96,12 +97,69 @@ unsafe extern "system" {
         handler: unsafe extern "system" fn(*mut ExceptionPointers) -> i32,
     ) -> *mut c_void;
     fn GetSystemInfo(info: *mut SystemInfo);
+    fn GetStdHandle(which: u32) -> *mut c_void;
+    fn WriteFile(
+        file: *mut c_void,
+        from: *const u8,
+        len: u32,
+        written: *mut u32,
+        overlapped: *mut c_void,
+    ) -> i32;
+    fn GetCurrentProcess() -> *mut c_void;
+    fn TerminateProcess(process: *mut c_void, status: u32) -> i32;
+    fn K32GetProcessMemoryInfo(process: *mut c_void, into: *mut MemoryCounters, len: u32) -> i32;
     fn GetFileInformationByHandleEx(
         file: *mut c_void,
         class: c_int,
         into: *mut c_void,
         len: u32,
     ) -> i32;
+}
+
+/// `PROCESS_MEMORY_COUNTERS_EX`
+#[repr(C)]
+struct MemoryCounters {
+    len: u32,
+    faults: u32,
+    sizes: [usize; 8],
+    private: usize,
+}
+
+/// The bytes that this process has committed: what it counts for against the system's commit limit, apart from the
+/// files it maps.
+pub fn committed() -> usize {
+    let mut it = MemoryCounters {
+        len: size_of::<MemoryCounters>() as u32,
+        faults: 0,
+        sizes: [0; 8],
+        private: 0,
+    };
+    // SAFETY: the process's own handle, and a struct of the size that is said.
+    let done = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut it, it.len) };
+    assert!(done != 0, "the system did not say what is committed");
+    it.private
+}
+
+/// Ends the process where a page of a lazy mapping can't be committed: a fault there has no caller to answer. It
+/// says why, and ends with a status that is no success. Nothing is allocated, and no handler or destructor runs.
+fn end_for_want_of_memory() {
+    const WHY: &[u8] =
+        b"antt: Windows cannot commit more memory (the commit limit or a limit on the process \
+is reached): stopped with no verdict\n";
+    /// `STD_ERROR_HANDLE`
+    const ERROR_OUTPUT: u32 = -12i32 as u32;
+    let mut written = 0;
+    // SAFETY: a static text of the length that is said, and then the process ends.
+    unsafe {
+        WriteFile(
+            GetStdHandle(ERROR_OUTPUT),
+            WHY.as_ptr(),
+            WHY.len() as u32,
+            &mut written,
+            std::ptr::null_mut(),
+        );
+        TerminateProcess(GetCurrentProcess(), 3);
+    }
 }
 
 /// The lazy mappings. A slot is taken by its length and shows itself by its start; 0 and 0 is a free one. The handler
@@ -149,6 +207,7 @@ unsafe extern "system" fn on_fault(pointers: *mut ExceptionPointers) -> i32 {
     // SAFETY: committing pages of a reservation changes no committed page's content, whoever else does so too.
     let done = unsafe { VirtualAlloc(from as *mut c_void, bytes, MEM_COMMIT, PAGE_READWRITE) };
     if done.is_null() {
+        end_for_want_of_memory();
         CONTINUE_SEARCH
     } else {
         CONTINUE_EXECUTION
@@ -245,12 +304,12 @@ pub unsafe fn munmap(at: *mut c_void, _len: usize) -> c_int {
     }
 }
 
-/// `MADV_FREE`, on a lazy mapping: the pages are given back, and read as zero when they are touched again.
+/// `MADV_FREE` or `MADV_DONTNEED`, on a lazy mapping: the pages are given back, and read as zero when they are touched again.
 ///
 /// # Safety
 /// The caller holds the pages alone and may set them to zero.
 pub unsafe fn madvise(at: *mut c_void, len: usize, how: c_int) -> c_int {
-    if how != MADV_FREE || lazy_around(at.addr()).is_none() {
+    if !matches!(how, MADV_FREE | MADV_DONTNEED) || lazy_around(at.addr()).is_none() {
         return -1;
     }
     // SAFETY: the caller's pages, inside one reservation.
@@ -399,7 +458,7 @@ pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Resu
 /// kernel's store). An address is a `usize` there.
 ///
 /// What differs from Linux: a mapping that grew by mappings beside it is several to Windows, and `munmap` releases the
-/// one that begins at the address; the rest stays until the process ends. `MADV_DONTNEED` gives nothing back.
+/// one that begins at the address; the rest stays until the process ends.
 mod c_names {
     use std::ffi::{c_int, c_void};
 
