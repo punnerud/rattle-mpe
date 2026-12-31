@@ -204,6 +204,10 @@ source_dir=$(cd "$source_dir" && pwd)
 case $threads in '' | *[!0-9]*) usage_error "--threads takes a number" ;; esac
 if [ -n "$output" ]; then output=$(absolute "$output"); fi
 if [ -z "$work" ]; then if [ -n "$output" ]; then work=$output.proofs; else work=rattle-prove.work; fi; fi
+# Saved code of an earlier run mustn't stay where a step refuses before the verdict, which would remove it.
+for ((i = 0; i < ${#verdict_options[@]}; i++)); do
+  [ "${verdict_options[i]}" != --save-code ] || rm -f -- "${verdict_options[i + 1]}" "${verdict_options[i + 1]}.from"
+done
 mkdir -p "$work" "$cache" || die "can't create $work or $cache"
 work=$(cd "$work" && pwd)
 cache=$(cd "$cache" && pwd)
