@@ -86,11 +86,18 @@ fn link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     let declared = stored::load_whole(inputs, pool)?;
 
     let (limits, config) = (arguments.limits, arguments.runtime());
-    let program = windows::link_windows(objects, &declared, before_main, &answers, arguments.crate_name, limits, config, pool)
+    // With `RATTLE_LINK_MAP`, a file that says where each definition was placed, for `tools/windows-trial/same`.
+    let map_path = std::env::var("RATTLE_LINK_MAP").ok();
+    let mut map = Vec::new();
+    let wants_map = map_path.as_ref().map(|_| &mut map);
+    let program = windows::link_windows(objects, &declared, before_main, &answers, arguments.crate_name, limits, config, wants_map, pool)
         .map_err(|error| steps::link_error(arguments, &error))?;
 
     let outcome = disk::write_executable(arguments.output, &program);
     parallel::leave(pool, program.into_runs());
+    if let Some(path) = map_path {
+        disk::write(&path, &map)?;
+    }
     outcome
 }
 

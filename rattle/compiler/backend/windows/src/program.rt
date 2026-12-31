@@ -31,6 +31,7 @@ pub fn link_windows(
     main_crate: &str,
     limits: CompilationConfig,
     config: RuntimeConfig,
+    map: Option<&mut Vec<u8>>,
     pool: &Pool,
 ) -> Result<Rope, BuildError> {
     let (adapters, lists) = match imports::adapters(&objects, declared, limits) {
@@ -38,7 +39,7 @@ pub fn link_windows(
         Err(name) => return Err(BuildError::Link(link::Error::Undefined(name))),
     };
     objects.push(adapters);
-    link_with(imports::without_unused(objects), before_main, answers, main_crate, limits, config, &lists, pool)
+    link_with(imports::without_unused(objects), before_main, answers, main_crate, limits, config, &lists, map, pool)
 }
 
 fn link_with(
@@ -49,6 +50,7 @@ fn link_with(
     limits: CompilationConfig,
     config: RuntimeConfig,
     lists: &Lists,
+    map: Option<&mut Vec<u8>>,
     pool: &Pool,
 ) -> Result<Rope, BuildError> {
     let main = declare_main(main_crate);
@@ -74,7 +76,7 @@ fn link_with(
             functions: &names[at],
         });
     }
-    let linked = link_pe(&objects, &dlls, routines::stack_bytes(config.stack_size()), pool);
+    let linked = link_pe(&objects, &dlls, routines::stack_bytes(config.stack_size()), map, pool);
     let mut batches = Vec::new();
     for object in objects {
         batches.append(&mut object.into_batches());

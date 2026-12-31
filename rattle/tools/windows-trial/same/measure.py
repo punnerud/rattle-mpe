@@ -82,6 +82,13 @@ def main():
                 names.append(f"{name} ({len(linux[s][2][1])} -> {len(contents[1])} bytes)")
         details.append(f"\n#### {app}: what is not the same, by module (functions, bytes)\n")
         details += [f"- {state} {name}: {n}, {sizes[state, name]}" for (state, name), n in differing.most_common(15)]
+        mine = sorted((windows[s][0], "differs" if s in linux else "only in Windows", len(windows[s][2][1]))
+                      for s in in_windows if windows[s][1] == "app" and windows[s][2][0] == "code"
+                      and not (s in linux and linux[s][2] == windows[s][2]))
+        names_of_linux = {linux[s][0] for s in in_linux}
+        details.append(f"\nThe program's own functions that are not the same: {len(mine)}")
+        details += [f"- {name}: {state}, {size} bytes" + ("" if state == "differs" or name not in names_of_linux
+                    else " (Linux's has this name with other type arguments)") for name, state, size in mine]
         outside = sorted(n for n in names if not n.startswith(("std::os::", "std::path::")))
         details.append(f"\nDiffering functions outside std::os and std::path: {len(outside)}")
         details += [f"- {name}" for name in outside[:40]]

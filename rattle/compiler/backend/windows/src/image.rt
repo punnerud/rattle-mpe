@@ -21,7 +21,7 @@ use link::Layout;
 use link::parts::Parts;
 use link::section::{Section, Sizes};
 use link::{Error, Rope, contents, elf, reach, stubs};
-use object::{Object, Runtime, Symbol};
+use object::{Marker, Object, Runtime, Symbol};
 use pool::Pool;
 
 pub use pe::Dll;
@@ -50,15 +50,52 @@ pub fn link_pe(
     objects: &[Object],
     imports: &[Dll],
     stack: u64,
+    map: Option<&mut Vec<u8>>,
     pool: &Pool,
 ) -> Result<Rope, Error> {
     let layout = Layout::new_in(objects, pool)?;
     if reach::is_small(&layout) {
+        write_map(objects, &layout, map);
         return write_pe(objects, &layout, imports, stack, pool);
     }
 
     let larger = stubs::added(objects, pool);
-    write_pe(&larger, &Layout::new_in(&larger, pool)?, imports, stack, pool)
+    let layout = Layout::new_in(&larger, pool)?;
+    write_map(&larger, &layout, map);
+    write_pe(&larger, &layout, imports, stack, pool)
+}
+
+/// What `tools/windows-trial/same/check.py` is told of what was placed: a line for each definition, with its address,
+/// its size, its symbol as objects encode it, and its name, and one for each marker, with `-` as its size. The check
+/// trusts none of it: it holds each line against the file's bytes.
+fn write_map(objects: &[Object], layout: &Layout<'_>, map: Option<&mut Vec<u8>>) {
+    let Some(map) = map else { return };
+    for item in layout.items() {
+        let definition = item.definition;
+        let size = format!("{}", definition.contents().size());
+        write_line(map, layout, definition.symbol(), &size, definition.declaration().name().as_str());
+    }
+    let markers = [
+        Marker::LoadAddress,
+        Marker::PointersStart,
+        Marker::PointersEnd,
+        Marker::LocalsStart,
+        Marker::LocalsEnd,
+        Marker::FirstLocal,
+        Marker::LocalsAlign,
+    ];
+    for marker in markers {
+        write_line(map, layout, Symbol::Marker(marker), "-", "marker");
+    }
+}
+
+fn write_line(map: &mut Vec<u8>, layout: &Layout<'_>, symbol: Symbol, size: &str, name: &str) {
+    let mut encoded = String::new();
+    for byte in encoding::to_payload(&symbol) {
+        encoded.push_str(&format!("{byte:02x}"));
+    }
+    let line = format!("{} {size} {encoded} {name}\n", layout.address(symbol));
+    map.extend_from_slice(line.as_bytes());
 }
 
 /// A section on pages of its own. `memory` is its virtual size, which Windows rounds up to a page and takes as the

@@ -69,11 +69,15 @@ jobs:
           key: ${{ steps.keys.outputs.full }}
       - name: Measure, as dev builds (Quick) and at O3
         run: |
-          chmod +x kept/full/rattle
-          rattle/tools/windows-trial/same/build.sh kept/full/rattle "$RUNNER_TEMP/same"
+          chmod +x kept/full/rattle kept/full/link_windows
+          failed=0
+          LINKER=kept/full/link_windows rattle/tools/windows-trial/same/build.sh kept/full/rattle "$RUNNER_TEMP/same" || failed=$?
           cat "$RUNNER_TEMP/same/measured.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $failed
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: windows-same-code-measured
-          path: ${{ runner.temp }}/same/measured.md
+          path: |
+            ${{ runner.temp }}/same/measured.md
+            ${{ runner.temp }}/same/*/*.not-covered
