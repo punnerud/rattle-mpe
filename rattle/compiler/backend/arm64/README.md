@@ -175,18 +175,19 @@ modules of the other crates in `THEOREMS` are checked. Of the crates that only p
 So each function that Quick compiles has a proof down to its words. `specializing` and, below it, `specialized` make a
 program of them, and `build/mac/quick` gives a Mac's dev build its objects; `quick/prove.py` checks all three. Left out of
 `specialized` are `Lemmas/Items/Running`, `Lemmas/Items/Theorem`, `Lemmas/Linking`, `Lemmas/Theorem` and `Driver`, and of
-`specializing` `Lemmas/Executable` and `Internal/Executable`, with the modules of its code and proofs that `NOT_CHECKED` in
-`prove.py` names: each joins the specialized program to an x86-64 executable. What is said of a dev build is in
+`specializing` `Lemmas/Executable` and `Internal/Executable`. Its modules that link an x86-64 executable are in neither the
+checked tree nor the compiler (`over/absent`): each of the others joins the specialized program to an x86-64 executable. What is said of a dev build is in
 `build/mac/quick/specs/Program.antt`, and ends at the objects. `build/mac/followed/lemmas/Quick.antt` takes it on to the
-program's run. `backend` isn't checked for ARM64.
+program's run.
 
 The theorems of the compiler's crates, `flat`'s and `mac_objects`' among them, also have premises about hidden fields of the
 compiler's own library types, each proved in the theorem of the crate that owns the type, and premises about their imports
 (`CrateIsProved`). [`verdict.py`](verdict.py) meets both with the original's verdict over an empty program that depends on the
 crates of the three scripts: first those below `mac_objects`, then those below `mac_followed` and `chosen`. The verdict checks that
 every premise is met. Its own statement is about that empty `main`, and the crate theorems keep their premises, as with the
-original's. The compiler as a whole (`cli/rattle`) has no verdict here: `backend/build` needs the modules that `NOT_CHECKED` names,
-and the front end, prover and driver crates are in none of the scripts.
+original's. Two more roots take the front end, and the front end with the prover and the driver; the second assumes the foreign
+contracts of `antt` (`--axiom antt`), as the original's `cli/rattle` does. The compiler as a whole (`cli/rattle`) has no verdict
+here yet.
 
 ### What O3 leaves out
 

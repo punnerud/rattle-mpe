@@ -42,8 +42,10 @@ DAILY = os.environ.get("DAILY") == "yes"  # the ordinary mode, with pin.json's d
 with open(one_step.__file__, "rb") as f: STEP = hashlib.file_digest(f, "sha256").hexdigest()
 # Only when they are named: the x86-64 theorems of the compiler's other crates, and what two scripts prove on ARM64.
 MORE = ("x86", "x86-all", "x86-tests", "x86-library", "o3", "quick", "shared", "library", "verdicts")
-# The jobs of part `verdicts`, each with the root of arm64/verdict.py that it is about. The first hands on what it proved to the second.
-VERDICT_JOBS = {"verdicts-ground": "objects", "verdicts-builds": "builds"}
+# The jobs of part `verdicts`, each with the root of arm64/verdict.py that it is about. A job whose name ends with -ground hands on
+# what it proved, and what it was handed, and a later one starts from the jobs before it in VERDICT_BEFORE.
+VERDICT_JOBS = {"verdicts-ground": "objects", "verdicts-builds": "builds", "verdicts-front-ground": "front", "verdicts-prover": "prover"}
+VERDICT_BEFORE = {"objects": [], "builds": ["objects"], "front": ["objects"], "prover": ["objects", "front"]}
 # Those scripts, what each is about, and the functions that a job calls. An older script without them can't be run a part at a time.
 SCRIPTS = {"o3": ("performs/prove.py", "the optimizer", ("left_out", "crates_needed", "theorems_needed", "one_wrong")),
            "quick": ("quick/prove.py", "Quick", ("left_out", "crates_needed", "theorems_needed", "refused_by", "one_wrong", "lay_out_all"))}
@@ -196,7 +198,8 @@ def shared():
     its = load_script("quick")
     checked = {*its.prove.THEOREMS, *its.performs.theorems_needed(), *its.theorems_needed()}
     all = shipped()
-    out = {*checked, *holes, *without_theorem(all)}
+    # What rests on a file of ours is not the original's, also where a verdict of ours checks it.
+    out = {*checked, *holes, *ours_not_scripted()[1], *without_theorem(all)}
     return [c for c in all if c not in out and not is_library(all, c)]
 
 
@@ -335,18 +338,42 @@ def x86_crates(tops=X86_TOPS):
     return crates
 
 
+def verdicts_front(prove):
+    """The crates that only the verdicts over the front end and the prover link: not those below the roots that were there before
+    them, whose rows in UNCHECKED.md are about what a theorem checked in part leaves out."""
+    import verdict  # beside prove.py
+    listed = dict(prove.CRATES)
+    verdict.add_crates(prove)
+    below = lambda *roots: {c for root in roots for name in verdict.ROOTS[root] for c in [*prove.below(name), name]}
+    found = below("prover") - below("objects", "builds")
+    prove.CRATES.clear()
+    prove.CRATES.update(listed)
+    prove.below.cache_clear()
+    return found
+
+
 def unchecked():
     """The compiler's crates whose theorem nothing checks on ARM64, though they have code and rest on a file of ours. prove.py's own rule
-    says which those are, and the three scripts' lists say what is checked. No name is left out by how it begins."""
+    says which those are, and the three scripts' lists and the roots of arm64/verdict.py say what is checked. No name is left out by
+    how it begins."""
+    return ours_not_scripted()[0]
+
+
+@functools.cache
+def ours_not_scripted():
+    """Of the crates with code that rest on a file of ours and that none of the three scripts checks: those that no verdict checks
+    either, and those that only the verdicts over the front end and the prover do (part `verdicts`)."""
     its = load_script("quick")  # it loads O3's too
     prove = its.prove
     checked = {*prove.THEOREMS, *its.performs.theorems_needed(), *its.theorems_needed()}
+    front = verdicts_front(prove)
     all, own = x86_crates(), {c: [folder_of(it[0]), *it[1:]] for c, it in prove.CRATES.items()}
     computed = {c for c, it in all.items() if it[0].startswith("build/")}  # their source isn't in the repository, but it is code
     prove.CRATES.update({c: [folder_of(it[0]), *it[1:]] for c, it in all.items()})
     for c, it in own.items(): prove.CRATES[c] = [it[0], *dict.fromkeys([*it[1:], *prove.CRATES[c][1:]])]  # what either says that it uses
     prove.below.cache_clear()
-    return [c for c in prove.CRATES if c not in checked and prove.is_ours(c) and (c in computed or prove.has_code(c))]
+    ours = [c for c in prove.CRATES if c not in checked and prove.is_ours(c) and (c in computed or prove.has_code(c))]
+    return [c for c in ours if c not in front], [c for c in ours if c in front]
 
 
 def said_unchecked():
@@ -680,8 +707,8 @@ def load_verdicts(out="/none"):
 
 
 def from_ground(script, prove, job):
-    """The crates whose steps `verdicts-ground` ran before this job."""
-    return [] if VERDICT_JOBS[job] == "objects" else script.crates(prove, "objects")[:-1]
+    """The crates whose steps the jobs before this one ran."""
+    return list(dict.fromkeys(c for root in VERDICT_BEFORE[VERDICT_JOBS[job]] for c in script.crates(prove, root)[:-1]))
 
 
 def verdict_steps(job):

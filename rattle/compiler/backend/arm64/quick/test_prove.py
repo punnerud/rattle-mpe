@@ -42,12 +42,5 @@ with tempfile.TemporaryDirectory() as out:
             for folder in ("specs", "lemmas", "proofs", *["src"] * (c != "table_listings")):
                 laid = {f: os.path.realpath(f"{at}/{folder}/{f}") for f in quick.prove.files(f"{at}/{folder}")}
                 want = {f.split(f"/{quick.CRATES[c][0]}/{folder}/", 1)[1]: os.path.realpath(f) for f in quick.sources(c, folder)}
-                # lay_out takes out what prove.py doesn't check, and writes anew the files that name it.
-                for m in quick.prove.NOT_CHECKED.get(quick.CRATES[c][0], ()):
-                    camel = "".join(part.title() for part in m.split("_"))
-                    gone = [f"{m}.rt"] if folder == "src" else [f"{d}/{camel}.antt" for d in ("Answers", "Invariants")]
-                    want = {f: at_ for f, at_ in want.items() if folder not in ("src", "proofs") or f not in gone and not f.startswith(f"Answers/{camel}/")}
-                    for f in ["lib.rt"] if folder == "src" else ["Answers.antt", "Invariants.antt"] if folder == "proofs" else []:
-                        if f in want: want[f] = laid.get(f)
                 assert laid == want, (c, folder, sorted(set(laid.items()) ^ set(want.items()))[:4])
     print(f"ok: {len(crates)} crates, {len(theorems)} theorems, {len(names) - 1} wrong variants and a control" + ("" if has_antt else ". Not compared with a tree, as there is no $ANTT"))

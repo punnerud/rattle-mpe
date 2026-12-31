@@ -1,0 +1,24 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the specializer is told about inlining.
+
+use mir_library::Defined;
+use specializer::Hint;
+
+/// What the specializer is told about inlining this function.
+pub fn hint_of(function: &Defined) -> Hint {
+    let Some(source) = &function.source else {
+        return Hint::Unmarked;
+    };
+
+    if source.summary.hint.is_always() {
+        Hint::Always
+    } else if source.summary.hint.is_inline || function.header.is_none() {
+        Hint::Inline
+    } else if source.summary.hint.is_never() {
+        Hint::Never
+    } else {
+        Hint::Unmarked
+    }
+}

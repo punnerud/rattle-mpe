@@ -185,30 +185,6 @@ def left_out(tree, crate):
     return out
 
 
-# These modules give an x86-64 executable, and their contracts say so, so ARM64's tree doesn't have them. The compiler
-# that is built for a Mac does, as over/ and over/absent don't touch them.
-NOT_CHECKED = {B + "build/specializing": ("linked_exec", "verdict_exec", "whole")}
-
-
-def take_out(tree):
-    """Removes NOT_CHECKED's modules and their proofs from the tree, with the lines that name them."""
-    for folder, modules in NOT_CHECKED.items():
-        at = f"{tree}/rattle/{folder}"
-        if not os.path.exists(f"{at}/src/lib.rt"): continue  # this check does not have the crate
-        camel = ["".join(part.title() for part in m.split("_")) for m in modules]
-        for m, c in zip(modules, camel):
-            for f in (f"src/{m}.rt", f"proofs/Answers/{c}.antt", f"proofs/Invariants/{c}.antt"):
-                if os.path.lexists(f"{at}/{f}"): os.remove(f"{at}/{f}")
-            shutil.rmtree(f"{at}/proofs/Answers/{c}", ignore_errors=True)
-        names = "|".join(modules)
-        lines = re.compile(rf"^(mod ({names});|pub use ({names})::.*|pub mod ({'|'.join(camel)})"
-                           rf"|pub from \S*\.({'|'.join(camel)}) .*)\n", re.M)
-        for f in ("src/lib.rt", "proofs/Answers.antt", "proofs/Invariants.antt"):
-            text = open(f"{at}/{f}").read()
-            os.remove(f"{at}/{f}")  # a link to the compiler's own
-            open(f"{at}/{f}", "w").write(lines.sub("", text))
-
-
 def lay_out(tree):
     """Writes the tree of links, and the sources that the build computes from others."""
     fields_are_fresh()
@@ -223,7 +199,6 @@ def lay_out(tree):
     assert not unknown, unknown
     links |= {f"rattle/{f}": f"{HERE}/over/{f}" if f in over else f"{REPO}/rattle/{f}" for f in (ours | over) - absent}
     layers.link(tree, links)
-    take_out(tree)
     call_table(tree)
     # What computes a run of MIR is among the tests of the machine, and the rest of those isn't needed.
     scripts = f"{tree}/rattle/build/scripts/src"

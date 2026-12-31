@@ -419,7 +419,7 @@ class Steps(unittest.TestCase):
         with tempfile.TemporaryDirectory() as at:
             at = os.path.realpath(at)
             tools = stand_in_tools(at)
-            ours = [played(j, at + "/out", JOBS="3" if j == "verdicts-ground" else "1", **tools)[0] for j in ci_proofs.jobs(["verdicts"])]
+            ours = [played(j, at + "/out", JOBS="3" if j.endswith("-ground") else "1", **tools)[0] for j in ci_proofs.jobs(["verdicts"])]
             want, its = ci_proofs.expected(["verdicts"]), results_of(at + "/out")
             self.assertEqual({r["job"]: sorted(r["steps"]) for r in its}, {j: sorted(steps) for j, steps in want.items()})
             sums = {k: ci_proofs.sum_of(p) for k, p in (("rattle", tools["RATTLE"]), ("antt", tools["ANTT"]), ("antt_core", at + "/antt-core"))}
@@ -427,13 +427,22 @@ class Steps(unittest.TestCase):
             self.assertEqual(ci_proofs.faults(want, its, needs, "c" * 40, "1", sums), [])
             # The second job proves no crate that the first one did, and its verdict reads the theorems of both.
             theorems = lambda commands: [c[c.index("--crate-name") + 1] for c in commands if c[0] == "theorem" and "verdict-wrong" not in " ".join(c)]
-            ground, builds = map(theorems, ours)
+            ground, builds, front, prover = map(theorems, ours)
             self.assertFalse(set(ground) & set(builds) - {"empty_over_objects"})
+            self.assertFalse(set(ground) & set(front) | (set(ground) | set(front)) & set(prover))
             final, = [c for c in ours[1] if c[0] == "verdict"]
             read = [w.removeprefix("OUT/proved/").removesuffix(".theorem") for w in final if w.endswith(".theorem")]
             self.assertEqual(sorted(read), sorted(set(ground) - {"empty_over_objects"} | set(builds)))
             self.assertEqual(read[-1], "empty_over_builds")
             self.assertLessEqual({"mac_followed", "mac_quick", "mac_optimized", "mac_objects"}, set(read))
+            # The last verdict of the front end and the prover reads what both jobs before it proved, and may assume what antt's
+            # foreign functions promise, as the original's verdict does.
+            final, = [c for c in ours[3] if c[0] == "verdict"]
+            read = [w.removeprefix("OUT/proved/").removesuffix(".theorem") for w in final if w.endswith(".theorem")]
+            self.assertLessEqual({"typeck", "prover", "driver", "cli", "antt"}, set(read))
+            self.assertLessEqual((set(front) | set(prover)) - {"empty_over_front"}, set(read))
+            self.assertEqual(final[final.index("--axiom") + 1], "antt")
+            self.assertEqual(read[-1], "empty_over_prover")
             # A verdict that accepts a wrong variant is a fault of the job.
             subprocess.run(["rm", "-rf", at + "/out"], check=True)
             r = subprocess.run([sys.executable, "-B", os.path.realpath(__file__), "play", "verdicts-ground", at + "/out"], env={**os.environ, **tools, "ACCEPTS_ALL": "1"}, capture_output=True, text=True)
@@ -443,7 +452,8 @@ class Steps(unittest.TestCase):
         for job in ci_proofs.jobs(["verdicts"]):
             self.assertIn(f"\n  {job}:\n", workflow)
             self.assertIn(f" {job},", workflow[workflow.index("\n  verdict:\n"):])
-        self.assertIn("needs: [plan, build, verdicts-ground]\n", workflow[workflow.index("\n  verdicts-builds:\n"):])
+        for job, before in (("builds", "verdicts-ground"), ("front-ground", "verdicts-ground"), ("prover", "verdicts-front-ground")):
+            self.assertIn(f"needs: [plan, build, {before}]\n", workflow[workflow.index(f"\n  verdicts-{job}:\n"):][:200])
         self.assertNotIn("verdicts", ci_proofs.PARTS)
 
     def runs_what_its_script_runs(self, part, job):

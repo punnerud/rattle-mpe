@@ -1,0 +1,318 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Makes a proved program's Mac executable, from the MIR that the verdict verified. It writes no x86-64 executable:
+//! this compiler's assembler can't write code for x86_64-linux. When one compiler builds for Mac and Linux, this file
+//! goes back to the shared one, whose `executable` and `write_built` tie an x86-64 executable to the verdict's crates.
+
+ghost { from RattleLemmas.Results use IfOk };
+
+use crate::ids::Ids;
+use crate::{bodies, config, notes};
+use backend::{Built, Config, Program, Retry, Scope};
+use base::ItemId;
+use chosen::Chosen;
+use cli::arguments::{Arguments, Level};
+use cli::{disk, messages, mir_file, steps};
+use codegen::{BuildError, NoBackend, Unit};
+use o3_worker::Worker;
+use mir_library::Bodies;
+use object::{Object, Rope};
+use pool::Pool;
+use prover::Verdict;
+use rewrite::Rewrite;
+use runtime::RuntimeConfig;
+use specializer::Hint;
+
+/// The words of `cli`'s refusal of a step that would write x86-64 code.
+const NO_X86: &str = "error: this compiler's assembler can't write code for `x86_64-linux`";
+
+#[never_panics]
+#[unconfined]
+pub fn write_executable(
+    _arguments: &Arguments<'_>,
+    verdict: &Verdict,
+    _ids: Ids,
+    _config: RuntimeConfig,
+    _pool: &Pool,
+) -> Result<(), String> {
+    if !matches!(verdict.system(), prover::System::Linux) {
+        return Err(String::from("error: a verdict of the macOS system can't be an x86_64-linux program"));
+    }
+    Err(String::from(NO_X86))
+}
+
+/// For another backend. It is trusted that the file has the verdict's crates, `main` and limits.
+#[never_panics]
+#[unconfined]
+pub fn write_mir(arguments: &Arguments<'_>, verdict: Verdict, ids: Ids) -> Result<(), String> {
+    if !verdict.assembly().is_empty() {
+        return Err(String::from("error: a file of MIR can't hold an `asm fn`'s machine code"));
+    }
+
+    let (main, limits) = (verdict.main(), verdict.limits());
+    let hints = bodies::read_all(&arguments.bodies, limits)?;
+    let is_macos = matches!(verdict.system(), prover::System::MacOs);
+    let mut file = mir_file::to_bytes(verdict.into_crates(), &hints, main, limits);
+    if is_macos {
+        file = [mir_file::MACOS_MARK, file.as_slice()].concat();
+    }
+    ids.with_own()?;
+    disk::write(arguments.output, &file)
+}
+
+/// For arm64 macOS. It compiles the MIR that the verdict verified, and no source. With --baseline, `mac_objects`: the baseline
+/// generator writes the code. With neither option, a dev build, `quick_mac_objects`: the specializer and `flat`. With -O3, `optimized_mac_objects`: the passes over MIR run first, and each function gets O3's,
+/// Quick's or the baseline's code, in that order. The theorems of both say what the objects that they return hold. `image`'s
+/// contract covers from the objects that it is given to the bytes handed to `disk::write_executable`; the unconfined driver
+/// code that passes these objects on to it, writes the file and prints the line is trusted. A failure is tried again with
+/// less, as `Config::give_up` says, like a build for Linux. With no `--native-object` the writer is `macho_image`, which
+/// proves what the file holds. That the process does as the MIR says is a theorem only where the build's line says "yes";
+/// elsewhere it is trusted.
+#[never_panics]
+#[unconfined]
+pub fn write_mach_program(
+    arguments: &Arguments<'_>,
+    verdict: &Verdict,
+    ids: Ids,
+    sizes: RuntimeConfig,
+    pool: &Pool,
+) -> Result<(), String> {
+    if !verdict.assembly().is_empty() {
+        return Err(String::from("error: an `asm fn` is x86-64 code, so a program for aarch64-macos can't have one"));
+    }
+    // Reading the files refuses those that were built with other limits, as the verdict for Linux does.
+    let hints = bodies::read_all(&arguments.bodies, verdict.limits())?;
+    // Whether a theorem about a program's run takes this build: `mac_program_follows` of a baseline build,
+    // `mac_quick_program_follows` of a dev build, or `mac_optimized_program_follows` with -O3, which is about the MIR that
+    // the passes made. Each call of `mac_objects` sets it anew, so after a try that failed it says what the returned
+    // objects are.
+    let mut covered = Ok(());
+    // What `threads_for` says of the MIR whose code the objects hold; no until it has been asked.
+    let mut threads = Err(Vec::new());
+    let objects = match arguments.level() {
+        Level::O3 => optimized_objects(arguments, verdict, &hints, &mut covered, &mut threads, sizes, pool)?,
+        Level::Dev => quick_objects(arguments, verdict, &hints, &mut covered, &mut threads, sizes, pool)?,
+        Level::Baseline => {
+            mac_objects::threads_for(verdict.crates(), sizes, &mut threads);
+            let mut none: Vec<NoBackend> = Vec::new();
+            mac_objects::mac_objects(verdict.crates(), verdict.main(), verdict.limits(), sizes, &mut none, &mut covered, pool)
+        }
+    };
+    ids.with_own()?;
+    steps::write_mach_program(arguments, worded(arguments, objects)?, true, Some(&covered), Some(&threads), pool)
+}
+
+/// The objects of a quick build: the specializer and `flat`, which write no code of their own for the library's
+/// functions first, as a build for Linux does.
+#[never_panics]
+#[unconfined]
+fn quick_objects(
+    arguments: &Arguments<'_>,
+    verdict: &Verdict,
+    hints: &[Bodies],
+    covered: &mut Result<(), Vec<u8>>,
+    threads: &mut Result<(), Vec<u8>>,
+    sizes: RuntimeConfig,
+    pool: &Pool,
+) -> Result<Result<Vec<Object>, BuildError>, String> {
+    let mut hinted: Vec<(ItemId, Hint)> = Vec::new();
+    for bodies in hints {
+        for function in bodies.functions() {
+            hinted.push((function.id, backend::hint_of(function)));
+        }
+    }
+    // As `build` has it: a compiler without Quick's A64 encoder for dev builds gives it no fuel.
+    let Some(policy) = config::of_whole_build(arguments).quick_policy() else {
+        return Err(String::from("error: this is no dev build"));
+    };
+    let outcome = mac_quick::quick_mac_objects(
+        verdict.crates(),
+        &hinted,
+        verdict.main(),
+        policy,
+        verdict.limits(),
+        sizes,
+        covered,
+        pool,
+    );
+    let it = match outcome {
+        Ok(it) => it,
+        Err(error) => return Ok(Err(error)),
+    };
+    if arguments.refuses_fallback && !it.fallbacks.is_empty() {
+        return Err(String::from("error: a pass gave up on a function, and `--no-fallback` allows that in none"));
+    }
+    notes::of_functions(&it.fallbacks, arguments.wants_notes())?;
+    *threads = it.threads;
+    Ok(Ok(it.objects))
+}
+
+/// The objects of an -O3 build, after as many tries as it takes. The notes are of the last try.
+#[never_panics]
+#[unconfined]
+fn optimized_objects(
+    arguments: &Arguments<'_>,
+    verdict: &Verdict,
+    hints: &[Bodies],
+    covered: &mut Result<(), Vec<u8>>,
+    threads: &mut Result<(), Vec<u8>>,
+    sizes: RuntimeConfig,
+    pool: &Pool,
+) -> Result<Result<Vec<Object>, BuildError>, String> {
+    let mut config = config::of_whole_build(arguments).for_mac_objects();
+    let workers = config::workers(arguments, config, pool)?;
+    let profile = Worker::profile_of(&workers);
+    let mut backends = Chosen::several(workers);
+    let mut retries = Vec::new();
+    let fails = test_only_failed_tries();
+    let (outcome, before) = loop {
+        let before = counts_of(&backends);
+        let Some(optimizer) = config.optimizer_mut() else {
+            return Err(String::from("error: -O3 has no MIR optimizer"));
+        };
+        let outcome = if retries.len() < fails {
+            // For a test: this try counts as failed without being made. Any error will do here, and the notes show this one.
+            Err(BuildError::NoNamedCalls)
+        } else {
+            mac_optimized::optimized_mac_objects(
+                verdict.crates(),
+                hints,
+                verdict.main(),
+                verdict.limits(),
+                sizes,
+                matches!(optimizer.scope, Scope::WholeProgram),
+                optimizer.rewrites,
+                &mut optimizer.removes_atomics,
+                &profile,
+                &mut backends,
+                covered,
+                pool,
+            )
+        };
+        match outcome {
+            Ok(it) => break (Ok(it), before),
+            Err(error) => match config.give_up(&error) {
+                Some(without) => retries.push(Retry { without, error }),
+                None => break (Err(error), before),
+            },
+        }
+    };
+    if arguments.refuses_fallback {
+        check_optimized(&retries)?;
+    }
+    notes::of_retries(&retries)?;
+    if arguments.wants_notes() {
+        let (after, earlier) = (counts_of(&backends), before);
+        note_generators(
+            after.0.saturating_sub(earlier.0),
+            after.1.saturating_sub(earlier.1),
+            after.2.saturating_sub(earlier.2),
+        );
+        if let Ok(it) = &outcome {
+            note_passes(rewritten_in(&it.runs), functions_in(verdict.crates()), functions_in(&it.units));
+        }
+    }
+    Ok(outcome.map(|it| {
+        *threads = it.threads;
+        it.objects
+    }))
+}
+
+/// Only for tests (tests/rattle-mac/prove.sh, case `o3`): no small program makes a try of a Mac's -O3 build fail. With
+/// RATTLE_TEST_ONLY_FAILED_TRIES=1, 2 or 3 in the environment, that many of the first tries count as failed, so that the
+/// build is made again with fewer optimizations. It only takes optimizations away: the objects that a later try
+/// returns come from the same checked function, with the same contract. A note says so in each such build.
+#[never_panics]
+#[unconfined]
+fn test_only_failed_tries() -> usize {
+    let tries = match std::env::var("RATTLE_TEST_ONLY_FAILED_TRIES").as_deref() {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        Ok("3") => 3,
+        _ => return 0,
+    };
+    let _ = disk::note("test: RATTLE_TEST_ONLY_FAILED_TRIES is set, so the first tries count as failed");
+    tries
+}
+
+#[never_panics]
+fn counts_of(backends: &[Chosen]) -> (usize, usize, usize) {
+    let (mut o3, mut quick, mut baseline) = (0usize, 0usize, 0usize);
+    for backend in backends {
+        let (a, b, c) = backend.counts();
+        o3 = o3.saturating_add(a);
+        quick = quick.saturating_add(b);
+        baseline = baseline.saturating_add(c);
+    }
+    (o3, quick, baseline)
+}
+
+#[never_panics]
+fn rewritten_in(runs: &[Rewrite]) -> usize {
+    let mut all = 0usize;
+    for run in runs {
+        all = all.saturating_add(run.changed().len());
+    }
+    all
+}
+
+#[never_panics]
+fn functions_in(units: &[Unit]) -> usize {
+    let mut all = 0usize;
+    for unit in units {
+        all = all.saturating_add(unit.functions().len());
+    }
+    all
+}
+
+/// What the passes over MIR did.
+#[never_panics]
+#[unconfined]
+fn note_passes(rewritten: usize, before: usize, after: usize) {
+    let _ = disk::note(&format!("passes: the optimizer rewrote {rewritten} functions; {before} functions before, {after} after"));
+}
+
+/// Only prints the counts. It takes them as values and returns nothing, so neither the objects nor the verdict depend on
+/// it, also where the note can't be written.
+#[never_panics]
+#[unconfined]
+fn note_generators(o3: usize, quick: usize, baseline: usize) {
+    let _ = disk::note(&format!("generators: {o3} functions from O3, {quick} from Quick, {baseline} from the baseline"));
+}
+
+/// The second clause is for a verdict with an `asm fn`.
+/// The callers build x86-64 executables, or the objects of one.
+#[never_panics]
+#[unconfined]
+pub fn build(
+    _arguments: &Arguments<'_>,
+    _program: Program<'_>,
+    _config: Config,
+    _pool: &Pool,
+) -> Result<Built, String> {
+    Err(String::from(NO_X86))
+}
+
+/// Fails if the build gave up an optimization.
+#[never_panics]
+fn check_optimized(retries: &[Retry]) -> Result<(), String> {
+    let Some(first) = retries.first() else {
+        return Ok(());
+    };
+    let cause = messages::build_error(&first.error, "main");
+    Err(format!("error: the first try failed, and `--no-fallback` allows no other: {cause}"))
+}
+
+#[never_panics]
+pub fn worded<T>(arguments: &Arguments<'_>, outcome: Result<T, BuildError>) -> Result<T, String>
+    ensures { IfOk result λ value. outcome ≡ Ok value }
+{
+    match outcome {
+        Ok(value) => Ok(value),
+        Err(error) => Err(format!(
+            "error: {}",
+            messages::build_error(&error, &format!("{}::main", arguments.crate_name))
+        )),
+    }
+}

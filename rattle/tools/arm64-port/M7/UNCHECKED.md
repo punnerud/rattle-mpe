@@ -21,9 +21,27 @@ the three ARM64 scripts prove (`mac_followed` and `chosen`, so `mac_quick`, `mac
 is met; its own statement is about an empty `main`, it names no export, and the crate theorems keep their premises.
 Modules left out stay left out.
 
+It has two more roots, over the front end and then over the front end and the prover, with the driver, the crates of the
+command line that rest on no file left out, and `link_versions`. They are the only ARM64 check of the theorems of `driver`,
+`cli`, `prover` and `link_versions`, so those four are checked only where part `verdicts` of ci-proofs runs. **That last
+verdict assumes what the foreign functions of `antt` promise** (`--axiom antt`, the axiom that the original's `cli/rattle` has
+in its build file). Neither of the two is a verdict over the compiler.
+
 Still not discharged: the premises for the compiler as a whole, `cli/rattle`. Its `backend/build` needs modules of
-`specializing` that give an x86-64 executable and are left out here (`linked_exec`, `verdict_exec`, `whole`), and the front end,
-prover and driver crates are in no ARM64 script.
+`specializing` that give an x86-64 executable and are left out here (`linked_exec`, `verdict_exec`, `whole`), `beside` speaks of
+an x86-64 process on Linux, and the theory about `asm fn`s that `assembled` rests on is x86-64's.
+
+## Statements that went with the code that writes x86-64 executables
+
+A Mac's compiler can't write code for x86_64-linux, and since 31 December it doesn't contain what only did that. These
+statements of the original are gone from it with their functions. **None of them is proved of anything on a Mac**, and none
+was before:
+
+- `backend/build`: `build` ensured `Builds program it.bytes`, and `executable_from` that the bytes are `IsBuiltFrom` the
+  proved crates; with them `StandsBeside`, `Implements`, `BuildsFrom` and `IsCodeOf` of their stages.
+- `specializing`: `build_with`'s, `link_parts`' and `executable_for`'s.
+- `cli/rattle`: `executable` ensured `IsBuiltFrom` and `IsBuiltWithRoutines`, `write_built` required them and ensured that
+  it writes those bytes, and `build` ensured `Builds`.
 
 ## C of ours in a user's Mac program (29 December 2026)
 
@@ -174,8 +192,7 @@ The specializer's build side is `specialized`, which is in part, below. The othe
 
 | Crate | What isn't known |
 | --- | --- |
-| `link_versions` | that an unproved link refuses objects compiled against other interfaces |
-| `rattle`, `driver`, `cli`, `prover` | that the commands' own functions meet their contracts when they run on ARM64. What is proved of a program is checked by AnTT, not by these |
+| `rattle` | that the command's own functions meet their contracts when they run on ARM64. What is proved of a program is checked by AnTT, not by these |
 
 ## Theory
 
@@ -826,7 +843,7 @@ names what an x86-64 executable is.
 - `driver`, `prover`, `link_versions`: whole.
 
 `quick/prove.py` checks `specializing` and `mac_quick`, and `specialized` below them in part: what composes the pass with
-an x86-64 executable is left out, and so are `specializing`'s modules that give one (`NOT_CHECKED` in `prove.py`). What
+an x86-64 executable is left out, and `specializing`'s modules that give one aren't in the compiler (`over/absent`). What
 `mac_quick` says of a dev build's objects is in `build/mac/quick/specs/Program.antt`, and what that means for the
 program's run in `build/mac/followed/lemmas/Quick.antt`.
 

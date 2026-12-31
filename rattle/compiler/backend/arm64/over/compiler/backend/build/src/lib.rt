@@ -1,0 +1,71 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! On ARM64: what a build of objects and of a program for a Mac takes from the backend. It writes no executable:
+//! `build`, `executable_from` and what only they reached give x86-64 executables, and this compiler's assembler can't
+//! write code for x86_64-linux. When one compiler builds for Mac and Linux, this file, `passes.rt`, `quick.rt`,
+//! `steps.rt` and `generate.rt` go back to the shared ones, with what over/absent takes out.
+
+#![targets("x86_64-linux", "aarch64-macos")]
+#![never_panics]
+
+mod config;
+mod exposed;
+mod fallbacks;
+mod generate;
+mod needed;
+mod passes;
+mod quick;
+mod steps;
+
+use base::ItemId;
+use codegen::{BuildError, Unit, Unlinked};
+pub use config::{Config, Generator, GivenUp, Optimizer, Scope};
+use fallback::Fallback;
+pub use fallbacks::take_outgrown;
+use limits::CompilationConfig;
+use link::Rope;
+use mir_library::Bodies;
+use object::Definition;
+pub use quick::hint_of;
+use runtime::RuntimeConfig;
+pub use specializer::DEFAULT_FUEL;
+use specializer::Policy;
+pub use steps::{
+    compile_crate, compile_crate_noting, rewrite_crate, rewrite_crate_by,
+};
+
+#[derive(Clone, Copy)]
+pub struct Program<'a> {
+    pub crates: &'a [Unit],
+    /// The same crates, with their hints for inlining. These needn't be trusted.
+    pub hints: &'a [Bodies],
+    /// The code of the functions that have no MIR.
+    pub assembly: &'a [Definition],
+    pub main: ItemId,
+    pub limits: CompilationConfig,
+    pub runtime: RuntimeConfig,
+}
+
+#[derive(Drop)]
+pub struct Built {
+    pub bytes: Rope,
+    /// The same code, which a program that calls foreign code links with another runtime.
+    pub unlinked: Unlinked,
+    /// How many functions the optimizing generator was offered, and how many of them it compiled.
+    pub offered: usize,
+    pub optimized: usize,
+    /// How many of the optimizer's runs were kept. After a misfit there are none.
+    pub rewrites: usize,
+    /// The functions that a pass gave up on.
+    pub fallbacks: Vec<Fallback>,
+    /// The tries that failed before this one.
+    pub retries: Vec<Retry>,
+}
+
+/// A try at the whole build that failed, so that another was made.
+#[derive(Drop)]
+pub struct Retry {
+    pub without: GivenUp,
+    pub error: BuildError,
+}

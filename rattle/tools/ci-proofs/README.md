@@ -115,6 +115,11 @@ every crate theorem below the root is met, and states nothing of the compiler's 
 The compiler's commands (`cli/rattle`) aren't a root: `specializing`'s modules that write a Linux executable are left out on
 ARM64, so `backend/build` doesn't compile over this tree.
 
+Two more jobs take the front end and the prover. `verdicts-front-ground` proves what the front end needs that `verdicts-ground`
+didn't, and gives a verdict over it. `verdicts-prover` adds the prover, the driver, `cli` and `antt`, and gives a verdict over all of
+that. It assumes the foreign contracts of `antt` (`--axiom antt`), as the original's `cli/rattle` does. These two are no verdict
+over the compiler either. The crates that the build computes (`compiler_source`, `logic_hashes`) are read from `GENERATED`.
+
 A job runs every step from nothing and takes no step from another run. `verdicts-builds` starts from what `verdicts-ground`
 proved, so no theorem is made twice.
 

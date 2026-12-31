@@ -1,0 +1,38 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The stage of a proved dev build that specializes generic calls, compiles with `flat` and links.
+//!
+//! On ARM64 it gives no executable: the modules that link x86-64's are left out (over/absent), with their proofs.
+//! What is left are its steps [`compile_crate`] and [`compile_rest`], and `quick_code` for a Mac's dev build. They come
+//! back when one compiler builds for Mac and Linux.
+
+#![targets("x86_64-linux", "aarch64-macos")]
+#![total(derives)]
+#![never_panics]
+
+mod backend;
+mod claims;
+mod copies;
+mod copy;
+mod direct;
+mod fallbacks;
+mod held;
+mod lending;
+mod linked;
+mod offers;
+mod order;
+mod part;
+mod reach;
+mod share;
+mod threads;
+mod units;
+mod verdict;
+mod walker;
+mod worker;
+
+pub use held::quick_code;
+pub use lending::shelf_of;
+pub use linked::Linked;
+pub use offers::is_of_library;
+pub use part::{Part, compile_crate, compile_rest};

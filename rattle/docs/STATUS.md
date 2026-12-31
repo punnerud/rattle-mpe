@@ -997,8 +997,12 @@ Work in this order. Add a baseline comparison for each new Quick operation.
     is about the empty `main`, it names no export, and the crate theorems keep their premises, as the original's do. Crates that
     are checked in part stay so. It was run with a store of earlier results and a development compiler, not from nothing on GitHub
     (part `verdicts` of [ci-proofs](../tools/ci-proofs/README.md#the-part-verdicts) does that, and hasn't run).
+    It has two more roots: the front end, and the front end with the prover and the driver (`cli` and `link_versions` among them).
+    The second assumes what the foreign functions of `antt` promise (`--axiom antt`), as the original's `cli/rattle` does. Neither
+    is a verdict over the compiler.
     **Not met: those of the compiler as a whole**, `cli/rattle`. Its `backend/build` needs the modules of `specializing` that give
-    an x86-64 executable and are left out here, and the front end, prover and driver crates are in no ARM64 script. The
+    an x86-64 executable and are left out here, `beside` speaks of an x86-64 process on Linux, and the theory of `asm fn` under
+    `assembled` is x86-64's. The
     original makes its verdict in its filegroup `//compiler:verdicts` (`//compiler/cli/rattle:rattle`); `rattle_verdict_test` is
     tagged manual and the original's public repository has no CI configuration, so whether its own CI runs it isn't known.
     The compiler's theorems

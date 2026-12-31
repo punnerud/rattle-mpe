@@ -1,0 +1,16 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The passes that a `Config` names. On ARM64 no build of an executable runs them from here.
+
+#[derive(Clone, Copy)]
+pub(crate) enum Pass {
+    /// Keeps the items that `main` reaches.
+    Prune,
+    /// Empties the methods that nothing selects, and drops what only they reached.
+    PruneMethods,
+    /// Replaces a load from a static that never changes with its value.
+    FoldStatics,
+    /// Empties the statics that nothing names, and drops what only they reached.
+    EmptyStatics,
+}
