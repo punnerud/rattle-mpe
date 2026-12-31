@@ -1,0 +1,29 @@
+diff --git a/rattle/tests/programs/linux/unix_address/proofs/Lib.antt b/rattle/tests/programs/linux/unix_address/proofs/Lib.antt
+new file mode 100644
+index 000000000..44f6ba380
+--- /dev/null
++++ b/rattle/tests/programs/linux/unix_address/proofs/Lib.antt
+@@ -0,0 +1,4 @@
++-- Copyright 2026 Rattle Foundation contributors
++-- SPDX-License-Identifier: Apache-2.0
++
++pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+diff --git a/rattle/tests/programs/linux/unix_address/src/main.rt b/rattle/tests/programs/linux/unix_address/src/main.rt
+index b9ead66e6..01f1b7ef0 100644
+--- a/rattle/tests/programs/linux/unix_address/src/main.rt
++++ b/rattle/tests/programs/linux/unix_address/src/main.rt
+@@ -25,11 +25,13 @@ fn main() -> io::Result<()> {
+     assert!(socket >= 0);
+     let socket = socket as u32;
+ 
+-    // The family, the path `s1`, and zeros up to the size of Linux's `sockaddr_un`.
++    // The family, the path `s1`, its zero, one byte of junk, and zeros up to 106 bytes, which is all of Darwin's
++    // `sockaddr_un` (Linux's has 110). The junk shows that the path ends at its first zero, not at its last other byte.
+     let mut address = [0u8; 106];
+     address[0] = 1;
+     address[2] = b's';
+     address[3] = b'1';
++    address[5] = b'x';
+     assert!(linux::bind(socket, Some(&address), 106) == 0);
+ 
+     let mut name = [0u8; 128];
