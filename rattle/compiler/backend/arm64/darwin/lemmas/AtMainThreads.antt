@@ -184,7 +184,8 @@ mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start_code
               ]
               | inr further ↦ elim further [
                   | inl (_, _, (_, returns, _, _)) ↦ returns.keeps_stack
-                  | inr (_, _, named) ↦ named.keeps_stack
+                  | inr (_, _, inl named) ↦ named.keeps_stack
+                  | inr (_, _, inr (_, named)) ↦ named.keeps_stack
                 ]
             ]
           ])

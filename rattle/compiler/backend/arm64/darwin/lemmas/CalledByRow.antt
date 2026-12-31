@@ -10,6 +10,8 @@
 from Arm64.State use Registers
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌, ◌*◌
 from Prim.Native.String use String
+from text.TextEquality use path_by_compare
+from Rattle.arm64_darwin.specs.Behaves use service_of_row
 from Rattle.arm64_darwin.specs.Behaves use answer_of_row, find_of_row, is_covered, may_ask_row, row_named, row_of, symbol_of_row, transfer_of_row
 from Rattle.arm64_darwin.specs.Spoken use IsSpoken
 from Rattle.arm64_darwin.specs.Lemmas.Behaving use same_list, same_list_of
@@ -42,7 +44,7 @@ from Rattle.arm64_order.specs.Lemmas.ByShape use
     fcntl_fills,
     long_at, part_of, sends_of,
     NamedCall, Gives, Shape, arguments_of_call, as_int, as_long, as_unsigned, as_length, is_failed, c_close, c_dup2, c_fchdir, c_fchmod, c_fchown, c_fcntl,
-    fills_of, c_flock, c_fsync, c_ftruncate, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_openat, c_chdir, c_fstatat, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_fstat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, parts_of, part_stored, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, int_at, kevent_name, kevent_arguments, kevent_part, kevent_fills, kevent_shape, events_shape, c_kevent, c_kqueue, c_listen, c_lseek, c_shutdown, c_socket, command_of, count_of,
+    fills_of, c_flock, c_fsync, c_ftruncate, c_getpid, c_getuid, c_sysconf, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_openat, c_chdir, c_fstatat, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_fstat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, parts_of, part_stored, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, int_at, kevent_name, kevent_arguments, kevent_part, kevent_fills, kevent_shape, events_shape, c_kevent, c_kqueue, c_listen, c_lseek, c_shutdown, c_socket, command_of, count_of,
     error_of, fcntl_arguments, fcntl_name, fcntl_shape, is_failure, kept_word, low_of, name_of, result_of, shape_of, small_shape,
     unsigned_shape, wide_shape, zero_shape
 from RattleCallTable.Linux.External.Signature use Result
@@ -383,6 +385,7 @@ shape_is c_shutdown _ = record { fits = omega; some_success = omega; some_error 
 shape_is c_kqueue _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
 shape_is c_getpid _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
 shape_is c_getuid _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
+shape_is c_sysconf _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
 shape_is c_getsockname _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
 shape_is c_getsockopt _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
 shape_is c_getpeername _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
@@ -496,6 +499,7 @@ function_of c_shutdown = 95 ∷ codes "shutdown"
 function_of c_kqueue = 95 ∷ codes "kqueue"
 function_of c_getpid = 95 ∷ codes "getpid"
 function_of c_getuid = 95 ∷ codes "getuid"
+function_of c_sysconf = 95 ∷ codes "sysconf"
 function_of c_getentropy = 95 ∷ codes "getentropy"
 function_of c_clock_gettime = 95 ∷ codes "clock_gettime"
 function_of c_pread = 95 ∷ codes "pread"
@@ -1686,6 +1690,27 @@ getuid_is s = record {
         let below : ltb error 4095 ≡ true = grind_qf only (small) in
         grind_qf only (below)
 
+abbrev pub sysconf_row : Table.Row
+sysconf_row = record {
+  name = "sysconf"; symbol = "sysconf"; fixed = none; result = Result.wide;
+  kinds = [ Kind.narrow ]; test = Table.Test.has_command 0 [ 58 ];
+}
+
+pub sysconf_is : (s : Registers) → IsRowOf c_sysconf s sysconf_row
+sysconf_is s = record {
+      named = refl;
+      function = refl;
+      transfers = λ _ _. refl;
+      allows = λ trace result memory within. go trace memory result within;
+    }
+  where
+    go : (trace : List Event) (memory : ℕ → ℕ) (result : ℤ) → InShape wide_shape result
+        → (meaning sysconf_row).allows trace record { request = request_for (asked_by c_sysconf s) (sent_from memory (asked_by c_sysconf s)); received = []; result = result } ≡ true
+    go _ _ (pos count) small =
+        let is = succeeds count (2 ^ 63) small (omega only []) in
+        grind_qf only (is.0)
+    go _ _ (negsuc _) _ = refl
+
 -- What `fcntl` asks, by its command.
 abbrev pub fcntl_asked : Registers → (command : ℕ) → Transfer
 fcntl_asked s command = record {
@@ -2684,6 +2709,7 @@ base_row c_shutdown = shutdown_row
 base_row c_kqueue = kqueue_row
 base_row c_getpid = getpid_row
 base_row c_getuid = getuid_row
+base_row c_sysconf = sysconf_row
 base_row c_getentropy = getentropy_row
 base_row c_pread = pread_row
 base_row c_pwrite = pwrite_row
@@ -2738,6 +2764,7 @@ plain_row c_shutdown _ = shutdown_row
 plain_row c_kqueue _ = kqueue_row
 plain_row c_getpid _ = getpid_row
 plain_row c_getuid _ = getuid_row
+plain_row c_sysconf _ = sysconf_row
 plain_row c_getentropy _ = getentropy_row
 plain_row c_pread _ = pread_row
 plain_row c_pwrite _ = pwrite_row
@@ -2793,6 +2820,7 @@ has_row_for c_shutdown _ = true
 has_row_for c_kqueue _ = true
 has_row_for c_getpid _ = true
 has_row_for c_getuid _ = true
+has_row_for c_sysconf _ = true
 has_row_for c_getentropy _ = true
 has_row_for c_clock_gettime _ = true
 has_row_for c_pread _ = true
@@ -2847,6 +2875,7 @@ known_of_room c_shutdown _ _ = refl
 known_of_room c_kqueue _ _ = refl
 known_of_room c_getpid _ _ = refl
 known_of_room c_getuid _ _ = refl
+known_of_room c_sysconf _ _ = refl
 known_of_room c_getentropy _ _ = refl
 known_of_room c_clock_gettime _ _ = refl
 known_of_room c_pread _ _ = refl
@@ -2903,6 +2932,7 @@ known_moved c_shutdown _ _ _ _ = refl
 known_moved c_kqueue _ _ _ _ = refl
 known_moved c_getpid _ _ _ _ = refl
 known_moved c_getuid _ _ _ _ = refl
+known_moved c_sysconf _ _ _ _ = refl
 known_moved c_getentropy _ _ _ _ = refl
 known_moved c_clock_gettime _ _ _ _ = refl
 known_moved c_pread _ _ _ _ = refl
@@ -2970,6 +3000,7 @@ plain_is c_shutdown s _ = shutdown_is s
 plain_is c_kqueue s _ = kqueue_is s
 plain_is c_getpid s _ = getpid_is s
 plain_is c_getuid s _ = getuid_is s
+plain_is c_sysconf s _ = sysconf_is s
 plain_is c_getentropy s _ = getentropy_is s
 plain_is c_pread s _ = pread_is s
 plain_is c_pwrite s _ = pwrite_is s
@@ -3152,6 +3183,7 @@ served c_shutdown _ _ _ = record { called = refl; covered = refl; finds = λ _. 
 served c_kqueue _ _ _ = record { called = refl; covered = refl; finds = λ _. refl; }
 served c_getpid _ _ _ = record { called = refl; covered = refl; finds = λ _. refl; }
 served c_getuid _ _ _ = record { called = refl; covered = refl; finds = λ _. refl; }
+served c_sysconf _ _ _ = record { called = refl; covered = refl; finds = λ _. refl; }
 served c_kevent s room _ =
     by_test (eqb (int_at s 2) 0)
       (λ events.
@@ -3400,6 +3432,7 @@ same_asked c_shutdown _ _ _ zero one _ _ _ _ = rw (zero, one) refl
 same_asked c_kqueue _ _ _ _ _ _ _ _ _ = refl
 same_asked c_getpid _ _ _ _ _ _ _ _ _ = refl
 same_asked c_getuid _ _ _ _ _ _ _ _ _ = refl
+same_asked c_sysconf _ _ _ zero _ _ _ _ _ = rw (zero) refl
 same_asked c_getentropy _ _ _ zero one _ _ _ _ = rw (zero, one) refl
 same_asked c_clock_gettime _ _ _ zero one _ _ _ _ = rw (zero, one) refl
 same_asked c_nanosleep _ _ _ zero one _ _ _ _ = rw (zero, one) refl
@@ -3442,7 +3475,7 @@ same_asked c_accept _ _ _ zero one two _ _ _ = rw (zero, one, two) refl
 -- The call whose row has this name, and `fcntl` of any other name.
 abbrev pub call_of_name : String → NamedCall
 call_of_name name =
-    cond (same_name name "renameatx_np") c_renameatx_np (cond (same_name name "renameat") c_renameat (cond (same_name name "linkat") c_linkat (cond (same_name name "symlinkat") c_symlinkat (cond (same_name name "readlinkat") c_readlinkat (cond (same_name name "openat") c_openat (cond (same_name name "mkdirat") c_mkdirat (cond (same_name name "unlinkat") c_unlinkat (cond (same_name name "fchmodat") c_fchmodat (cond (same_name name "fchownat") c_fchownat (cond (same_name name "chdir") c_chdir (cond (same_name name "fstatat") c_fstatat (cond (same_name name "poll") c_poll (cond (same_name name "getsockname") c_getsockname (cond (same_name name "getsockopt_error") c_getsockopt (cond (same_name name "getsockopt_broadcast") c_getsockopt (cond (same_name name "getsockopt_rcvtimeo") c_getsockopt (cond (same_name name "getsockopt_sndtimeo") c_getsockopt (cond (same_name name "getsockopt_nodelay") c_getsockopt (cond (same_name name "getsockopt_ip_ttl") c_getsockopt (cond (same_name name "getsockopt_ip_multicast_ttl") c_getsockopt (cond (same_name name "getsockopt_ip_multicast_loop") c_getsockopt (cond (same_name name "getsockopt_ipv6_multicast_loop") c_getsockopt (cond (same_name name "getpeername") c_getpeername (cond (same_name name "accept") c_accept (cond (same_name name "close") c_close (cond (same_name name "lseek") c_lseek (cond (same_name name "fsync") c_fsync (cond (same_name name "ftruncate") c_ftruncate (cond (same_name name "flock") c_flock (cond (same_name name "dup2") c_dup2 (cond (same_name name "fchmod") c_fchmod (cond (same_name name "fchown") c_fchown (cond (same_name name "fchdir") c_fchdir (cond (same_name name "socket") c_socket (cond (same_name name "listen") c_listen (cond (same_name name "shutdown") c_shutdown (cond (same_name name "kqueue") c_kqueue (cond (same_name name "getpid") c_getpid (cond (same_name name "getuid") c_getuid (cond (same_name name "getentropy") c_getentropy ((cond (same_name name "clock_gettime") c_clock_gettime (cond (same_name name "pread") c_pread (cond (same_name name "pwrite") c_pwrite (cond (same_name name "sendto") c_sendto (cond (same_name name "nanosleep") c_nanosleep (cond (same_name name "setsockopt_reuseaddr") c_setsockopt (cond (same_name name "setsockopt_broadcast") c_setsockopt (cond (same_name name "setsockopt_nosigpipe") c_setsockopt (cond (same_name name "setsockopt_rcvtimeo") c_setsockopt (cond (same_name name "setsockopt_sndtimeo") c_setsockopt (cond (same_name name "setsockopt_nodelay") c_setsockopt (cond (same_name name "setsockopt_ip_ttl") c_setsockopt (cond (same_name name "setsockopt_ip_multicast_ttl") c_setsockopt (cond (same_name name "setsockopt_ip_multicast_loop") c_setsockopt (cond (same_name name "setsockopt_ip_add_membership") c_setsockopt (cond (same_name name "setsockopt_ip_drop_membership") c_setsockopt (cond (same_name name "setsockopt_ipv6_v6only") c_setsockopt (cond (same_name name "setsockopt_ipv6_multicast_loop") c_setsockopt (cond (same_name name "setsockopt_ipv6_add_membership") c_setsockopt (cond (same_name name "setsockopt_ipv6_drop_membership") c_setsockopt (cond (same_name name "futimens") c_futimens (cond (same_name name "sigprocmask_block") c_sigprocmask (cond (same_name name "ioctl_tiocgeta") c_ioctl (cond (same_name name "ioctl_fionbio") c_ioctl (cond (same_name name "bind") c_bind (cond (same_name name "connect") c_connect (cond (same_name name "fstat") c_fstat (cond (same_name name "pipe") c_pipe (cond (same_name name "socketpair") c_socketpair (cond (same_name name "proc_pidpath") c_proc_pidpath (cond (same_name name "fcopyfile_data") c_fcopyfile (cond (same_name name "getattrlistbulk") c_getattrlistbulk (cond (same_name name "kevent") c_kevent (cond (same_name name "kevent_change") c_kevent c_fcntl)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+    cond (same_name name "renameatx_np") c_renameatx_np (cond (same_name name "renameat") c_renameat (cond (same_name name "linkat") c_linkat (cond (same_name name "symlinkat") c_symlinkat (cond (same_name name "readlinkat") c_readlinkat (cond (same_name name "openat") c_openat (cond (same_name name "mkdirat") c_mkdirat (cond (same_name name "unlinkat") c_unlinkat (cond (same_name name "fchmodat") c_fchmodat (cond (same_name name "fchownat") c_fchownat (cond (same_name name "chdir") c_chdir (cond (same_name name "fstatat") c_fstatat (cond (same_name name "poll") c_poll (cond (same_name name "getsockname") c_getsockname (cond (same_name name "getsockopt_error") c_getsockopt (cond (same_name name "getsockopt_broadcast") c_getsockopt (cond (same_name name "getsockopt_rcvtimeo") c_getsockopt (cond (same_name name "getsockopt_sndtimeo") c_getsockopt (cond (same_name name "getsockopt_nodelay") c_getsockopt (cond (same_name name "getsockopt_ip_ttl") c_getsockopt (cond (same_name name "getsockopt_ip_multicast_ttl") c_getsockopt (cond (same_name name "getsockopt_ip_multicast_loop") c_getsockopt (cond (same_name name "getsockopt_ipv6_multicast_loop") c_getsockopt (cond (same_name name "getpeername") c_getpeername (cond (same_name name "accept") c_accept (cond (same_name name "close") c_close (cond (same_name name "lseek") c_lseek (cond (same_name name "fsync") c_fsync (cond (same_name name "ftruncate") c_ftruncate (cond (same_name name "flock") c_flock (cond (same_name name "dup2") c_dup2 (cond (same_name name "fchmod") c_fchmod (cond (same_name name "fchown") c_fchown (cond (same_name name "fchdir") c_fchdir (cond (same_name name "socket") c_socket (cond (same_name name "listen") c_listen (cond (same_name name "shutdown") c_shutdown (cond (same_name name "kqueue") c_kqueue (cond (same_name name "getpid") c_getpid (cond (same_name name "getuid") c_getuid (cond (same_name name "sysconf") c_sysconf (cond (same_name name "getentropy") c_getentropy ((cond (same_name name "clock_gettime") c_clock_gettime (cond (same_name name "pread") c_pread (cond (same_name name "pwrite") c_pwrite (cond (same_name name "sendto") c_sendto (cond (same_name name "nanosleep") c_nanosleep (cond (same_name name "setsockopt_reuseaddr") c_setsockopt (cond (same_name name "setsockopt_broadcast") c_setsockopt (cond (same_name name "setsockopt_nosigpipe") c_setsockopt (cond (same_name name "setsockopt_rcvtimeo") c_setsockopt (cond (same_name name "setsockopt_sndtimeo") c_setsockopt (cond (same_name name "setsockopt_nodelay") c_setsockopt (cond (same_name name "setsockopt_ip_ttl") c_setsockopt (cond (same_name name "setsockopt_ip_multicast_ttl") c_setsockopt (cond (same_name name "setsockopt_ip_multicast_loop") c_setsockopt (cond (same_name name "setsockopt_ip_add_membership") c_setsockopt (cond (same_name name "setsockopt_ip_drop_membership") c_setsockopt (cond (same_name name "setsockopt_ipv6_v6only") c_setsockopt (cond (same_name name "setsockopt_ipv6_multicast_loop") c_setsockopt (cond (same_name name "setsockopt_ipv6_add_membership") c_setsockopt (cond (same_name name "setsockopt_ipv6_drop_membership") c_setsockopt (cond (same_name name "futimens") c_futimens (cond (same_name name "sigprocmask_block") c_sigprocmask (cond (same_name name "ioctl_tiocgeta") c_ioctl (cond (same_name name "ioctl_fionbio") c_ioctl (cond (same_name name "bind") c_bind (cond (same_name name "connect") c_connect (cond (same_name name "fstat") c_fstat (cond (same_name name "pipe") c_pipe (cond (same_name name "socketpair") c_socketpair (cond (same_name name "proc_pidpath") c_proc_pidpath (cond (same_name name "fcopyfile_data") c_fcopyfile (cond (same_name name "getattrlistbulk") c_getattrlistbulk (cond (same_name name "kevent") c_kevent (cond (same_name name "kevent_change") c_kevent c_fcntl))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
 fcntl_decoded : (command : ℕ) → (call_of_name (fcntl_name command) ≡ c_fcntl) × (same_name (fcntl_name command) "report" ≡ false)
 fcntl_decoded command =
@@ -3508,6 +3541,7 @@ decoded c_shutdown _ = refl
 decoded c_kqueue _ = refl
 decoded c_getpid _ = refl
 decoded c_getuid _ = refl
+decoded c_sysconf _ = refl
 decoded c_getentropy _ = refl
 decoded c_clock_gettime _ = refl
 decoded c_pread _ = refl
@@ -3562,6 +3596,7 @@ not_report c_shutdown _ = refl
 not_report c_kqueue _ = refl
 not_report c_getpid _ = refl
 not_report c_getuid _ = refl
+not_report c_sysconf _ = refl
 not_report c_getentropy _ = refl
 not_report c_clock_gettime _ = refl
 not_report c_pread _ = refl
@@ -3617,7 +3652,7 @@ served_names find other bytes one two same first second =
 
 abbrev pub is_named : Name → Bool
 is_named name =
-    same_list (function_of c_renameatx_np) name || (same_list (function_of c_renameat) name || (same_list (function_of c_linkat) name || (same_list (function_of c_symlinkat) name || (same_list (function_of c_readlinkat) name || (same_list (function_of c_mkdirat) name || (same_list (function_of c_unlinkat) name || (same_list (function_of c_fchmodat) name || (same_list (function_of c_fchownat) name || (same_list (function_of c_chdir) name || (same_list (function_of c_fstatat) name || (same_list (function_of c_openat) name || (same_list (function_of c_poll) name || (same_list (function_of c_getsockname) name || (same_list (function_of c_getpeername) name || (same_list (function_of c_accept) name || (same_list (function_of c_getsockopt) name || (same_list (function_of c_close) name || (same_list (function_of c_lseek) name || (same_list (function_of c_fsync) name || (same_list (function_of c_ftruncate) name || (same_list (function_of c_flock) name || (same_list (function_of c_dup2) name || (same_list (function_of c_fchmod) name || (same_list (function_of c_fchown) name || (same_list (function_of c_fchdir) name || (same_list (function_of c_socket) name || (same_list (function_of c_listen) name || (same_list (function_of c_shutdown) name || (same_list (function_of c_kqueue) name || (same_list (function_of c_getpid) name || (same_list (function_of c_getuid) name || ((same_list (function_of c_getentropy) name || same_list (function_of c_clock_gettime) name || same_list (function_of c_pread) name || same_list (function_of c_pwrite) name || (same_list (function_of c_sendto) name) || (same_list (function_of c_nanosleep) name) || (same_list (function_of c_fcntl) name) || (same_list (function_of c_setsockopt) name) || (same_list (function_of c_futimens) name) || (same_list (function_of c_sigprocmask) name) || (same_list (function_of c_ioctl) name) || (same_list (function_of c_bind) name) || (same_list (function_of c_connect) name) || (same_list (function_of c_fstat) name) || (same_list (function_of c_pipe) name) || (same_list (function_of c_socketpair) name) || (same_list (function_of c_proc_pidpath) name) || (same_list (function_of c_fcopyfile) name) || (same_list (function_of c_getattrlistbulk) name) || (same_list (function_of c_kevent) name) || (false))))))))))))))))))))))))))))))))))
+    same_list (function_of c_renameatx_np) name || (same_list (function_of c_renameat) name || (same_list (function_of c_linkat) name || (same_list (function_of c_symlinkat) name || (same_list (function_of c_readlinkat) name || (same_list (function_of c_mkdirat) name || (same_list (function_of c_unlinkat) name || (same_list (function_of c_fchmodat) name || (same_list (function_of c_fchownat) name || (same_list (function_of c_chdir) name || (same_list (function_of c_fstatat) name || (same_list (function_of c_openat) name || (same_list (function_of c_poll) name || (same_list (function_of c_getsockname) name || (same_list (function_of c_getpeername) name || (same_list (function_of c_accept) name || (same_list (function_of c_getsockopt) name || (same_list (function_of c_close) name || (same_list (function_of c_lseek) name || (same_list (function_of c_fsync) name || (same_list (function_of c_ftruncate) name || (same_list (function_of c_flock) name || (same_list (function_of c_dup2) name || (same_list (function_of c_fchmod) name || (same_list (function_of c_fchown) name || (same_list (function_of c_fchdir) name || (same_list (function_of c_socket) name || (same_list (function_of c_listen) name || (same_list (function_of c_shutdown) name || (same_list (function_of c_kqueue) name || (same_list (function_of c_getpid) name || (same_list (function_of c_getuid) name || (same_list (function_of c_sysconf) name || ((same_list (function_of c_getentropy) name || same_list (function_of c_clock_gettime) name || same_list (function_of c_pread) name || same_list (function_of c_pwrite) name || (same_list (function_of c_sendto) name) || (same_list (function_of c_nanosleep) name) || (same_list (function_of c_fcntl) name) || (same_list (function_of c_setsockopt) name) || (same_list (function_of c_futimens) name) || (same_list (function_of c_sigprocmask) name) || (same_list (function_of c_ioctl) name) || (same_list (function_of c_bind) name) || (same_list (function_of c_connect) name) || (same_list (function_of c_fstat) name) || (same_list (function_of c_pipe) name) || (same_list (function_of c_socketpair) name) || (same_list (function_of c_proc_pidpath) name) || (same_list (function_of c_fcopyfile) name) || (same_list (function_of c_getattrlistbulk) name) || (same_list (function_of c_kevent) name) || (false)))))))))))))))))))))))))))))))))))
 
 pub named_is : (c : NamedCall) → is_named (function_of c) ≡ true
 named_is c_close = refl
@@ -3653,6 +3688,7 @@ named_is c_shutdown = refl
 named_is c_kqueue = refl
 named_is c_getpid = refl
 named_is c_getuid = refl
+named_is c_sysconf = refl
 named_is c_getentropy = refl
 named_is c_clock_gettime = refl
 named_is c_pread = refl
@@ -3750,6 +3786,7 @@ table_answers c_shutdown = refl
 table_answers c_kqueue = refl
 table_answers c_getpid = refl
 table_answers c_getuid = refl
+table_answers c_sysconf = refl
 table_answers c_getentropy = refl
 table_answers c_clock_gettime = refl
 table_answers c_pread = refl
@@ -3793,6 +3830,26 @@ named_is_name name (first ∷ rest) row found = by (named_is_name name rest row)
         let it : first ≡ row = some-injective _ _ (sym (ap (λ b. cond b (some first) (row_named name rest)) is) ∙ found) in
         subst (λ (r : Table.Row). same_name r.name name ≡ true) it is
     by later false isnt = later (sym (ap (λ b. cond b (some first) (row_named name rest)) isnt) ∙ found)
+
+-- **The start's question is none that a row asks**: the one row at `sysconf`'s function asks for 58 alone.
+pub counted_asks_nothing : (name : String) (row : Table.Row) → row_named name every_row ≡ some row
+    → row ∈ every_row → symbol_of_row row ≡ function_of c_sysconf
+    → (word : ℕ → ℕ) → word 0 % 2 ^ 32 ≡ 200 → service_of_row row word ≡ none
+unfolding all
+counted_asks_nothing name row has member same word asked =
+    let test : Table.Row → Bool =
+      λ r. not (same_list (symbol_of_row r) (function_of c_sysconf)) || same_name r.name "sysconf" in
+    let each : all every_row test ≡ true = refl in
+    let holds : test row ≡ true = one_row test row every_row each member in
+    let is : same_list (symbol_of_row row) (function_of c_sysconf) ≡ true = same_list_of _ _ same in
+    let named : same_name row.name "sysconf" ≡ true =
+      sym (ap (λ (b : Bool). not b || same_name row.name "sysconf") is) ∙ holds in
+    let asked_name : same_name row.name name ≡ true = named_is_name name every_row row has in
+    let its : name ≡ "sysconf" =
+      sym (path_by_compare row.name name (grind_qf only asked_name)) ∙ path_by_compare row.name "sysconf" (grind_qf only named) in
+    let it : sysconf_row ≡ row =
+      some-injective _ _ (sym (ap (λ (n : String). row_named n every_row) its) ∙ has) in
+    subst (λ (r : Table.Row). service_of_row r word ≡ none) it (rw (asked) refl)
 
 pub named_among : (name : String) (rows : List Table.Row) (row : Table.Row) → row_named name rows ≡ some row → row ∈ rows
 named_among _ [] _ found = absurd (cc only found)
@@ -3874,6 +3931,7 @@ by_bytes_or c_shutdown = inr refl
 by_bytes_or c_kqueue = inr refl
 by_bytes_or c_getpid = inr refl
 by_bytes_or c_getuid = inr refl
+by_bytes_or c_sysconf = inr refl
 by_bytes_or c_getentropy = inr refl
 by_bytes_or c_clock_gettime = inr refl
 by_bytes_or c_pread = inr refl
@@ -4245,6 +4303,7 @@ path_as _ c_shutdown never _ = absurd (false≢true never)
 path_as _ c_kqueue never _ = absurd (false≢true never)
 path_as _ c_getpid never _ = absurd (false≢true never)
 path_as _ c_getuid never _ = absurd (false≢true never)
+path_as _ c_sysconf never _ = absurd (false≢true never)
 path_as _ c_getentropy never _ = absurd (false≢true never)
 path_as _ c_clock_gettime never _ = absurd (false≢true never)
 path_as _ c_pread never _ = absurd (false≢true never)

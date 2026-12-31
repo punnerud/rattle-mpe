@@ -8,6 +8,9 @@
 -- show nothing: `gave_at` of `Silent.antt` is given the stubs of theirs (`at_stubs`), not libSystem's own addresses, where the stubs jump.
 -- So no call that the words answer is answered where libSystem has the function.
 
+from RattleThreads.Kernel use yields
+from Rattle.arm64_darwin.specs.System use argument
+from Rattle.arm64_darwin.specs.StartCalls use count_symbol
 from Rattle.arm64_darwin.specs.Chip use Quiet
 from Rattle.arm64_darwin.specs.Reporting use IsReporting
 from Rattle.arm64_darwin.specs.Behaves use Behaves
@@ -16,7 +19,7 @@ from Rattle.arm64_darwin.specs.Lemmas.Chosen use called_word, first_is_for, late
 from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use function_of
 from Rattle.arm64_darwin.specs.Lemmas.Behaving use same_list, same_list_of
 from Rattle.arm64_order.specs.Lemmas.ByShape use
-    NamedCall, c_getsockname, c_getsockopt, c_poll, c_openat, c_chdir, c_fstatat, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect
+    NamedCall, c_getsockname, c_getsockopt, c_poll, c_openat, c_chdir, c_fstatat, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_sysconf, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect
 from Rattle.arm64_darwin.specs.Lemmas.NamedMade use stubs_are_in
 from Rattle.arm64_darwin.specs.Lemmas.Linked use no_byte_outside
 from Rattle.arm64_darwin.specs.Lemmas.FromFile use IsInProcess
@@ -220,6 +223,7 @@ call_starts_none c_shutdown = refl
 call_starts_none c_kqueue = refl
 call_starts_none c_getpid = refl
 call_starts_none c_getuid = refl
+call_starts_none c_sysconf = refl
 call_starts_none c_getentropy = refl
 call_starts_none c_clock_gettime = refl
 call_starts_none c_pread = refl
@@ -448,6 +452,7 @@ call_text c_shutdown = codes "shutdown"
 call_text c_kqueue = codes "kqueue"
 call_text c_getpid = codes "getpid"
 call_text c_getuid = codes "getuid"
+call_text c_sysconf = codes "sysconf"
 call_text c_getentropy = codes "getentropy"
 call_text c_clock_gettime = codes "clock_gettime"
 call_text c_pread = codes "pread"
@@ -488,7 +493,7 @@ call_text c_accept = codes "accept"
 -- **The calls that have a stand-in**, and so a word at their stub. A new call is one more name here.
 abbrev pub calls_followed : List NamedCall
 calls_followed = [ c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket,
-  c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite,
+  c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_sysconf, c_getentropy, c_clock_gettime, c_pread, c_pwrite,
   c_sendto, c_nanosleep,
   c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect,
   c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_getsockname, c_getsockopt, c_getpeername, c_accept, c_getsockopt, c_poll, c_openat, c_mkdirat, c_unlinkat,
@@ -546,6 +551,7 @@ suits c_shutdown = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, 
 suits c_kqueue = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
 suits c_getpid = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
 suits c_getuid = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+suits c_sysconf = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
 suits c_getentropy = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
 suits c_clock_gettime = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
 suits c_pread = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
@@ -600,6 +606,7 @@ function_is c_shutdown = refl
 function_is c_kqueue = refl
 function_is c_getpid = refl
 function_is c_getuid = refl
+function_is c_sysconf = refl
 function_is c_getentropy = refl
 function_is c_clock_gettime = refl
 function_is c_pread = refl
@@ -783,6 +790,7 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
   call_name c_kqueue = named 54 (codes "kqueue") (omega only []) refl
   call_name c_getpid = named 72 (codes "getpid") (omega only []) refl
   call_name c_getuid = named 73 (codes "getuid") (omega only []) refl
+  call_name c_sysconf = named 19 (codes "sysconf") (omega only []) refl
   call_name c_getentropy = named 69 (codes "getentropy") (omega only []) refl
   call_name c_clock_gettime = named 70 (codes "clock_gettime") (omega only []) refl
   call_name c_pread = named 22 (codes "pread") (omega only []) refl
@@ -1336,6 +1344,8 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
       (threads : HasThreads {quiet = quiet} abi host.kernel address_of may_call)
       (reporting : IsReporting abi host.kernel address_of may_call)
       (behaves : Behaves covered_called abi host.kernel address_of may_call)
+      (counts : (registers : Registers) → registers.pc ≡ address_of count_symbol → may_call count_symbol registers.sp ≡ true
+        → argument registers 0 % 2 ^ 32 ≡ 200 → host.kernel.service_at registers ≡ some yields)
       (origin : Process (processor_of (wider (silent_steps quiet)) abi))
       (same_code : host.image.code ≡ (image_of mapped space symbol_for).code)
       (same_bytes : (address : ℕ) → (in_range (image_of mapped space symbol_for).code address
@@ -1522,7 +1532,7 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
           (AtMap address_of may_call host.image quiet) origin
     linked_calls_reach first before path strict_is_sound low =
         calls_reach address_of may_call quiet abi host darwin threads origin words mapping_from maps_from closes_from unmaps_from
-          creates_from writes_from reads_from reporting reports_from behaves quiets_from quiet_facts calls_from others_from first before path
+          creates_from writes_from reads_from reporting reports_from behaves counts quiets_from quiet_facts calls_from others_from first before path
           strict_is_sound low
 
 -- ## The stubs, the table and the end of the image, from how the program was linked
@@ -1623,6 +1633,8 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
       (threads : HasThreads {quiet = quiet} abi host.kernel process.address_of may_call)
       (reporting : IsReporting abi host.kernel process.address_of may_call)
       (behaves : Behaves covered_called abi host.kernel process.address_of may_call)
+      (counts : (registers : Registers) → registers.pc ≡ process.address_of count_symbol → may_call count_symbol registers.sp ≡ true
+        → argument registers 0 % 2 ^ 32 ≡ 200 → host.kernel.service_at registers ≡ some yields)
       (origin : Process (processor_of (wider (silent_steps quiet)) abi))
       (same_code : host.image.code ≡ (image_of mapped space symbol_for).code)
       (same_bytes : (address : ℕ) → (in_range (image_of mapped space symbol_for).code address
@@ -1644,9 +1656,9 @@ mod _ (mapped : Mapped) (space : Space) (symbol_for : Routine → Option Symbol)
       → (low : IsBounded host origin)
       → CallsReach (silent_steps quiet) abi host (built_words quiet) (AtStart process.address_of may_call host.image quiet)
         (AtMap process.address_of may_call host.image quiet) origin
-  built_calls_reach may_call is_near is_address quiet abi host darwin threads reporting behaves origin same_code same_bytes code_is_fixed
+  built_calls_reach may_call is_near is_address quiet abi host darwin threads reporting behaves counts origin same_code same_bytes code_is_fixed
       constants_are_fixed holds imports quiet_is quiet_facts first before path strict_is_sound low =
       linked_calls_reach mapped space symbol_for rest built_has_stubs built_is_low process.address_of may_call is_near is_address
         (table_is_constant mapped constants) (table_is_bound mapped rest there end_same ram_same) has_room quiet abi host darwin
-        threads reporting behaves origin same_code same_bytes code_is_fixed constants_are_fixed holds imports quiet_is quiet_facts first before path
+        threads reporting behaves counts origin same_code same_bytes code_is_fixed constants_are_fixed holds imports quiet_is quiet_facts first before path
         strict_is_sound low

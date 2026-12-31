@@ -20,6 +20,9 @@ from RattleThreads.Machine use Task
 from Rattle.arm64_theorems.specs.Lemmas.Scanning use length_is_path, path_length, same_length
 from RattleLanguage.Bytes use Range
 from Rattle.arm64_order.specs.Lemmas.Calls use scans_path
+from Rattle.arm64_order.specs.Lemmas.ByShape use asks_start
+from Rattle.arm64_order.specs.Lemmas.ByShape use c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_getsockname, c_getpeername, c_accept, c_getsockopt, c_poll, c_openat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_chdir, c_fstatat, c_readlinkat, c_renameatx_np, c_renameat, c_linkat, c_symlinkat, c_sysconf
+from Rattle.arm64_darwin.specs.StartCalls use count_symbol
 from Rattle.arm64_darwin.specs.Behaves use Behaves, find_of_row, may_ask_row, symbol_of_row
 from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use asked_at, asked_by, asked_same, function_of, has_room, known_of_room, plain_is, plain_row, same_asked, found_as, only_if_some
 from Rattle.arm64_darwin.specs.Lemmas.NamedCovered use covered_called
@@ -452,6 +455,62 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
   second_count false _ _ _ _ _ = refl
   second_count true here _ _ rest same = ap (λ (size : ℕ). cond (true && here) size rest) (same refl)
 
+  -- Which question a call asks is in X0, which the way to the function leaves.
+  asks_same : (c : NamedCall) (asker s : Registers) → asker.x 0 ≡ s.x 0 → asks_start c asker ≡ asks_start c s
+  asks_same c_close _ _ _ = refl
+  asks_same c_lseek _ _ _ = refl
+  asks_same c_fsync _ _ _ = refl
+  asks_same c_ftruncate _ _ _ = refl
+  asks_same c_flock _ _ _ = refl
+  asks_same c_dup2 _ _ _ = refl
+  asks_same c_fchmod _ _ _ = refl
+  asks_same c_fchown _ _ _ = refl
+  asks_same c_fchdir _ _ _ = refl
+  asks_same c_fcntl _ _ _ = refl
+  asks_same c_socket _ _ _ = refl
+  asks_same c_listen _ _ _ = refl
+  asks_same c_shutdown _ _ _ = refl
+  asks_same c_kqueue _ _ _ = refl
+  asks_same c_getpid _ _ _ = refl
+  asks_same c_getuid _ _ _ = refl
+  asks_same c_getentropy _ _ _ = refl
+  asks_same c_clock_gettime _ _ _ = refl
+  asks_same c_pread _ _ _ = refl
+  asks_same c_pwrite _ _ _ = refl
+  asks_same c_sendto _ _ _ = refl
+  asks_same c_nanosleep _ _ _ = refl
+  asks_same c_setsockopt _ _ _ = refl
+  asks_same c_futimens _ _ _ = refl
+  asks_same c_sigprocmask _ _ _ = refl
+  asks_same c_ioctl _ _ _ = refl
+  asks_same c_bind _ _ _ = refl
+  asks_same c_connect _ _ _ = refl
+  asks_same c_fstat _ _ _ = refl
+  asks_same c_pipe _ _ _ = refl
+  asks_same c_socketpair _ _ _ = refl
+  asks_same c_proc_pidpath _ _ _ = refl
+  asks_same c_fcopyfile _ _ _ = refl
+  asks_same c_getattrlistbulk _ _ _ = refl
+  asks_same c_kevent _ _ _ = refl
+  asks_same c_getsockname _ _ _ = refl
+  asks_same c_getpeername _ _ _ = refl
+  asks_same c_accept _ _ _ = refl
+  asks_same c_getsockopt _ _ _ = refl
+  asks_same c_poll _ _ _ = refl
+  asks_same c_openat _ _ _ = refl
+  asks_same c_mkdirat _ _ _ = refl
+  asks_same c_unlinkat _ _ _ = refl
+  asks_same c_fchmodat _ _ _ = refl
+  asks_same c_fchownat _ _ _ = refl
+  asks_same c_chdir _ _ _ = refl
+  asks_same c_fstatat _ _ _ = refl
+  asks_same c_readlinkat _ _ _ = refl
+  asks_same c_renameatx_np _ _ _ = refl
+  asks_same c_renameat _ _ _ = refl
+  asks_same c_linkat _ _ _ = refl
+  asks_same c_symlinkat _ _ _ = refl
+  asks_same c_sysconf _ _ same = ap (λ (n : ℕ). eqb (n % 2 ^ 64 % 2 ^ 32) 200) same
+
   pub reaches_call : Behaves covered_called abi host.kernel address_of may_call → (c : NamedCall)
       → (now : Now) (t : ThreadId) (s : Registers)
       (there : AtFunction (silent_steps quiet) abi host origin unasked now t s (address_of (function_of c)))
@@ -625,7 +684,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
           find = find;
           is_found = subst (λ (it : Transfer). IsFound find (seen_by now.memory t) it) same is_found_there;
           reached = reaches_at (silent_steps quiet) abi host origin unasked (AtMap address_of may_call host.image quiet) now t s
-            (finds_transfer find) there serves (inr (inr (c, there.is_there, right.1.1, refl)));
+            (finds_transfer find) there serves (inr (inr (c, there.is_there, inl (right.1.1, refl))));
           passes = passes_on (silent_steps quiet) abi host origin unasked there.as_before;
         }
 
@@ -817,6 +876,9 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
       (reporting : IsReporting abi host.kernel address_of may_call)
       (reports_from : (a : ℕ) → word_at a ≡ to_report → ImportStub (silent_steps quiet) abi host origin unasked a (address_of report_symbol))
       (behaves : Behaves covered_called abi host.kernel address_of may_call)
+      -- The start's question (`IsStarted.serves_count`).
+      (counts : (registers : Registers) → registers.pc ≡ address_of count_symbol → may_call count_symbol registers.sp ≡ true
+        → argument registers 0 % 2 ^ 32 ≡ 200 → host.kernel.service_at registers ≡ some yields)
       -- Where the word of a function that shows nothing stands, the function's stub is, and it leads to that function.
       (quiets_from : (a : ℕ) → is_silent (word_at a) ≡ true
         → (which : Silent) × (ImportStub (silent_steps quiet) abi host origin unasked a (place_of quiet which)
@@ -840,7 +902,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
         (low : IsBounded host origin)
         → CallsReach (silent_steps quiet) abi host word_at Here (AtMap address_of may_call host.image quiet) origin
     calls_reach word_at mapping_from maps_from closes_from unmaps_from creates_from writes_from reads_from reporting reports_from behaves
-        quiets_from quiet_facts calls_from others_from first
+        counts quiets_from quiet_facts calls_from others_from first
         before path strict_is_sound low now from_origin landed bytes kept t s is_at =
         let asked : (destination : ℕ) (there : AtFunction (silent_steps quiet) abi host origin unasked now t s destination)
             → IsAsked address_of may_call there.asker =
@@ -898,7 +960,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
               same = silently_same (silent_steps quiet) abi host origin unasked (word_at s.pc - silent_base)
                 (given_same (silent_steps quiet) abi host origin unasked which _ gives there.as_before) there.as_before;
             },
-          λ c is.
+          (λ c is unasked.
             let found = calls_from c s.pc is in
             let there = goes (address_of (function_of c)) found in
             reaches_call behaves c now t s there landed first
@@ -907,5 +969,24 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
               (never_wrongly address_of may_call (silent_steps quiet) abi host first strict_is_sound there.next
                 (goes_twice host (before, path) (goes_twice host from_origin there.moved.goes)) there.moved.is_landed.goes_on t
                 there.asker there.moved.here)
-              strict_is_sound ((asked _ there).at_named c there.is_there)
-              (low there.next (goes_twice host from_origin there.moved.goes)))
+              strict_is_sound
+              ((asked _ there).at_named c there.is_there
+                (asks_same c there.asker s
+                  (there.as_before.others 0 (λ is. absurd (omega only is)) (λ is. absurd (omega only is))) ∙ unasked))
+              (low there.next (goes_twice host from_origin there.moved.goes)),
+          λ is asks.
+            let there = goes (address_of (function_of c_sysconf)) (calls_from c_sysconf s.pc is) in
+            let asker = there.asker in
+            let asked_there : asks_start c_sysconf asker ≡ true =
+              asks_same c_sysconf asker s
+                (there.as_before.others 0 (λ is. absurd (omega only is)) (λ is. absurd (omega only is))) ∙ asks in
+            record {
+              next = there.next;
+              asker = asker;
+              moved = there.moved;
+              service = yields;
+              asks_it = counts asker there.is_there ((asked _ there).at_count there.is_there) (grind_qf only (asked_there));
+              only_returns = may_yield;
+              is_there = inr (inr (c_sysconf, there.is_there, inr (asked_there, refl)));
+              keeps_callers = keeps (silent_steps quiet) abi host origin unasked there.as_before;
+            }))

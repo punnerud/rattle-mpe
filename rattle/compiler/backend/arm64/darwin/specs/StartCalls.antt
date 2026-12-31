@@ -90,7 +90,7 @@ pub record IsStarted {quiet : Quiet} (abi : Running.Abi (darwin_chip quiet))
   -- The other two that come back do so as C's convention says, with anything in X0. `signal` isn't among them.
   pub comes_back : (before after : Registers) (symbol : Name) (service : Service) (result : ℤ)
       → ((symbol ≡ limits_symbol) × (argument before 0 % 2 ^ 32 ≡ 3))
-        ⊎ ((symbol ≡ count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200))
+        ⊎ ((symbol ≡ count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200) × (may_call count_symbol before.sp ≡ true))
       → before.pc ≡ address_of symbol
       → kernel.service_at before ≡ some service
       → kernel.Resumes before result after

@@ -436,7 +436,7 @@ mod _ {quiet : Quiet} {abi : Running.Abi (darwin_chip quiet)}
   -- The start's two questions are not the report's.
   asks_nothing : (before : Registers) (symbol : Name)
       → ((symbol ≡ limits_symbol) × (argument before 0 % 2 ^ 32 ≡ 3))
-        ⊎ ((symbol ≡ count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200))
+        ⊎ ((symbol ≡ count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200) × (may_call count_symbol before.sp ≡ true))
       → before.pc ≡ address_of symbol
       → asks_report address_of before ≡ false
   asks_nothing before symbol which at = by (asks_report address_of before) refl

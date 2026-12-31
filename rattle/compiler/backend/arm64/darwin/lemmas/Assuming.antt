@@ -9,6 +9,10 @@
 from Arm64.Decode use Instr, decode
 from Arm64.State use Registers
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_order.specs.Lemmas.ByShape use asks_start, c_sysconf
+from Rattle.arm64_theorems.specs.Lemmas.InProcess use start_is
+from Rattle.arm64_darwin.specs.Behaves use service_of_row
+from Rattle.arm64_darwin.specs.Lemmas.CalledByRow use counted_asks_nothing
 from Rattle.arm64_darwin.specs.Lemmas.Moving use not_run_unmoved
 from Rattle.arm64_darwin.specs.Lemmas.Replying use IsBounded, HasMoveRows, may_read, may_write, others_bounded, transfer_bounded
 from Rattle.arm64_darwin.specs.Lemmas.Answers use closes_may_answer, mapping_may_answer, may_answer, others_may_answer
@@ -249,7 +253,8 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (giv
       | inr (inl (inr (inr (inr (inl (_, mapped)))))) ↦ mapped.keeps_stack
       | inr (inl (inr (inr (inr (inr (_, _, returns)))))) ↦ returns.keeps_stack
       | inr (inr (inl (_, _, (_, returns, _, _)))) ↦ returns.keeps_stack
-      | inr (inr (inr (_, _, returns))) ↦ returns.keeps_stack
+      | inr (inr (inr (_, _, inl returns))) ↦ returns.keeps_stack
+      | inr (inr (inr (_, _, inr (_, returns)))) ↦ returns.keeps_stack
     ];
     new_stack_has_room = λ parent child forks. elim forks [
       | inl own ↦ darwin.new_stack_has_room parent child own
@@ -349,7 +354,18 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (giv
         | inl own ↦ it.resumes name row is_called has before after result covered is_at service asks own
         | inr (inl added) ↦ absurd (row_unmoved name row is_called has before after result covered is_at added)
         | inr (inr (inl (_, (at, _), _))) ↦ absurd (rows_unreported name row is_called has (sym is_at ∙ at))
-        | inr (inr (inr (c, at, returns))) ↦
+        | inr (inr (inr (c, at, inr (asked, _)))) ↦
+            let member = named_among name every_row row has in
+            let same : symbol_of_row row ≡ function_of c =
+              alone c (symbol_of_row row) (IsSpoken.of_row row member) (sym is_at ∙ at) in
+            let counted : c ≡ c_sysconf = start_is c before asked in
+            let number : argument before 0 % 2 ^ 32 ≡ 200 =
+              let is : asks_start c_sysconf before ≡ true = sym (ap (λ (x : NamedCall). asks_start x before) counted) ∙ asked in
+              grind_qf only (is) in
+            let nothing : service_of_row row (argument before) ≡ none =
+              counted_asks_nothing name row has member (same ∙ ap function_of counted) (argument before) number in
+            absurd (none-ne-some _ (sym nothing ∙ asks))
+        | inr (inr (inr (c, at, inl returns))) ↦
             let member = named_among name every_row row has in
             let same : symbol_of_row row ≡ function_of c =
               alone c (symbol_of_row row) (IsSpoken.of_row row member) (sym is_at ∙ at) in

@@ -268,7 +268,7 @@ mod _ (abi : Running.Abi example_chip) (image : Image) (outside : AreOutside exa
 
   found_at : (before : Registers) (symbol : Name) (service : Service)
       → ((symbol ≡ limits_symbol) × (argument before 0 % 2 ^ 32 ≡ 3))
-        ⊎ ((symbol ≡ count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200))
+        ⊎ ((symbol ≡ count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200) × (on_stack example_stack count_symbol before.sp ≡ true))
       → before.pc ≡ example_address symbol
       → started_kernel.service_at before ≡ some service
       → start_serves before ≡ some service

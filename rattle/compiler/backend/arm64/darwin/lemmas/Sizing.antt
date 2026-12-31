@@ -613,7 +613,7 @@ mod _ (quiet : Quiet) (moves_sp : (address from to : ℕ) → Bool)
             → host.kernel.service_at before ≡ some yields)
         → ((before after : Registers) (result : ℤ) (service : Service)
             → ((before.pc ≡ limits) × (argument before 0 % 2 ^ 32 ≡ 3))
-              ⊎ ((before.pc ≡ counts) × (argument before 0 % 2 ^ 32 ≡ 200))
+              ⊎ ((before.pc ≡ counts) × (argument before 0 % 2 ^ 32 ≡ 200) × (before.sp ≡ sp0 - 128))
             → host.kernel.service_at before ≡ some service
             → host.kernel.Resumes before result after
             → (after.pc ≡ before.x 30 % 2 ^ 64) × (after.sp ≡ before.sp)
@@ -756,7 +756,7 @@ mod _ (quiet : Quiet) (moves_sp : (address from to : ℕ) → Bool)
                           λ answer last step_way again resumed_again _ _.
                             let still_so = yields_keeps quiet moves_sp abi host step_way in
                             let arrived = back counted.registers again answer yields
-                              (inr (at_count.at, ap (λ (n : ℕ). n % 2 ^ 32) at_count.has.1.0))
+                              (inr (at_count.at, ap (λ (n : ℕ). n % 2 ^ 32) at_count.has.1.0, at_count.has_sp))
                               (serves_counts counted.registers at_count.at at_count.has_sp
                                 (ap (λ (n : ℕ). n % 2 ^ 32) at_count.has.1.0))
                               resumed_again in

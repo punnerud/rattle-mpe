@@ -897,7 +897,7 @@ mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start : Co
       -- What a call of `getrlimit` or of `sysconf` keeps.
       sizes_came_back : (before after : Registers) (result : ℤ) (service : Service)
           → ((before.pc ≡ process.address_of limits_symbol) × (argument before 0 % 2 ^ 32 ≡ 3))
-              ⊎ ((before.pc ≡ process.address_of count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200))
+              ⊎ ((before.pc ≡ process.address_of count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200) × (before.sp ≡ process.registers.sp - 128))
           → host.kernel.service_at before ≡ some service
           → host.kernel.Resumes before result after
           → Returns service before result after
@@ -915,7 +915,7 @@ mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start : Co
         where
           came : (before after : Registers) (result : ℤ) (service : Service)
               → ((before.pc ≡ process.address_of limits_symbol) × (argument before 0 % 2 ^ 32 ≡ 3))
-                  ⊎ ((before.pc ≡ process.address_of count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200))
+                  ⊎ ((before.pc ≡ process.address_of count_symbol) × (argument before 0 % 2 ^ 32 ≡ 200) × (before.sp ≡ process.registers.sp - 128))
               → kernel.service_at before ≡ some service
               → kernel.Resumes before result after
               → Returns service before result after
@@ -923,7 +923,7 @@ mod _ (quiet : Quiet) (main : Symbol) (linked : Linked) (base : ℕ) (start : Co
               is_started.comes_back before after limits_symbol service result (inl (refl, at.1)) at.0 served
                 resumed
           came before after result service (inr at) served resumed =
-              is_started.comes_back before after count_symbol service result (inr (refl, at.1)) at.0 served
+              is_started.comes_back before after count_symbol service result (inr (refl, at.1, rw at.2 may_start.3)) at.0 served
                 resumed
 
       mod _ where

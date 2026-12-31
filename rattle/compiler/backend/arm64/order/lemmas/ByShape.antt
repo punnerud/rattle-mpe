@@ -55,7 +55,14 @@ long_at s number = s.x number % 2 ^ 64
 
 pub data NamedCall : Type 0 where
   c_close c_lseek c_fsync c_ftruncate c_flock c_dup2 c_fchmod c_fchown c_fchdir c_fcntl c_socket c_listen c_shutdown
-    c_kqueue c_getpid c_getuid c_getentropy c_clock_gettime c_pread c_pwrite c_sendto c_nanosleep c_setsockopt c_futimens c_sigprocmask c_ioctl c_bind c_connect c_fstat c_pipe c_socketpair c_proc_pidpath c_fcopyfile c_getattrlistbulk c_kevent c_getsockname c_getpeername c_accept c_getsockopt c_poll c_openat c_mkdirat c_unlinkat c_fchmodat c_fchownat c_chdir c_fstatat c_readlinkat c_renameatx_np c_renameat c_linkat c_symlinkat : NamedCall
+    c_kqueue c_getpid c_getuid c_getentropy c_clock_gettime c_pread c_pwrite c_sendto c_nanosleep c_setsockopt c_futimens c_sigprocmask c_ioctl c_bind c_connect c_fstat c_pipe c_socketpair c_proc_pidpath c_fcopyfile c_getattrlistbulk c_kevent c_getsockname c_getpeername c_accept c_getsockopt c_poll c_openat c_mkdirat c_unlinkat c_fchmodat c_fchownat c_chdir c_fstatat c_readlinkat c_renameatx_np c_renameat c_linkat c_symlinkat c_sysconf : NamedCall
+
+-- **`sysconf` is asked two questions at one function**, told apart by the `int` in X0: the start's, the number of pages of
+-- memory (200), and a program's, the number of processors (58). At 200 the word is as a call that only returns
+-- (`call_of_others`): it keeps the thread's error and the trace says nothing of it. At any other number it's the row's.
+abbrev pub asks_start : NamedCall → Registers → Bool
+asks_start c_sysconf s = eqb (s.x 0 % 2 ^ 64 % 2 ^ 32) 200
+asks_start _ _ = false
 
 -- `fcntl`'s command, as the row's test sees it.
 abbrev pub command_of : Registers → ℕ
@@ -123,6 +130,7 @@ shape_of c_shutdown _ = zero_shape
 shape_of c_kqueue _ = small_shape
 shape_of c_getpid _ = small_shape
 shape_of c_getuid _ = unsigned_shape
+shape_of c_sysconf _ = wide_shape
 shape_of c_fstat _ = zero_shape
 shape_of c_pipe _ = zero_shape
 shape_of c_socketpair _ = zero_shape
@@ -341,6 +349,7 @@ name_of c_shutdown _ = "shutdown"
 name_of c_kqueue _ = "kqueue"
 name_of c_getpid _ = "getpid"
 name_of c_getuid _ = "getuid"
+name_of c_sysconf _ = "sysconf"
 name_of c_getentropy _ = "getentropy"
 name_of c_clock_gettime _ = "clock_gettime"
 name_of c_pread _ = "pread"
@@ -421,6 +430,7 @@ arguments_of_call c_shutdown s = [ int_at s 0, int_at s 1 ]
 arguments_of_call c_kqueue _ = []
 arguments_of_call c_getpid _ = []
 arguments_of_call c_getuid _ = []
+arguments_of_call c_sysconf s = [ int_at s 0 ]
 -- (As the row's transfer has them: 1 for a buffer, which says only that the pointer isn't null, and else the null.)
 arguments_of_call c_getentropy s = [ cond (eqb (long_at s 0) 0) (long_at s 0) 1, long_at s 1 ]
 arguments_of_call c_clock_gettime s = [ int_at s 0 ]
