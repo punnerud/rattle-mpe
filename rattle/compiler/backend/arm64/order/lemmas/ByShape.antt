@@ -55,7 +55,7 @@ long_at s number = s.x number % 2 ^ 64
 
 pub data NamedCall : Type 0 where
   c_close c_lseek c_fsync c_ftruncate c_flock c_dup2 c_fchmod c_fchown c_fchdir c_fcntl c_socket c_listen c_shutdown
-    c_kqueue c_getpid c_getuid c_getentropy c_clock_gettime c_pread c_pwrite c_sendto c_nanosleep c_setsockopt c_futimens c_sigprocmask c_ioctl c_bind c_connect c_fstat c_pipe c_socketpair c_proc_pidpath c_fcopyfile c_getattrlistbulk c_kevent c_getsockname c_getpeername c_accept c_getsockopt c_poll c_openat c_mkdirat c_unlinkat c_fchmodat c_fchownat c_chdir c_fstatat c_readlinkat c_renameatx_np c_renameat c_linkat c_symlinkat c_sysconf : NamedCall
+    c_kqueue c_getpid c_getuid c_getentropy c_clock_gettime c_pread c_pwrite c_sendto c_nanosleep c_setsockopt c_futimens c_sigprocmask c_ioctl c_bind c_connect c_fstat c_pipe c_socketpair c_proc_pidpath c_fcopyfile c_getattrlistbulk c_kevent c_getsockname c_getpeername c_accept c_getsockopt c_poll c_openat c_mkdirat c_unlinkat c_fchmodat c_fchownat c_chdir c_fstatat c_readlinkat c_renameatx_np c_renameat c_linkat c_symlinkat c_sysconf c_writev c_pwritev : NamedCall
 
 -- **`sysconf` is asked two questions at one function**, told apart by the `int` in X0: the start's, the number of pages of
 -- memory (200), and a program's, the number of processors (58). At 200 the word is as a call that only returns
@@ -102,6 +102,8 @@ shape_of c_renameatx_np _ = zero_shape
 shape_of c_renameat _ = zero_shape
 shape_of c_linkat _ = zero_shape
 shape_of c_symlinkat _ = zero_shape
+shape_of c_writev _ = counted_shape (2 ^ 63 - 1)
+shape_of c_pwritev _ = counted_shape (2 ^ 63 - 1)
 shape_of c_lseek _ = wide_shape
 shape_of c_fsync _ = zero_shape
 shape_of c_ftruncate _ = zero_shape
@@ -365,6 +367,8 @@ name_of c_renameatx_np _ = "renameatx_np"
 name_of c_renameat _ = "renameat"
 name_of c_linkat _ = "linkat"
 name_of c_symlinkat _ = "symlinkat"
+name_of c_writev _ = "writev"
+name_of c_pwritev _ = "pwritev"
 name_of c_mkdirat _ = "mkdirat"
 name_of c_unlinkat _ = "unlinkat"
 name_of c_fchmodat _ = "fchmodat"
@@ -448,6 +452,8 @@ arguments_of_call c_renameatx_np s = [ int_at s 0, int_at s 2, int_at s 4 ]
 arguments_of_call c_renameat s = [ int_at s 0, int_at s 2 ]
 arguments_of_call c_linkat s = [ int_at s 0, int_at s 2, int_at s 4 ]
 arguments_of_call c_symlinkat s = [ int_at s 1 ]
+arguments_of_call c_writev s = [ int_at s 0, int_at s 2 ]
+arguments_of_call c_pwritev s = [ int_at s 0, int_at s 2, long_at s 3 ]
 arguments_of_call c_mkdirat s = [ int_at s 0, int_at s 2 ]
 arguments_of_call c_unlinkat s = [ int_at s 0, int_at s 2 ]
 arguments_of_call c_fchmodat s = [ int_at s 0, int_at s 2, int_at s 3 ]
@@ -548,6 +554,8 @@ parts_of c_renameatx_np = 8195
 parts_of c_renameat = 8195
 parts_of c_linkat = 8195
 parts_of c_symlinkat = 8195
+parts_of c_writev = 1025
+parts_of c_pwritev = 1025
 parts_of c_getattrlistbulk = 1
 parts_of c_kevent = 1
 parts_of c_getsockname = 2
@@ -661,6 +669,15 @@ two_paths_word first second k =
       (cond (eqb k path_limit) loads_none
         (cond (ltb k (path_limit + suc path_limit)) (loads_byte 118 second (k - suc path_limit)) (loads_whole 116 first)))
 
+-- **A call with a list of buffers.** The list's word loads the pairs of an address and a size whole and puts them in the
+-- registers from `entries_at` on, two for each, and zeros for those past the count. So the word of buffer `k` loads what
+-- two registers say, and past the count it loads no byte.
+abbrev pub entries_at : ℕ
+entries_at = 1000
+
+abbrev pub list_word : (k : ℕ) → PathWord
+list_word k = loads_whole (entries_at + 2 * k + 1) (entries_at + 2 * k)
+
 abbrev pub part_of : NamedCall → (part : ℕ) → Registers → Option (ℕ × ℕ)
 part_of c_sendto _ s = some (s.x 1, s.x 2)
 part_of c_nanosleep _ s = some (s.x 0, 16)
@@ -683,6 +700,10 @@ part_of c_renameatx_np (suc k) s = word_loads (two_paths_word 1 3 k) s
 part_of c_renameat (suc k) s = word_loads (two_paths_word 1 3 k) s
 part_of c_linkat (suc k) s = word_loads (two_paths_word 1 3 k) s
 part_of c_symlinkat (suc k) s = word_loads (two_paths_word 0 2 k) s
+part_of c_writev zero s = some (s.x 1, int_at s 2 * 16)
+part_of c_pwritev zero s = some (s.x 1, int_at s 2 * 16)
+part_of c_writev (suc k) s = word_loads (list_word k) s
+part_of c_pwritev (suc k) s = word_loads (list_word k) s
 part_of _ _ _ = none
 
 -- **The buffer that an earlier word fills**, where it stores and doesn't load: the word stores all of it, with any
