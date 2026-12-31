@@ -1,0 +1,8 @@
+newfstatat(-2, "victim"): -9
+utimensat(-2, "victim"): -9
+openat(-2, "opened"): -9
+mkdirat(-2, "made"): -9
+unlinkat(-2, "victim"): -9
+victim is still there: Ok(true)
+opened was made here: Ok(false)
+made was made here: Ok(false)

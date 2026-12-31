@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The length of a Unix socket's path address when the program that bound it passed all of `sockaddr_un`, as C
+//! programs often do. It works in the test's temporary folder, with relative names.
+
+#![dialect(Rust)]
+
+use std::io;
+use std::os::fd::FromRawFd;
+use std::os::linux;
+use std::os::unix::net::UnixDatagram;
+use std::time::Duration;
+
+const UNIX: u32 = 1;
+
+const DATAGRAMS: u32 = 2;
+
+fn main() -> io::Result<()> {
+    let Ok(folder) = std::env::var("TEST_TMPDIR") else {
+        println!("TEST_TMPDIR is not set");
+        return Ok(());
+    };
+    std::env::set_current_dir(folder.as_str())?;
+
+    let socket = linux::socket(UNIX, DATAGRAMS, 0);
+    if socket < 0 {
+        println!("socket: {socket}");
+        return Ok(());
+    }
+    let socket = socket as u32;
+
+    // The family, the path `s1`, and zeros up to the size of Linux's `sockaddr_un`.
+    let mut address = [0u8; 106];
+    address[0] = 1;
+    address[2] = b's';
+    address[3] = b'1';
+    println!("bind with all 106 bytes: {}", linux::bind(socket, Some(&address), 106));
+
+    let mut name = [0u8; 128];
+    let mut size = [128, 0, 0, 0];
+    let answer = linux::getsockname(socket, &mut name, &mut size);
+    println!("getsockname: {answer}, address length {}", u32::from_le_bytes(size));
+
+    let receiver = UnixDatagram::bind("r1")?;
+    receiver.set_read_timeout(Some(Duration::from_secs(2)))?;
+
+    let bound = unsafe { UnixDatagram::from_raw_fd(socket as i32) };
+    let local = bound.local_addr()?;
+    println!("local_addr: {local:?}");
+
+    bound.send_to(b"x", "r1")?;
+    let (_, sender) = receiver.recv_from(&mut [0; 4])?;
+    println!("sender seen by a datagram socket: {sender:?}");
+
+    if let Some(path) = sender.as_pathname() {
+        let other = UnixDatagram::unbound()?;
+        match other.connect(path) {
+            Ok(()) => println!("connect to that sender: ok"),
+            Err(error) => println!("connect to that sender: {:?}", error.kind()),
+        }
+    } else {
+        println!("connect to that sender: it has no path");
+    }
+    Ok(())
+}

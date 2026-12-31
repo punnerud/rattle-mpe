@@ -1,0 +1,4 @@
+readv of no buffers on a closed descriptor: -9
+writev of no buffers on a closed descriptor: -9
+preadv of no buffers on a closed descriptor: -9
+pwritev of no buffers on a closed descriptor: -9

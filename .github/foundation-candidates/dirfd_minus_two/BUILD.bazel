@@ -1,0 +1,8 @@
+load("//tests:defs.bzl", "program_test")
+
+program_test(
+    name = "dirfd_minus_two",
+    interpret = False,
+    output = "linux.txt",
+    deps = ["//library/std"],
+)

@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! `read` and `readv` with no room, on a datagram socket with two datagrams waiting.
+
+#![dialect(Rust)]
+
+use std::io::{self, IoSliceMut};
+use std::os::fd::AsRawFd;
+use std::os::linux;
+use std::os::unix::net::UnixDatagram;
+use std::time::Duration;
+
+fn waiting() -> io::Result<(UnixDatagram, UnixDatagram)> {
+    let (near, far) = UnixDatagram::pair()?;
+    far.set_read_timeout(Some(Duration::from_secs(2)))?;
+    near.send(b"a")?;
+    near.send(b"b")?;
+    Ok((near, far))
+}
+
+fn next(socket: &UnixDatagram) -> io::Result<()> {
+    let mut byte = [0; 1];
+    socket.recv(&mut byte)?;
+    println!("the next datagram: {}", byte[0] as char);
+    Ok(())
+}
+
+fn main() -> io::Result<()> {
+    let (_near, far) = waiting()?;
+    let answer = linux::read(far.as_raw_fd() as u32, &mut []);
+    println!("read with no room: {answer}");
+    next(&far)?;
+
+    let (_near, far) = waiting()?;
+    let mut empty: [u8; 0] = [];
+    let mut list = [IoSliceMut::new(&mut empty)];
+    match io::read_vectored(far.as_raw_fd() as u32, &mut list) {
+        Ok(count) => println!("read_vectored with no room: {count}"),
+        Err(error) => println!("read_vectored with no room: -{}", error.0),
+    }
+    next(&far)
+}

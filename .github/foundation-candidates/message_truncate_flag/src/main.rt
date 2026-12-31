@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! `recvfrom` with `MSG_TRUNC`, which on Linux answers with a datagram's whole length.
+
+#![dialect(Rust)]
+
+use std::io;
+use std::net::UdpSocket;
+use std::os::fd::AsRawFd;
+use std::os::linux;
+use std::time::Duration;
+
+const TRUNCATE: u32 = 0x20;
+
+fn main() -> io::Result<()> {
+    let receiver = UdpSocket::bind("127.0.0.1:0")?;
+    receiver.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let sender = UdpSocket::bind("127.0.0.1:0")?;
+    sender.send_to(&[7; 10], receiver.local_addr()?)?;
+
+    let answer = linux::recvfrom_no_address(receiver.as_raw_fd() as u32, &mut [0; 4], TRUNCATE, 0);
+    println!("recvfrom with MSG_TRUNC, 10 bytes sent, room for 4: {answer}");
+    Ok(())
+}

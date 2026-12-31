@@ -1,0 +1,4 @@
+TCP, nothing there, recvfrom with no room and MSG_DONTWAIT: -11
+Unix stream, nothing there, recvfrom with no room and MSG_DONTWAIT: -11
+TCP, nothing there, peek with no room and a 300 ms timeout: 0, waited true
+TCP, bytes there, peek with no room: 0, then 2 bytes are still there

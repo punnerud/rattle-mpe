@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A directory descriptor of -2, which is no descriptor on Linux. Everything happens in a new folder that this
+//! program makes itself. If it can't make the folder or enter it, it does nothing more.
+
+#![dialect(Rust)]
+
+use std::fs;
+use std::io;
+use std::os::linux;
+
+const MINUS_TWO: u32 = 0xFFFF_FFFE;
+
+/// O_WRONLY, O_CREAT and O_NOCTTY.
+const CREATE: u32 = 0x141;
+
+fn main() -> io::Result<()> {
+    let Ok(base) = std::env::var("TEST_TMPDIR") else {
+        println!("TEST_TMPDIR is not set");
+        return Ok(());
+    };
+    if !base.starts_with("/") {
+        println!("TEST_TMPDIR is not an absolute path");
+        return Ok(());
+    }
+    let folder = format!("{base}/minus-two");
+    // Both fail rather than go on in a folder that was there before, or in the wrong one.
+    fs::create_dir(folder.as_str())?;
+    std::env::set_current_dir(folder.as_str())?;
+    fs::write("victim", "kept")?;
+
+    let mut status = [0u8; 144];
+    println!("newfstatat(-2, \"victim\"): {}", linux::newfstatat(MINUS_TWO, b"victim\0", &mut status, 0));
+    println!("utimensat(-2, \"victim\"): {}", linux::utimensat(MINUS_TWO, b"victim\0", None, 0));
+    println!("openat(-2, \"opened\"): {}", linux::openat(MINUS_TWO, b"opened\0", CREATE, 0o644));
+    println!("mkdirat(-2, \"made\"): {}", linux::mkdirat(MINUS_TWO, b"made\0", 0o755));
+    println!("unlinkat(-2, \"victim\"): {}", linux::unlinkat(MINUS_TWO, b"victim\0", 0));
+    println!("victim is still there: {:?}", fs::exists("victim"));
+    println!("opened was made here: {:?}", fs::exists("opened"));
+    println!("made was made here: {:?}", fs::exists("made"));
+    Ok(())
+}

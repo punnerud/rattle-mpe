@@ -1,0 +1,6 @@
+receive_message, no buffers, nothing there: -11
+receive_message, one empty buffer, nothing there: -11
+send_message, no buffers: 0
+the next receive: 0 bytes
+receive_message, no buffers, a datagram there: 0
+the next receive: WouldBlock

@@ -1,0 +1,79 @@
+# Behaviour tests of rattle-foundation/rattle's arm64 macOS backend at commit 3e22653e6: what a program gets on a Mac,
+# beside what Linux gives. The programs are in .github/foundation-candidates, and each folder's linux.txt has Linux's
+# lines. They are built and run by their check_programs.py with the compiler that their CI built for that commit (their
+# run 52912950512). A test that says FAILED printed something else than linux.txt; its whole output is above that line.
+# Two changes to their checkout: the programs are copied into rattle/tests/candidates, and check_programs.py prints all
+# that each program writes. Started by a push to foundation-candidates.
+name: foundation-candidates
+
+on:
+  push:
+    branches: [foundation-candidates]
+
+permissions:
+  contents: read
+
+jobs:
+  behaviour:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: 3e22653e6810e6b75ae012f654f33dd083a10882
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/foundation-candidates
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a
+          path: ${{ runner.temp }}/stage-a
+          repository: rattle-foundation/rattle
+          run-id: 52912950512
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: facade-and-antt
+          path: ${{ runner.temp }}/built
+          repository: rattle-foundation/rattle
+          run-id: 52912950512
+          github-token: ${{ github.token }}
+      - name: The compiler folder and the computed crates, as their workflow makes them
+        run: |
+          package="$RUNNER_TEMP/package"
+          mkdir -p "$package"
+          cp "$RUNNER_TEMP/built/libantt_facade.dylib" "$RUNNER_TEMP/stage-a/rattle" "$package/"
+          chmod +x "$package/rattle" "$RUNNER_TEMP/built/antt"
+          for lib in core os access heap global alloc std; do
+            mkdir -p "$package/library/$lib"
+            cp -RL "rattle/library/$lib/src" "$package/library/$lib/src"
+          done
+          python3 -B rattle/bootstrap/macos/generate_mounts.py
+          python3 -B rattle/bootstrap/macos/generate_sources.py "$RUNNER_TEMP/built/antt"
+      - name: The behaviour tests
+        run: |
+          sw_vers
+          mkdir -p rattle/tests/candidates
+          cp -R ours/.github/foundation-candidates/. rattle/tests/candidates/
+          python3 -B - <<'PY'
+          from pathlib import Path
+          script = Path("rattle/bootstrap/macos/check_programs.py")
+          text = script.read_text()
+          before = "    if run.returncode != status:\n"
+          show = ('    print(f"----- {test.label}, exit {run.returncode}\\n{output.decode(errors=\'replace\')}"\n'
+                  '          f"{run.stderr.decode(errors=\'replace\')}-----", flush=True)\n')
+          assert text.count(before) == 1 and text.count("most=1500") == 1
+          script.write_text(text.replace(before, show + before).replace("most=1500", "most=100000"))
+          PY
+          git diff --stat
+          python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/package/rattle" --jobs 1 \
+            --report "$RUNNER_TEMP/candidates.json" tests/candidates/... 2>&1 | tee "$RUNNER_TEMP/candidates.log" || true
+          cat "$RUNNER_TEMP/candidates.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidates
+          path: ${{ runner.temp }}/candidates.*

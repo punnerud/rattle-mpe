@@ -1,0 +1,5 @@
+bind with all 106 bytes: 0
+getsockname: 0, address length 5
+local_addr: "s1" (pathname)
+sender seen by a datagram socket: "s1" (pathname)
+connect to that sender: ok

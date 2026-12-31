@@ -1,0 +1,1 @@
+recvfrom with MSG_TRUNC, 10 bytes sent, room for 4: 10

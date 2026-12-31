@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A receive with no room on a stream with nothing to read, on 127.0.0.1 and on a Unix pair.
+
+#![dialect(Rust)]
+
+use std::io::{self, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
+use std::os::linux;
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+const NO_WAIT: u32 = 0x40;
+
+fn main() -> io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut client = TcpStream::connect(listener.local_addr()?)?;
+    let (mut server, _) = listener.accept()?;
+    client.set_read_timeout(Some(Duration::from_millis(300)))?;
+
+    let answer = linux::recvfrom_no_address(client.as_raw_fd() as u32, &mut [], NO_WAIT, 0);
+    println!("TCP, nothing there, recvfrom with no room and MSG_DONTWAIT: {answer}");
+
+    let (near, _far) = UnixStream::pair()?;
+    let answer = linux::recvfrom_no_address(near.as_raw_fd() as u32, &mut [], NO_WAIT, 0);
+    println!("Unix stream, nothing there, recvfrom with no room and MSG_DONTWAIT: {answer}");
+
+    let start = Instant::now();
+    let answer = client.peek(&mut []);
+    let waited = start.elapsed().as_millis() >= 200;
+    match answer {
+        Ok(count) => println!("TCP, nothing there, peek with no room and a 300 ms timeout: {count}, waited {waited}"),
+        Err(error) => println!("TCP, nothing there, peek with no room and a 300 ms timeout: {:?}, waited {waited}", error.kind()),
+    }
+
+    // With bytes there, a peek with no room takes none of them.
+    server.write_all(b"abc")?;
+    client.read_exact(&mut [0; 1])?;
+    let answer = client.peek(&mut [])?;
+    let mut rest = [0; 8];
+    let left = client.read(&mut rest)?;
+    println!("TCP, bytes there, peek with no room: {answer}, then {left} bytes are still there");
+    Ok(())
+}

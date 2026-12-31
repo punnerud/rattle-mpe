@@ -1,0 +1,8 @@
+load("//tests:defs.bzl", "program_test")
+
+program_test(
+    name = "stream_receive_no_room",
+    interpret = False,
+    output = "linux.txt",
+    deps = ["//library/std"],
+)

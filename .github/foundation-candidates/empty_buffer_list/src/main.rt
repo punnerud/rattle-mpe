@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! `sendmsg` and `recvmsg` with no bytes to move, on UDP sockets on 127.0.0.1.
+
+#![dialect(Rust)]
+
+use std::io::{self, Errno, IoSliceMut};
+use std::net::UdpSocket;
+use std::os::fd::AsRawFd;
+use std::time::Duration;
+
+fn number(answer: Result<usize, Errno>) -> isize {
+    match answer {
+        Ok(count) => count as isize,
+        Err(error) => -(error.0 as isize),
+    }
+}
+
+fn next(socket: &UdpSocket) {
+    match socket.recv(&mut [0; 8]) {
+        Ok(count) => println!("the next receive: {count} bytes"),
+        Err(error) => println!("the next receive: {:?}", error.kind()),
+    }
+}
+
+/// `receive_message` with a list of no buffers and no room for an address.
+fn receive_nothing(socket: u32) -> isize {
+    let mut list: [IoSliceMut<'_>; 0] = [];
+    number(io::receive_message(socket, &mut list, &mut [], 0).map(|it| it.count))
+}
+
+fn main() -> io::Result<()> {
+    let receiver = UdpSocket::bind("127.0.0.1:0")?;
+    receiver.set_read_timeout(Some(Duration::from_millis(300)))?;
+    let socket = receiver.as_raw_fd() as u32;
+
+    println!("receive_message, no buffers, nothing there: {}", receive_nothing(socket));
+
+    let mut empty: [u8; 0] = [];
+    let mut list = [IoSliceMut::new(&mut empty)];
+    let answer = io::receive_message(socket, &mut list, &mut [], 0).map(|it| it.count);
+    println!("receive_message, one empty buffer, nothing there: {}", number(answer));
+
+    let sender = UdpSocket::bind("127.0.0.1:0")?;
+    sender.connect(receiver.local_addr()?)?;
+    let answer = io::send_message(sender.as_raw_fd() as u32, &[], &[], 0);
+    println!("send_message, no buffers: {}", number(answer));
+    next(&receiver);
+
+    sender.send(b"x")?;
+    println!("receive_message, no buffers, a datagram there: {}", receive_nothing(socket));
+    next(&receiver);
+    Ok(())
+}

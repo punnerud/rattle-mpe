@@ -1,0 +1,8 @@
+load("//tests:defs.bzl", "program_test")
+
+program_test(
+    name = "message_truncate_flag",
+    interpret = False,
+    output = "linux.txt",
+    deps = ["//library/std"],
+)

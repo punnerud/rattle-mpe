@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A list of no buffers on a descriptor that isn't open.
+
+#![dialect(Rust)]
+
+use std::io::{self, Errno, IoSlice, IoSliceMut};
+
+const CLOSED: u32 = 900;
+
+fn number(answer: Result<usize, Errno>) -> isize {
+    match answer {
+        Ok(count) => count as isize,
+        Err(error) => -(error.0 as isize),
+    }
+}
+
+fn main() {
+    let mut into: [IoSliceMut<'_>; 0] = [];
+    let from: [IoSlice<'_>; 0] = [];
+    println!("readv of no buffers on a closed descriptor: {}", number(io::read_vectored(CLOSED, &mut into)));
+    println!("writev of no buffers on a closed descriptor: {}", number(io::write_vectored(CLOSED, &from)));
+    println!("preadv of no buffers on a closed descriptor: {}", number(io::read_vectored_at(CLOSED, &mut into, 0)));
+    println!("pwritev of no buffers on a closed descriptor: {}", number(io::write_vectored_at(CLOSED, &from, 0)));
+}

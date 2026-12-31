@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! `getdents64` with a buffer that is too small for one entry. It lists a new folder with one file.
+
+#![dialect(Rust)]
+
+use std::fs::{self, File};
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::linux;
+
+fn main() -> io::Result<()> {
+    let Ok(base) = std::env::var("TEST_TMPDIR") else {
+        println!("TEST_TMPDIR is not set");
+        return Ok(());
+    };
+    let folder = format!("{base}/listed");
+    fs::create_dir(folder.as_str())?;
+    fs::write(format!("{folder}/a"), "")?;
+    let directory = File::open(folder.as_str())?;
+    let descriptor = directory.as_raw_fd() as u32;
+
+    let answer = linux::getdents64(descriptor, &mut [0; 20], 20);
+    println!("getdents64 with room for 20 bytes: {answer}");
+    let answer = linux::getdents64(descriptor, &mut [0; 4096], 4096);
+    println!("then with room for 4096 bytes, entries are left: {}", answer > 0);
+    Ok(())
+}
