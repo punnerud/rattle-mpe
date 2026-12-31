@@ -83,6 +83,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--provenance", help="what these rows are from, instead of the text about the recorded run")
     args = parser.parse_args()
     data = list(rows(args.output))
     bad = [r for r in data if r[4] in ("fail", "skip") and not r[5]]
@@ -114,6 +115,10 @@ def main():
         for r in mine:
             groups[r[4], r[6]].append(f"`{r[1].removeprefix('tests/')}`" + ("" if r[3] == "-" else f" ({r[3]})"))
         text += [f"- **{status}**, {why}: {', '.join(names)}" for (status, why), names in sorted(groups.items())] or ["None in these rows."]
+    if args.provenance:
+        first = next(i for i, line in enumerate(text) if line.startswith("`Unrun` rows"))
+        last = next(i for i, line in enumerate(text) if line.startswith("| Suite |"))
+        text[first:last] = ["`Unrun` rows have no verdict.", "", args.provenance, ""]
     table = "\n".join(text) + "\n"
     listing = "\n".join("\t".join(r) for r in [["suite", "label", "rule", "variant", "status", "category", "reason", "detail"], *data]) + "\n"
     for name, content in (("COUNTS.md", table), ("targets.tsv", listing)):

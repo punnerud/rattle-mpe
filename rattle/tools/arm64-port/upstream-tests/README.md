@@ -41,6 +41,22 @@ replaces its earlier result with a warning. An unrun row never replaces a
 verdict. The report prints counts even on failing runs. The test runner
 returns a nonzero status on failure.
 
+## The workflow `upstream-tests`
+
+[.github/workflows/upstream-tests.yml](../../../../.github/workflows/upstream-tests.yml) runs on GitHub's runners,
+on a push to the branch `upstream-tests-ci`:
+
+- `suite.py` and `scripts.py` over upstream's `rattle/tests`, with a compiler that `tools/release/build-native.sh`
+  builds from the pushed commit;
+- `tree.py` over this tree's `//compiler:runs` and the tests of `library/`, `examples/` and `tools/`, built and run
+  without Bazel. Proofs are rows with that reason, not checked. `NOT_HERE` in `tree.py` names the tests whose subject
+  is x86-64 code. `merge.py` puts the shards together;
+- AnTT's `cargo test` on Linux and macOS, and `facade-tests.sh` for `compiler/antt-facade`;
+- the memory and allocator tests of `bootstrap/image` on Linux and macOS.
+
+Tests marked `#[ignore]` in AnTT stay ignored, as `cargo test` leaves them; `antt/devloop.sh` runs them.
+The oldest macOS that GitHub offers is 15, so the workflow says nothing about macOS 13 and 14.
+
 ## Inputs and scope
 
 The [original upstream commit](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests)

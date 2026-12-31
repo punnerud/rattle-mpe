@@ -118,6 +118,7 @@ def main():
     parser.add_argument("--variant", action="append", help="-, darwin, linux-calls or without-o3 (default: all)")
     parser.add_argument("--logic", type=Path)
     parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument("--shard", default="1/1", help="I/N: run only every Nth logic_test, starting at the Ith")
     args = parser.parse_args()
     out = args.output.resolve()
     top = out / "source"
@@ -141,8 +142,11 @@ def main():
             where = args.logic.resolve() / "call-table" if folder == "@table" else suite.ROOT / folder
             roots += [name, where / "src"]
     failed = 0
-    for label, t in targets.items():
-        if t["kind"] != "logic_test" or not any(fnmatch.fnmatch(label, p) for p in args.only or ["*"]):
+    part, parts = map(int, args.shard.split("/"))
+    logic_tests = [label for label, t in targets.items() if t["kind"] == "logic_test"]
+    for label in logic_tests[part - 1::parts]:
+        t = targets[label]
+        if not any(fnmatch.fnmatch(label, p) for p in args.only or ["*"]):
             continue
         if suite.excluded(t, "-")[0] == "skip":
             continue

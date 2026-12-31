@@ -1,0 +1,346 @@
+# The test suites that upstream declares for Bazel, without Bazel, on GitHub's runners: upstream's rattle/tests with a
+# compiler built from this commit, this tree's //compiler:runs and the tests of library/, examples/ and tools/, AnTT's
+# `cargo test` on Linux and macOS, and the memory and allocator tests of bootstrap/image.
+# rattle/tools/arm64-port/upstream-tests/README.md says what each runs and what it leaves out.
+#
+# macos-15 is the oldest macOS that GitHub offers. The port supports 13.0 and later, and builds for 13.0, but nothing
+# here runs on 13 or 14.
+#
+# Started by a push to upstream-tests-ci, since GitHub starts a workflow by hand only when the default branch has it too.
+# A red job means a failed test or one without a verdict. To run again only what didn't finish: "Re-run failed jobs",
+# which keeps the compiler's artifact.
+name: upstream-tests
+
+on:
+  push:
+    branches: [upstream-tests-ci]
+  workflow_dispatch:
+
+# Its own group, and nothing is cancelled: not by this workflow and not in others.
+concurrency:
+  group: upstream-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SUITES: rattle/tools/arm64-port/upstream-tests
+  UPSTREAM: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+
+jobs:
+  # As mac-reproduce.yml builds it: the pinned stage 1b compiler builds the full one from this commit.
+  compiler:
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native build tools
+        run: |
+          test "$(uname -m)" = arm64
+          brew install bash coreutils findutils gawk gnu-sed grep
+          cd antt
+          command -v rustc cargo
+          cargo fetch --locked
+          rustc -V
+      - name: Fetch the stage 1b bootstrap compiler and check its sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download stage1b-arm64-macos-2026-12-19 \
+            --repo punnerud/rattle-mpe --pattern stage1b-bootstrap-arm64-macos
+          echo "ed04ae30034c7e63659258f3a38b125de4ca09eb57d2631717e1c19b5360d891  stage1b-bootstrap-arm64-macos" | shasum -a 256 -c -
+          chmod +x stage1b-bootstrap-arm64-macos
+      - name: Build the compiler from this commit
+        run: |
+          /opt/homebrew/bin/bash rattle/tools/release/build-native.sh \
+            --work "$RUNNER_TEMP/native" --compiler "$RUNNER_TEMP/stage1b-bootstrap-arm64-macos" \
+            --cache "$RUNNER_TEMP/cache" --proved-quick --no-bundle --jobs 3
+      - name: Keep the compiler, its antt and its Rust half
+        run: |
+          mkdir "$RUNNER_TEMP/compiler"
+          cd "$RUNNER_TEMP/compiler"
+          cp "$RUNNER_TEMP/native/dist/rattle-aarch64-macos" rattle
+          cp "$RUNNER_TEMP/native/dist/BUILDINFO" .
+          cp "$RUNNER_TEMP/native/tree/rattle/build/cargo-mac/release/antt" .
+          cp "$RUNNER_TEMP"/cache/image/*/librattle_image.a "$RUNNER_TEMP"/cache/image/*/native-static-libs .
+          cat BUILDINFO
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiler
+          path: ${{ runner.temp }}/compiler
+          if-no-files-found: error
+      - name: Keep the build's logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiler-logs
+          path: |
+            ${{ runner.temp }}/native/*.log
+            ${{ runner.temp }}/native/*.out
+            ${{ runner.temp }}/native/*.err
+            ${{ runner.temp }}/native/steps.tsv
+          if-no-files-found: warn
+          overwrite: true
+
+  # rattle/tests at the upstream revision (suite.py), every target and variant.
+  upstream-suite:
+    needs: compiler
+    runs-on: macos-15
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The upstream commit that the tests are taken from
+        run: git fetch --no-tags --depth 1 origin "$UPSTREAM"
+      - name: GNU tools
+        run: brew install bash coreutils findutils gawk gnu-sed grep
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiler
+          path: ${{ runner.temp }}/compiler
+      - name: Run this shard of the upstream suite
+        timeout-minutes: 330
+        run: |
+          chmod +x "$RUNNER_TEMP/compiler/rattle"
+          export RATTLE_BIN="$RUNNER_TEMP/compiler/rattle"
+          python3 -B "$SUITES/suite.py" "$RUNNER_TEMP/out" --shard ${{ matrix.shard }}/6
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-shard-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/out/verdicts.tsv
+            ${{ runner.temp }}/out/cases/**/*.log
+            ${{ runner.temp }}/out/cases/**/log
+            ${{ runner.temp }}/out/cases/**/stdout
+            ${{ runner.temp }}/out/cases/**/stderr
+            ${{ runner.temp }}/out/cases/**/errors
+            ${{ runner.temp }}/out/crates*/**/build.log
+          if-no-files-found: warn
+          overwrite: true
+
+  # upstream's logic_test scripts (scripts.py). After the shards, so that macOS jobs don't all wait for each other.
+  upstream-scripts:
+    needs: [compiler, upstream-suite]
+    if: ${{ !cancelled() && needs.compiler.result == 'success' }}
+    runs-on: macos-15
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The upstream commit that the tests are taken from
+        run: git fetch --no-tags --depth 1 origin "$UPSTREAM"
+      - name: GNU tools
+        run: brew install bash coreutils findutils gawk gnu-sed grep
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiler
+          path: ${{ runner.temp }}/compiler
+      - name: Run this shard of the logic tests
+        timeout-minutes: 330
+        run: |
+          chmod +x "$RUNNER_TEMP/compiler/rattle"
+          export RATTLE_BIN="$RUNNER_TEMP/compiler/rattle"
+          python3 -B "$SUITES/suite.py" "$RUNNER_TEMP/out" --inventory > /dev/null
+          python3 -B "$SUITES/scripts.py" "$RUNNER_TEMP/out" --shard ${{ matrix.shard }}/3
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-scripts-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/out/scripts.tsv
+            ${{ runner.temp }}/out/cases/**/log
+          if-no-files-found: warn
+          overwrite: true
+
+  # This tree's own tests (tree.py).
+  tree:
+    needs: compiler
+    runs-on: macos-15
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { name: compiler-runs-1, words: --group runs --shard 1/2 }
+          - { name: compiler-runs-2, words: --group runs --shard 2/2 }
+          - { name: library-examples-tools, words: --group library --group examples --group tools }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: GNU tools
+        run: brew install bash coreutils findutils gawk gnu-sed grep
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiler
+          path: ${{ runner.temp }}/compiler
+      - name: Run the tests
+        timeout-minutes: 330
+        run: |
+          chmod +x "$RUNNER_TEMP/compiler/rattle" "$RUNNER_TEMP/compiler/antt"
+          export RATTLE_BIN="$RUNNER_TEMP/compiler/rattle"
+          python3 -B "$SUITES/tree.py" "$RUNNER_TEMP/out" --antt "$RUNNER_TEMP/compiler/antt" \
+            --image "$RUNNER_TEMP/compiler" ${{ matrix.words }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tree-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/out/verdicts.tsv
+            ${{ runner.temp }}/out/targets.txt
+            ${{ runner.temp }}/out/generate.log
+            ${{ runner.temp }}/out/cases/**/*.log
+            ${{ runner.temp }}/out/cases/**/log
+            ${{ runner.temp }}/out/cases/**/stdout
+            ${{ runner.temp }}/out/cases/**/stderr
+            ${{ runner.temp }}/out/cases/**/errors
+            ${{ runner.temp }}/out/crates*/**/build.log
+          if-no-files-found: warn
+          overwrite: true
+
+  # AnTT's own tests, on both systems, in three parts, since the test programs take some 25 GB.
+  antt:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        part:
+          - { name: elab, packages: -p antt-elab }
+          - { name: antt, packages: -p antt }
+          - { name: rest, packages: --workspace --exclude antt --exclude antt-elab }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Make room for the test programs
+        run: |
+          [ "$RUNNER_OS" != Linux ] || sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h .
+      - name: The toolchain that rust-toolchain.toml names
+        working-directory: antt
+        run: rustup toolchain install && rustc -V && cargo -V
+      - name: cargo test
+        working-directory: antt
+        timeout-minutes: 330
+        shell: bash
+        run: cargo test --no-fail-fast ${{ matrix.part.packages }} 2>&1 | tee "$RUNNER_TEMP/cargo-test.log"
+      # compiler/antt-facade's tests are Bazel's rust_tests.
+      - name: The facade over AnTT that Rattle links
+        if: ${{ !cancelled() && matrix.part.name == 'rest' }}
+        shell: bash
+        run: bash "$SUITES/facade-tests.sh" "$RUNNER_TEMP/facade" 2>&1 | tee "$RUNNER_TEMP/facade-test.log"
+      - name: Disk left
+        if: always()
+        run: df -h .
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: antt-${{ matrix.os }}-${{ matrix.part.name }}
+          path: ${{ runner.temp }}/*-test.log
+          if-no-files-found: warn
+          overwrite: true
+
+  # The rust_tests of bootstrap/image/BUILD.bazel.
+  memory:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Memory and allocator tests
+        working-directory: antt
+        shell: bash
+        run: |
+          set -eo pipefail
+          rustup toolchain install
+          flags=$(grep -o -- '"-C[^"]*"' ../rattle/bazel/rust.bzl | tr -d '"' | xargs)
+          failed=0
+          for t in memory allocator; do
+            rustc $flags --edition 2024 --test "../rattle/bootstrap/image/$t.rs" -o "$RUNNER_TEMP/$t"
+            "$RUNNER_TEMP/$t" 2>&1 | tee "$RUNNER_TEMP/$t-test.log" || failed=1
+          done
+          exit $failed
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-${{ matrix.os }}
+          path: ${{ runner.temp }}/*-test.log
+          if-no-files-found: warn
+          overwrite: true
+
+  # One table for the upstream suite and one for this tree's tests. It fails on a failed test or a missing verdict.
+  report:
+    needs: [compiler, upstream-suite, upstream-scripts, tree]
+    if: ${{ !cancelled() && needs.compiler.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: upstream-*
+          path: ${{ runner.temp }}/upstream
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tree-*
+          path: ${{ runner.temp }}/tree
+      - name: rattle/tests
+        id: upstream
+        shell: bash
+        run: |
+          set -o pipefail
+          { echo "## rattle/tests at ${UPSTREAM::9}, compiler of ${GITHUB_SHA::9}"; echo
+            python3 -B "$SUITES/merge.py" "$RUNNER_TEMP/merged" "$RUNNER_TEMP"/upstream/*; } | tee -a "$GITHUB_STEP_SUMMARY"
+      # COUNTS.md and targets.tsv as table.py writes them, to read beside the recorded ones. It fails for a row without a reason.
+      - name: The tables of table.py
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          python3 -B "$SUITES/table.py" "$RUNNER_TEMP/merged" --provenance \
+            "Every row is from the compiler and library that the workflow upstream-tests built from commit $GITHUB_SHA (run $GITHUB_RUN_ID), on macos-15."
+      - name: This tree's tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          { echo "## //compiler:runs, library, examples and tools, at ${GITHUB_SHA::9}"; echo
+            python3 -B "$SUITES/merge.py" "$RUNNER_TEMP/merged-tree" "$RUNNER_TEMP"/tree/*; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            ${{ runner.temp }}/merged
+            ${{ runner.temp }}/merged-tree
+            rattle/tools/arm64-port/upstream-tests/COUNTS.md
+            rattle/tools/arm64-port/upstream-tests/targets.tsv
+          if-no-files-found: warn
+          overwrite: true

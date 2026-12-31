@@ -189,7 +189,7 @@ def rows(targets):
         kind = t["kind"]
         if not kind.endswith("_test"):
             continue
-        suite = label.split("/")[1].split(":")[0]
+        suite = (label.split(":")[0].split("/") + [""])[1]
         if label in ADAPTED:
             yield suite, label, kind, "darwin"
             if kind == "program_test":
@@ -253,6 +253,8 @@ class Unsupported(Exception):
 
 
 class Runner:
+    tests_timeout = 1200  # seconds for all the #[test]s of one rattle_test together
+
     def __init__(self, out, top, targets, rattle, linux_calls=False):
         self.timeout = 1200  # seconds for one step of the compiler, as `main`'s option has it
         self.out, self.top, self.targets, self.rattle = out, top, dict(targets), rattle
@@ -613,13 +615,16 @@ class Runner:
             self.step(folder / "build.log", "object", "--baseline", "--crate-name", "harness", *words,
                       "--output", folder / "harness.object", self.top / "bazel/harness" / f"{harness}.rt")
             objects = [self.crate(d, ("object",)) / f"{self.targets[d]['name']}.object" for d in below]
-            self.link({}, "harness", [*objects, work / f"{name}.object", folder / "harness.object"], native, folder, folder / "program")
+            # The test's own sizes, which bazel/rules.bzl gives its harnesses.
+            sizes = {k: str(t[k]) for k in ("stack_size", "table_space", "foreign_stack") if t.get(k)}
+            self.link(sizes, "harness", [*objects, work / f"{name}.object", folder / "harness.object"], native, folder, folder / "program")
             exes.append(folder / "program")
         gnu = "/opt/homebrew/opt/coreutils/libexec/gnubin:/opt/homebrew/opt/gnu-sed/libexec/gnubin:"
         with (work / "stdout").open("wb") as stdout, (work / "stderr").open("wb") as stderr:
-            done = subprocess.run([BASH, self.top / "bazel/run_tests.sh", *exes, work / f"{name}.test-list"],
+            # A test's `args` are run_tests.sh's seconds for each #[test].
+            done = subprocess.run([BASH, self.top / "bazel/run_tests.sh", *exes, work / f"{name}.test-list", *t.get("args", [])],
                                   env=dict(os.environ, PATH=gnu + os.environ["PATH"]), stdin=subprocess.DEVNULL,
-                                  stdout=stdout, stderr=stderr, timeout=1200)
+                                  stdout=stdout, stderr=stderr, timeout=self.tests_timeout)
         last = ((work / "stdout").read_text().splitlines() or ["no output"])[-1]
         if done.returncode:
             raise Failed(last)
@@ -695,6 +700,7 @@ def main():
     parser.add_argument("--failed", action="store_true", help="run rows that failed or were skipped")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=1200, help="seconds for one step of the compiler")
+    parser.add_argument("--shard", default="1/1", help="I/N: run only every Nth row, starting at the Ith")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -738,6 +744,9 @@ def main():
         todo = [r for r in every if (args.again or known.get(r, ("unrun",))[0] in open_rows)
                 and (not args.only or any(fnmatch.fnmatch(r[1], p) for p in args.only))
                 and (not args.variant or r[3] in args.variant)]
+        part, parts = map(int, args.shard.split("/"))
+        mine = set(every[part - 1::parts])
+        todo = [r for r in todo if r in mine]
         todo.sort(key=lambda r: "no-cache" in targets[r[1]].get("tags", []))  # these take the longest
         saved = time.monotonic()
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
