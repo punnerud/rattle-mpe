@@ -99,7 +99,7 @@ pub fn type_text(m: &mut M, g: &G, c: T) -> May<T> {
         want(crate::decl::levels(r) == len(kid(c, 0)) as u64, LEVEL_ARITY)?;
         crate::decl::record_former(r)
     } else {
-        assert!(tag(c) >= DATA && tag(c) <= ELIM);
+        sure!(tag(c) >= DATA && tag(c) <= ELIM);
         crate::decl::constant_type(item(m, g, DATA, aux(c) / PAIR)?, c)?
     })
 }

@@ -9,40 +9,61 @@ same names, to be compared line by line. The Lean proof of the original says not
 
 ## What is here
 
-All of the proved kernel and its driver: 19,653 lines of Rust without the tests, of which **50 lines of the original
-are changed or gone**. This table is what a reader must trust beyond the original.
+All of the proved kernel and its driver: 19,619 lines of Rust without the tests. A refusal is a value here, where
+the original unwinds, so many lines differ from the original: **3,965 only in one of four mechanical kinds, and 195
+otherwise** (226 lines are added). `bench/changes.py` prints both per file, and with `-v` every line of the second
+sort: it takes the four kinds out of both texts and compares what is left.
 
-| file | from | change |
+The mechanical kinds, which say nothing of what the code does (rustc's and Rattle's type checks force them: a call
+that can refuse can't be used as its value without `?`):
+
+| kind | where |
+|---|---|
+| `?` after a call that can refuse | every file of `store/` and `kernel/` that refuses, and `driver/` |
+| `May<X>` for `X` in a return type (`May` for none) | the same |
+| `Ok(..)` around the value, `Ok(())` at the end, the `;` that the line before then takes | the same |
+| `use store::May;`, or `May, Stop` in a list of imports | the same |
+
+Everything else that differs:
+
+| kind | files | change |
 |---|---|---|
-| `kernel/`, `store/`, `driver/`, `wide/` | `kernel/src/`, `store/src/`, `src/`, `wide/src/` | only those below |
-| `store/pool.rs` | the same | a slot isn't `repr(packed)`, which Rattle lacks |
-| `store/raw.rs`, `store/hint.rs`, `store/lib.rs` | the same | `Full` and `NoRoom` leave by `catch::unwind`, not `resume_unwind` |
-| `kernel/advice/mod.rs` | the same | `stop` leaves by `catch::unwind` |
-| `kernel/advice/door.rs` | the same | a page is made by `array::from_fn`: no `Box<[X; N]>` from a `Vec` in Rattle |
-| `kernel/wire.rs` | the same | a number that doesn't fit in 64 bits is refused by a check; the original panics on overflow and its door catches it |
-| `kernel/bind.rs` | the same | the same for one `assert!` |
-| `driver/lib.rs` | `src/lib.rs` | `within` is over `catch::within`; `Kernel::open` no longer tries whether overflow panics (it does, always, in Rattle) |
-| `wide/lib.rs` | the same | `BigUint` is `wide/big.rs` |
-| `wide/big.rs`, `store/catch.rs`, `unwind/shim.c` | written for the trial | plain big numbers; `catch_unwind` over `setjmp`/`longjmp` |
-| `store/*/tests.rs` | the same | they catch `Full` with `catch::within`; the one that caught a panic is `#[should_panic]`; the one for Linux's `ulimit` is gone |
+| a place that refuses | `store/{raw,hint,pool}.rs`, `kernel/advice/`, `kernel/{wire,bind,lib,machine}.rs` | `stop(..)`, `refuse(..)`, `full()`, `no_room()` and `unwrap_or_else(.. stop ..)` are `return Err(..)` or `ok_or(..)?` |
+| the mechanism | `store/stop.rs` (new), `store/{lib,raw,hint}.rs`, `kernel/advice/mod.rs`, `kernel/{lib,knot}.rs` | one `Stop` for `Stop`, `Full` and `NoRoom`; `stop`, `refuse`, `full`, `no_room` are gone; `no!` returns; a knot call returns `May` |
+| a closure that can refuse is a loop | `kernel/advice/{code,cof,data}.rs` | `all`, `for_each`, `map`, `retain`, `entry().or_insert_with` in the same order; `Cof::has_all` is one such loop; `any`'s closure returns `May` |
+| the door | `driver/lib.rs`, `driver/census.rs` | `Said` is made from a `Stop`; the locks, `hand`, `machine` and `loader` return `May`; `census` returns `May<Census>` (the original's unwinds out of it) |
+| the grammar and the books | `driver/grammar.rs`, `driver/books.rs` | a fault is `Stop::No(kind)` and not the bare kind, since a limit met in the walk is an error of the same function; `Info::unless` passes a limit on |
+| Rattle lacks it | `store/pool.rs` | a slot isn't `repr(packed)` |
+| | `kernel/advice/door.rs` | a page is made by `array::from_fn`: no `Box<[X; N]>` from a `Vec` |
+| | `driver/lib.rs` | `Kernel::open` doesn't try whether overflow panics (it does, always) |
+| | `wide/lib.rs`, `wide/big.rs` | `BigUint` is written for the trial |
+| the original panics and catches it | `kernel/wire.rs`, `kernel/bind.rs` | a number that doesn't fit in 64 bits, and one `assert!`, are refused (`Stop::Broke`) |
+| for the tests | `store/pool.rs`, `driver/share.rs` | under `cfg(test)` only: a shard that finds no address space, and the count of heaps |
 
 ## Refusals
 
 The original says no, or that it met a limit, by unwinding, and catches it at its door. A panic in Rattle aborts, so
-here `unwind/shim.c` jumps with `longjmp`. This is a stand-in for the trial and can't be the form with contracts: it
-is C and leaves Rattle's rules. That form returns a `Result`.
+here every function that can refuse returns `May<X> = Result<X, Stop>` (829 of 1,357 functions of the store and the
+kernel: every allocation can meet a limit, and work is counted everywhere). The frames that a refusal passes drop
+what they own, as the original's unwinding does. One difference is left: Rust poisons a `Mutex` whose guard is
+unwound past, and `?` doesn't. The door ignores the poison everywhere but on the session's table, where it also keeps
+its own flag `torn`, so the answers are the same.
 
-- No `drop` of a frame that is jumped over runs. Memory leaks, and a lock that such a frame held stays held, where
-  Rust's unwinding frees it (and poisons it). So nothing may be used after a refusal that a jumped-over frame owned or
-  lent. The replay below goes on with the same kernel after each refusal; that it gives the same answers is a test,
-  not an argument. Three places where it can matter, none reached by the tests here: a limit met inside
-  `admit::commit` or `admit::shelve` leaves the session's table and a loader locked, so the next use of them hangs
-  (Rust marks the table torn and answers with the limit of memory); one met in `pool::share` leaves a shard locked;
-  and a refusal that leaves a whole exchange keeps the hand's loader and heap shares counted as in use.
-- The shim leans on the insides of Rattle 2026.12.30 on arm64 macOS: while a call into C runs, a flag is set in the
-  word at `x20`, and a jump over a C frame has to clear it or the program panics.
-- **A panic that the original catches stops this program.** Two places that hostile bytes reach are made explicit (above).
-  Any other panic is a crash, not a refusal.
+A first form of the trial left by `longjmp` through a C shim, and left three things held. Each has a test now that
+meets a limit there (`./test.sh`):
+
+- inside `admit::commit` the table and a loader stayed locked: `a_limit_inside_commit_leaves_no_lock_held`;
+- inside `pool::share` a shard stayed locked: `a_limit_inside_share_leaves_no_shard_locked`;
+- a refusal that left a whole exchange kept the hand's shares and loader: the end of the first test, and
+  `a_refusal_that_leaves_an_exchange_gives_back_its_hand`.
+
+**A panic that the original catches stops this program.** Two places that hostile bytes reach are made explicit
+(above). Any other panic is a crash, not a refusal; the bent frames below found none, which rules out no others.
+
+Why `Result` and not a flag that each loop looks at: after a refusal, the code of the original relies on not going
+on (`want(tag(it) == LIST, ..)` and then `kid(it, 1)`). A flag asks each such place to return early and each loop to
+look, and nothing forces either. With `Result` the types force it, and a contract can say "a yes only from `Ok`" one
+function at a time.
 
 ## Running it
 

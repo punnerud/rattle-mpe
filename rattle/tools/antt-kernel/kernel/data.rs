@@ -82,7 +82,7 @@ pub fn record_type(m: &mut M, g: &G, cx: T, ty: T) -> May<T> {
     decl::has_levels(c, decl::levels(r))?;
     let v = at_kids(m, kid(c, 0), decl::record_fields(r), ty, 1, 1 + decl::np(r))?;
     let v = expose(m, v)?;
-    assert!(tag(v) == RECTY);
+    sure!(tag(v) == RECTY);
     Ok(v)
 }
 
@@ -162,19 +162,19 @@ fn entry_slowly(m: &mut M, rt: T, r: T, k: usize) -> May<T> {
     let mut v = expose(m, telescope(rt))?;
     let mut j = 0;
     while j < k {
-        assert!(former(v) == PI);
+        sure!(former(v) == PI);
         let x = mk1(m, PROJ, label(rt, j), r)?;
         let rest = inst(m, v, 1, x)?;
         v = expose(m, rest)?;
         j += 1;
     }
-    assert!(former(v) == PI);
+    sure!(former(v) == PI);
     part(m, v, 0)
 }
 
 /// The type of field number `k` of `r : rt`.
 pub fn entry(m: &mut M, rt: T, r: T, k: usize) -> May<T> {
-    assert!(k < width(rt));
+    sure!(k < width(rt));
     let t = domain(text(telescope(rt)), k);
     if is_none(t) {
         return entry_slowly(m, rt, r, k);
@@ -203,6 +203,7 @@ fn point(g: &G, d: T, x: T, con: u64) -> May<T> {
     if aux(x) / PAIR != con / PAIR {
         return Ok(none());
     }
+    sure!(((con % PAIR) as usize) < decl::nc(d));
     let c = decl::con(d, (con % PAIR) as usize);
     if aux(c) != aux(x) % PAIR {
         return Ok(none());

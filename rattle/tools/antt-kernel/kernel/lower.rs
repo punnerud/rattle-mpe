@@ -62,10 +62,10 @@ fn select(m: &mut M, g: &G, f: T, s: &mut Vec<T>) -> May<T> {
     let at = s.len() - 1 - indices(g, text(f));
     if top(s[at]) == 0 && native::is_literal(s[at]) {
         let con = native::peel(m, g, s[at])?;
-        assert!(top(con) == 0);
+        sure!(top(con) == 0);
         replace(s, at, con);
     }
-    assert!(former(f) == CASES);
+    sure!(former(f) == CASES);
     let mut e = enter(m, f);
     let t = iota(m, g, &mut e, text(f), f, s[at], s)?;
     let r = unwind(m, &mut e, t, s)?;
@@ -93,7 +93,7 @@ fn turn(m: &mut M, g: &G, cx: T, rules: &mut Vec<(T, T)>, what: usize, f: T, s: 
         push_back(s, f, 1);
         kid(f, 0)
     } else {
-        assert!(tag(f) == PROJ);
+        sure!(tag(f) == PROJ);
         let r = knot::simple(m, g, cx, rules, kid(f, 0))?;
         project(m, r, aux(f))?.0
     })
@@ -121,7 +121,7 @@ pub fn applied(m: &mut M, f: T, s: &Vec<T>) -> May<T> {
 pub fn simple(m: &mut M, g: &G, cx: T, rules: &mut Vec<(T, T)>, v: T) -> May<T> {
     if top(v) == 0 {
         let r = knot::whnf(m, g, cx, v)?;
-        assert!(top(r) == 0);
+        sure!(top(r) == 0);
         return Ok(r);
     }
     let known = ruled(rules, v);
@@ -158,7 +158,7 @@ fn picked(m: &mut M, mut t: T) -> T {
 
 /// The state with `p` for kid `at` of the application `part`.
 pub fn placed(m: &mut M, state: T, part: T, at: usize, p: T) -> May<T> {
-    assert!(tag(part) == APP);
+    sure!(tag(part) == APP);
     let to = with_kid(m, part, at, p)?;
     replaced(m, state, part, to)
 }
@@ -180,7 +180,7 @@ fn note(m: &mut M, kind: u8, part: T) -> May<T> {
 pub fn block(m: &mut M, g: &G, cx: T, from: T, n: usize) -> May<T> {
     let state = settled(m, g, cx, from)?;
     let kind = how::plan(&mut m.adv, g, cx, state)?;
-    assert!(kind < 16);
+    sure!(kind < 16);
     let (part, head) = (picked(m, state), n as u64 * 16 + kind as u64);
     let at = how::way(&mut m.adv);
     if kind == DO_SWITCH {

@@ -171,7 +171,7 @@ fn so_far(m: &M, cx: T, v: T) -> T {
 /// An operation at two texts: its answer if that is cheap. `strict`: they are forced from the left, as long as they are numerals.
 pub fn operation(m: &mut M, g: &G, cx: T, strict: bool, e: &Env, t: T) -> May<T> {
     let c = kid(t, 0);
-    assert!(tag(t) == APP && len(t) == 3 && closed(c) && !has_params(c));
+    sure!(tag(t) == APP && len(t) == 3 && closed(c) && !has_params(c));
     let x = argument(m, g, cx, true, strict, e, kid(t, 1))?;
     let y = argument(m, g, cx, true, how::goes_on(strict, x), e, kid(t, 2))?;
     let (a, b) = (so_far(m, cx, x), so_far(m, cx, y));
@@ -289,7 +289,7 @@ fn higher(m: &mut M, g: &G, cx: T, f: T, s: &mut Vec<T>) -> May<T> {
         return Ok(none());
     }
     let cases = expose(m, f)?;
-    assert!(tag(cases) == CASES && len(cases) > 0);
+    sure!(tag(cases) == CASES && len(cases) > 0);
     let mut kids = buffer(m);
     push_kids(&mut kids, cases, 0, len(cases));
     push_top(&mut kids, s, n);

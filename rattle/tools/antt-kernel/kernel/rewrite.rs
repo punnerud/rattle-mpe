@@ -174,7 +174,7 @@ pub fn text_of(m: &mut M, held: &Vec<T>, done: &mut Vec<(T, T)>, t: T) -> May<T>
     }
     if tag(t) == FVAR {
         let at = how::place_of(held, t);
-        assert!(same(held[at], t));
+        sure!(same(held[at], t));
         return mk0(m, BVAR, at as u64);
     }
     let known = ruled(done, t);

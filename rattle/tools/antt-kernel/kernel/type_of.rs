@@ -22,7 +22,7 @@ fn along_text(m: &mut M, pi: T, v: T, mut from: usize, to: usize) -> May<(T, usi
     let mut e = enter(m, pi);
     let mut t = text(pi);
     while from < to && tag(t) == PI {
-        assert!(len(t) == 2);
+        sure!(len(t) == 2);
         bind(&mut e, kid(v, from));
         t = kid(t, 1);
         from += 1;

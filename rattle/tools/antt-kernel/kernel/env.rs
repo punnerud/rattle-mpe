@@ -230,9 +230,9 @@ pub fn layer(m: &mut M, e: &Env, t: T) -> May<T> {
 #[inline(never)]
 fn any_layer(m: &mut M, e: &Env, t: T) -> May<T> {
     let k = tag(t);
-    assert!(k != BVAR && k < BINDERS);
+    sure!(k != BVAR && k < BINDERS);
     if k == FVAR {
-        assert!(closed(t));
+        sure!(closed(t));
         return Ok(t);
     }
     let mut kids = buffer(m);
@@ -244,13 +244,13 @@ fn any_layer(m: &mut M, e: &Env, t: T) -> May<T> {
             level::put_in(m, e.lv, kid(t, 1))?
         });
         if k == WCLO && aux(t) != 0 {
-            assert!(closed(kid(t, 2)));
+            sure!(closed(kid(t, 2)));
             kids.push(kid(t, 2));
         }
     } else if k >= LEVELED {
         kids.push(level::put_in(m, e.lv, kid(t, 0))?);
     } else if k >= STATIC {
-        assert!(closed(kid(t, 0)));
+        sure!(closed(kid(t, 0)));
         kids.push(kid(t, 0));
     }
     let from = kids.len();

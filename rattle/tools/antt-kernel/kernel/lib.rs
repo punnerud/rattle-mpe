@@ -19,6 +19,24 @@
 extern crate antt_proved_store as store;
 extern crate antt_proved_wide as wide;
 
+/// Changed for Rattle: the original panics at these places and its door catches it, and a panic here would end the
+/// process, so they refuse.
+#[macro_export]
+macro_rules! broken {
+    () => {
+        return Err(store::Stop::Broke)
+    };
+}
+
+#[macro_export]
+macro_rules! sure {
+    ($it:expr $(,)?) => {
+        if !($it) {
+            return Err(store::Stop::Broke);
+        }
+    };
+}
+
 /// Refuses, with one of the kinds of tag.rs.
 macro_rules! no {
     ($kind:expr) => {

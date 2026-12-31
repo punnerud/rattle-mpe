@@ -59,6 +59,8 @@ def return_types(text):
 
 def plain(text):
     """The text's lines, each with its number in `text`, with the four kinds taken out."""
+    # (a refusal where the original panics: see `sure!` in kernel/lib.rs; counted apart, in the README)
+    text = re.sub(r"(?<![\w_])sure!\(", "assert!(", text).replace("broken!()", "panic!()")
     text = re.sub(r"(?<=[\w)\]}])\?(?![\w'])", "", text)
     text = without_ok(return_types(text))
     text = re.sub(r"\breturn \(\);", "return;", text)

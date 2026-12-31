@@ -65,7 +65,7 @@ fn image_at_end(m: &mut M, s: T, i: usize) -> May<T> {
     } else if aux(s) == 4 && i < aux(a) as usize {
         var(m, aux(a) as usize - 1 - i)?
     } else {
-        assert!(aux(s) >= 3);
+        sure!(aux(s) >= 3);
         mk0(m, NIL, 0)?
     })
 }
@@ -114,7 +114,7 @@ fn subst_node(m: &mut M, lv: T, t: T, s: T) -> May<T> {
     let mut kids = buffer(m);
     if k >= BINDERS {
         let n = outside(k);
-        assert!(n <= len(t));
+        sure!(n <= len(t));
         push_substs(m, &mut kids, lv, t, s, 0, n)?;
         let inner = lifted(m, s)?;
         push_substs(m, &mut kids, lv, t, inner, n, len(t))?;
@@ -125,7 +125,7 @@ fn subst_node(m: &mut M, lv: T, t: T, s: T) -> May<T> {
         kids.push(kid(t, 0));
         push_substs(m, &mut kids, lv, t, s, 1, len(t))?;
     } else {
-        assert!(k > LEVEL);
+        sure!(k > LEVEL);
         push_substs(m, &mut kids, lv, t, s, 0, len(t))?;
     }
     finish(m, k, aux(t), kids)
@@ -144,7 +144,7 @@ pub fn subst(m: &mut M, lv: T, t: T, s: T) -> May<T> {
         return Ok(known);
     }
     advice::tick(&mut m.adv, len(t) as u64)?;
-    assert!(closed(lv));
+    sure!(closed(lv));
     let r = subst_node(m, lv, t, s)?;
     put(&mut m.memo, MEMO_SUBST, lv, t, s, none(), r)?;
     Ok(r)

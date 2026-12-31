@@ -93,7 +93,7 @@ fn spine(m: &mut M, nodes: &Vec<Node>, made: &Vec<T>, kind: u8, mut count: usize
     let (mut out, mut k) = (buffer(m), made.len() as u64);
     while count > 0 {
         let n = &nodes[k as usize];
-        assert!(n.tag == 7 && n.a > 0 && n.b > 0);
+        sure!(n.tag == 7 && n.a > 0 && n.b > 0);
         out.push(root(made, k - n.b));
         k -= n.a;
         count -= 1;
@@ -105,7 +105,7 @@ fn spine(m: &mut M, nodes: &Vec<Node>, made: &Vec<T>, kind: u8, mut count: usize
 
 /// The disjunction of the faces, and the system.
 pub fn system(m: &mut M, faces: &Vec<T>, terms: &Vec<T>) -> May<(T, T)> {
-    assert!(faces.len() == terms.len());
+    sure!(faces.len() == terms.len());
     if faces.len() == 0 {
         return Ok((mk0(m, BOT, 0)?, mk0(m, ABORT, 0)?));
     }
@@ -169,7 +169,7 @@ fn written_system(m: &mut M, made: &Vec<T>, xs: &Vec<u64>) -> May<T> {
 
 /// The node of this kind with all of `xs`, which are so many, for its kids.
 fn plain(m: &mut M, made: &Vec<T>, kind: u8, xs: &Vec<u64>, count: usize) -> May<T> {
-    assert!(xs.len() == count);
+    sure!(xs.len() == count);
     node(m, kind, 0, &children(Vec::new(), made, 0, xs, 0, 1))
 }
 
@@ -197,14 +197,14 @@ fn ext(m: &mut M, inside: T) -> May<T> {
     if tag(inside) == SUB {
         return mk3(m, EXT, 0, kid(inside, 0), kid(inside, 1), kid(inside, 2));
     }
-    assert!(tag(inside) == EXT);
+    sure!(tag(inside) == EXT);
     let (bot, abort) = (mk0(m, BOT, 0)?, mk0(m, ABORT, 0)?);
     mk3(m, EXT, aux(inside) + 1, inside, bot, abort)
 }
 
 fn spec(m: &mut M, made: &Vec<T>, xs: &Vec<u64>) -> May<T> {
     let head = child(made, xs[0]);
-    assert!(tag(head) == DATA);
+    sure!(tag(head) == DATA);
     let (p, nil) = (
         node(m, TUPLE, 0, &children(Vec::new(), made, 0, xs, 1, 1))?,
         mk0(m, NIL, 0)?,
@@ -215,7 +215,7 @@ fn spec(m: &mut M, made: &Vec<T>, xs: &Vec<u64>) -> May<T> {
 fn tcoe(m: &mut M, made: &Vec<T>, xs: &Vec<u64>) -> May<T> {
     let line = child(made, xs[2]);
     let sort = kid(line, 0);
-    assert!(tag(line) == LAM && len(line) == 1 && tag(sort) == DATA1);
+    sure!(tag(line) == LAM && len(line) == 1 && tag(sort) == DATA1);
     let p = mk1(m, LAM, DIMT as u64, kid(sort, 1))?;
     let indices = node(m, TUPLE, 0, &children(Vec::new(), made, 0, xs, 4, 1))?;
     mk6(
@@ -325,7 +325,7 @@ fn literal(m: &mut M, n: &Node) -> May<T> {
         0 => numeral(m, &n.xs)?,
         1 => mk0(m, CHAR, scalars(&n.xs)[0])?,
         _ => {
-            assert!(n.a == 2);
+            sure!(n.a == 2);
             let all = numbers(m, &scalars(&n.xs), 1)?;
             mk1(m, STR, 0, all)?
         }
@@ -416,7 +416,7 @@ fn build(
         48 => literal(m, n)?,
         49 => mk0(m, SYM, n.a)?,
         50 => spec(m, made, &n.xs)?,
-        _ => panic!(),
+        _ => broken!(),
     })
 }
 

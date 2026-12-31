@@ -208,7 +208,7 @@ pub fn elim_fhcom(m: &mut M, g: &G, d: T, x: T, e: T, indices: T, h: T) -> May<T
 
 /// E4, at the FCOE `h`.
 pub fn elim_fcoe(m: &mut M, d: T, x: T, e: T, h: T) -> May<T> {
-    assert!(tag(kid(x, 0)) == LIST);
+    sure!(tag(kid(x, 0)) == LIST);
     let mut params = buffer(m);
     push_entries(m, &mut params, e, decl::np(d))?;
     let (lv, p, z) = (

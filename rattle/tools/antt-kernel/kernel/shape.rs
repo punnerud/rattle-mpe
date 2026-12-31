@@ -219,7 +219,7 @@ fn equation(phi: T, n: usize) -> May {
 /// The disjunction of the faces, and the system of their terms.
 fn read_faces(m: &mut M, p: Place, faces: T, terms: T) -> May<(T, T)> {
     let mut i = len(faces);
-    assert!(len(terms) == i);
+    sure!(len(terms) == i);
     if i == 0 {
         return Ok((mk0(m, BOT, 0)?, mk0(m, LIST, ABORT as u64)?));
     }

@@ -39,7 +39,7 @@ pub fn begin(m: &mut M) -> May<Session> {
 }
 
 fn entry(m: &mut M, arity: u64, ty: T, body: T, seal: T) -> May<T> {
-    assert!(closed(ty) && closed(body));
+    sure!(closed(ty) && closed(body));
     mk3(m, LIST, arity, ty, body, seal)
 }
 
@@ -60,7 +60,7 @@ fn definition(m: &mut M, made: &Vec<T>, arity: u64, kind: u8, ty: T, body: u64) 
         2 => {
             want(tag(ty) == SUB, INVALID_SEAL)?;
             want(advice::cof::is_seal(kid(ty, 1)), INVALID_SEAL)?;
-            assert!(!is_none(kid(ty, 2)));
+            sure!(!is_none(kid(ty, 2)));
             entry(m, arity, kid(ty, 0), kid(ty, 2), kid(ty, 1))?
         }
         3 => mk1(m, PRF, 0, ty)?,
@@ -116,7 +116,7 @@ pub fn prepare(m: &mut M, g: &G, told: &Vec<Vec<u64>>, p: &Part, plan: &Vec<usiz
                 load::root(&made, ts[1]),
                 load::root(&made, ts[ts.len() - 1]),
             )?;
-            assert!(closed(all));
+            sure!(closed(all));
             all
         }
         Body::BindSort(_) | Body::BindOp(_, _) => none(),
@@ -262,7 +262,7 @@ fn above_all(order: &Vec<Vec<T>>, it: T) {
 /// The item comes to name these too, at a height that is no greater than it was.
 fn lower(m: &mut M, order: &mut Vec<Vec<T>>, k: u64, height: u64, mut names: Vec<T>) -> May {
     let old = stored(order, k);
-    assert!(!is_none(old) && height <= aux(old));
+    sure!(!is_none(old) && height <= aux(old));
     push_kids(&mut names, old, 0, len(old));
     let it = finish(m, LIST, height, names)?;
     above_all(order, it);
@@ -281,7 +281,7 @@ fn lower_all(m: &mut M, order: &mut Vec<Vec<T>>, heights: &Vec<u64>) -> May {
 
 fn give(m: &mut M, s: &mut Session, p: &Part, row: T, named: Vec<T>, heights: &Vec<u64>) -> May {
     let (old, k) = (late(&s.g, p.id)?, key(DEF, p.id));
-    assert!(aux(old) == aux(row) && same(kid(old, 0), kid(row, 0)));
+    sure!(aux(old) == aux(row) && same(kid(old, 0), kid(row, 0)));
     lower_all(m, &mut s.order, heights)?;
     let (height, names) = (aux(stored(&s.order, k)), rests_on(m, s, named)?);
     lower(m, &mut s.order, k, height, names)?;
@@ -290,7 +290,7 @@ fn give(m: &mut M, s: &mut Session, p: &Part, row: T, named: Vec<T>, heights: &V
 }
 
 fn add(m: &mut M, s: &mut Session, k: u64, named: Vec<T>, row: T, height: u64) -> May {
-    assert!(is_none(stored(&s.g.pages, k)) && is_none(stored(&s.order, k)));
+    sure!(is_none(stored(&s.g.pages, k)) && is_none(stored(&s.order, k)));
     let names = rests_on(m, s, named)?;
     let it = finish(m, LIST, height, names)?;
     above_all(&s.order, it);
@@ -300,7 +300,7 @@ fn add(m: &mut M, s: &mut Session, k: u64, named: Vec<T>, row: T, height: u64) -
 }
 
 fn add_binding(m: &mut M, s: &mut Session, p: &Part, ext: u64, k: u64, answer: u64) -> May {
-    assert!(!p.trusted && ext < 3 && is_none(stored(&s.g.pages, k)));
+    sure!(!p.trusted && ext < 3 && is_none(stored(&s.g.pages, k)));
     store_row(&mut s.g.pages, k, mk0(m, NAT, answer)?);
     Ok(())
 }
@@ -322,7 +322,7 @@ pub fn commit(
         Body::Gift(_) | Body::NoGift => give(m, s, p, row, named, heights)?,
         Body::BindSort(x) => add_binding(m, s, p, *x, key(NAT, *x), answer)?,
         Body::BindOp(x, _) => add_binding(m, s, p, *x, key(APP, p.id), answer)?,
-        Body::Judge(_, _, _) | Body::BuiltIn(_) => panic!(),
+        Body::Judge(_, _, _) | Body::BuiltIn(_) => broken!(),
     }
     Ok(())
 }
@@ -330,9 +330,9 @@ pub fn commit(
 /// Returns only if the row is an entry with a body, `whole` unpacks to it, and `ty` to its type.
 /// The answer is the entry without its body, made by the lasting machine `m`.
 pub fn packs(h: &mut store::Heap, m: &mut M, row: T, ty: &Packed, whole: &Packed) -> May<T> {
-    assert!(tag(row) == LIST && !is_none(kid(row, 1)));
-    assert!(same(unpack(h, ty)?, kid(row, 0)));
-    assert!(same(unpack(h, whole)?, row));
+    sure!(tag(row) == LIST && !is_none(kid(row, 1)));
+    sure!(same(unpack(h, ty)?, kid(row, 0)));
+    sure!(same(unpack(h, whole)?, row));
     let a = unpack(&mut m.h, ty)?;
     mk1(m, LIST, aux(row), a)
 }
@@ -349,7 +349,7 @@ pub fn shelve(
 ) -> May {
     match p.body {
         Body::Def(_, _, _, _) | Body::Gift(_) => {}
-        _ => panic!(),
+        _ => broken!(),
     }
     s.shelf.push(Shelved {
         id: p.id,
@@ -363,7 +363,7 @@ pub fn shelve(
 
 /// The key and the entry of a copy from a place of the shelf that was not empty, made by the lasting machine `m`.
 pub fn unpacked(m: &mut M, it: &Shelved) -> May<(u64, T)> {
-    assert!(it.row.code.len() != 0);
+    sure!(it.row.code.len() != 0);
     Ok((key(DEF, it.id), unpack(&mut m.h, &it.row)?))
 }
 

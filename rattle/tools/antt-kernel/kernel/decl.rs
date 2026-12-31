@@ -187,7 +187,7 @@ pub fn record_fields(r: T) -> T {
 
 #[inline(always)]
 pub fn has_levels(c: T, n: u64) -> May {
-    assert!(!is_none(kid(c, 0)));
+    sure!(!is_none(kid(c, 0)));
     want(len(kid(c, 0)) as u64 == n, LEVEL_ARITY)
 }
 
@@ -202,7 +202,7 @@ pub fn constant_type(d: T, c: T) -> May<T> {
     if tag(c) == DATA {
         return Ok(former_type(d, k));
     }
-    assert!(tag(c) == PATHCON);
+    sure!(tag(c) == PATHCON);
     want(dims(con(d, k)) != 0, CONSTRUCTOR_ARITY)?;
     Ok(path_type(con(d, k)))
 }

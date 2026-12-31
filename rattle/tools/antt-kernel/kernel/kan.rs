@@ -25,7 +25,7 @@ pub fn type_of(m: &mut M, g: &G, v: T) -> May<T> {
         let indices = applied(m, kid(v, 4), kid(v, 3))?;
         return mk3(m, DATA1, aux(v), kid(v, 0), kid(v, 1), indices);
     }
-    assert!(tag(v) == TCOE);
+    sure!(tag(v) == TCOE);
     let d = data::declaration_of(m, g, v)?;
     kan_data::land(m, d, v)
 }
@@ -43,9 +43,9 @@ fn sort_of(m: &mut M, g: &G, ty: T) -> May<T> {
     if tag(x) != DATA {
         return Ok(none());
     }
-    assert!(!data::is_open(g, aux(x) / PAIR));
+    sure!(!data::is_open(g, aux(x) / PAIR));
     let d = data::declaration_of(m, g, x)?;
-    assert!(data::count(ty) == decl::np(d) + decl::ni(d, second(x)));
+    sure!(data::count(ty) == decl::np(d) + decl::ni(d, second(x)));
     Ok(d)
 }
 
@@ -72,7 +72,7 @@ fn coe_declared(m: &mut M, g: &G, cx: T, v: T, z: u64, ty: T) -> May<T> {
     }
     let (p, f) = (params(m, d, ty)?, indices(m, d, ty)?);
     let (p, f) = (line(m, z, p)?, line(m, z, f)?);
-    assert!(top(data::head(ty)) <= z);
+    sure!(top(data::head(ty)) <= z);
     kan_data::coe_data(m, d, data::head(ty), v, p, f)
 }
 
@@ -115,7 +115,7 @@ fn lcoe(m: &mut M, g: &G, cx: T, v: T) -> May<T> {
     let (x, p, f) = (data::head(ty), params(m, d, ty)?, indices(m, d, ty)?);
     let (p, f) = (line(m, z, p)?, line(m, z, f)?);
     let p = inst(m, p, 0, kid(v, 0))?;
-    assert!(top(x) <= z);
+    sure!(top(x) <= z);
     mk6(
         m,
         FCOE,
@@ -229,7 +229,7 @@ fn hcom_con(m: &mut M, g: &G, v: T, d: T, ty: T, cap: T) -> May<T> {
     let (tube, b) = (dim_lam(m, tube)?, slice(m, TUPLE, 0, cap, 0, len(cap))?);
     let inner = mk6(m, HCOM, 0, kid(v, 0), kid(v, 1), rt, kid(v, 3), tube, b)?;
     let fields = kan_type::record(m, g, inner, top(inner), rt, decl::com_marks(c))?;
-    assert!(tag(fields) == TUPLE);
+    sure!(tag(fields) == TUPLE);
     slice(m, CON, aux(cap), fields, 0, len(fields))
 }
 
@@ -275,10 +275,10 @@ fn stays_anew(m: &mut M, g: &G, cx: T, ty: T, t: T) -> May<bool> {
         return Ok(is_numeral(d, t));
     }
     let (c, p) = (decl::con(d, second(t)), params(m, d, ty)?);
-    assert!(aux(t) / PAIR == aux(data::head(ty)) / PAIR && len(t) == decl::nf(c));
+    sure!(aux(t) / PAIR == aux(data::head(ty)) / PAIR && len(t) == decl::nf(c));
     let rt = data::at_one(m, kid(data::head(ty), 0), decl::fields_type(c), p)?;
     let rt = expose(m, rt)?;
-    assert!(tag(rt) == TUPLETY);
+    sure!(tag(rt) == TUPLETY);
     fields_stay(m, g, cx, rt, decl::com_marks(c), t)
 }
 
@@ -318,7 +318,7 @@ fn hcom_plain(m: &mut M, g: &G, cx: T, v: T, d: T, ty: T) -> May<T> {
     if tag(con) != CON {
         return Ok(none());
     }
-    assert!(aux(con) / PAIR == aux(data::head(ty)) / PAIR);
+    sure!(aux(con) / PAIR == aux(data::head(ty)) / PAIR);
     let clauses = cof::clauses(m, cx, kid(v, 3))?;
     let t = hcom_ground(m, g, cx, v, ty, cap, clauses)?;
     Ok(if !is_none(t) {
@@ -427,7 +427,7 @@ fn tcoe_path(m: &mut M, d: T, v: T, t: T) -> May<T> {
 
 fn tcoe_point(m: &mut M, d: T, v: T, t: T) -> May<T> {
     let row = decl::con(d, second(t));
-    assert!(
+    sure!(
         aux(t) / PAIR == aux(v) / PAIR
             && decl::sort(row) == second(v)
             && decl::dims(row) == 0
@@ -444,7 +444,7 @@ fn tcoe_point(m: &mut M, d: T, v: T, t: T) -> May<T> {
 
 #[inline(never)]
 fn tcoe(m: &mut M, g: &G, cx: T, v: T) -> May<T> {
-    assert!(!data::is_open(g, aux(v) / PAIR));
+    sure!(!data::is_open(g, aux(v) / PAIR));
     let (d, t) = (
         data::declaration_of(m, g, v)?,
         knot::whnf(m, g, cx, kid(v, 5))?,
@@ -491,7 +491,7 @@ pub fn compute(m: &mut M, g: &G, cx: T, v: T) -> May<T> {
 /// The declaration of an ELIM or an ELIM1.
 fn eliminated(m: &mut M, g: &G, x: T) -> May<T> {
     let d = data::declaration(m, g, aux(x) / PAIR)?;
-    assert!(
+    sure!(
         !data::is_open(g, aux(x) / PAIR)
             && !is_none(kid(x, 0))
             && len(kid(x, 0)) as u64 == decl::levels(d) + 1
@@ -502,7 +502,7 @@ fn eliminated(m: &mut M, g: &G, x: T) -> May<T> {
 /// The hypothesis for the recursive field `j` of the path constructor `t`, which is of the sort `k`.
 fn hypothesis(m: &mut M, d: T, row: T, v: T, t: T, j: usize, k: u64) -> May<T> {
     let (x, mut shared, mut vals) = (kid(v, 0), buffer(m), buffer(m));
-    assert!(k < PAIR);
+    sure!(k < PAIR);
     shared.push(mk1(m, ELIM, aux(x) / PAIR * PAIR + k, kid(x, 0))?);
     push_kids(&mut shared, v, 1, 1 + decl::ne(d));
     push_kids(&mut vals, v, 1, 1 + decl::np(d));
@@ -555,9 +555,9 @@ fn elim_path(m: &mut M, d: T, v: T, t: T) -> May<T> {
 #[expect(unused_variables)]
 pub fn eliminate(m: &mut M, g: &G, cx: T, v: T) -> May<T> {
     let (x, t) = (kid(v, 0), kid(v, len(v) - 1));
-    assert!(tag(v) == APP && tag(x) == ELIM);
+    sure!(tag(v) == APP && tag(x) == ELIM);
     let d = eliminated(m, g, x)?;
-    assert!(len(v) == 2 + decl::ne(d) + decl::ni(d, second(x)));
+    sure!(len(v) == 2 + decl::ne(d) + decl::ni(d, second(x)));
     Ok(if tag(t) == APP && tag(kid(t, 0)) == PATHCON {
         elim_path(m, d, v, t)?
     } else if tag(t) == FHCOM {
@@ -604,7 +604,7 @@ fn push_list(m: &mut M, out: &mut Vec<T>, l: T) -> May {
         out.push(kid(l, 0));
         l = expose(m, kid(l, 1))?;
     }
-    assert!(tag(l) == NIL);
+    sure!(tag(l) == NIL);
     Ok(())
 }
 
@@ -648,7 +648,7 @@ pub fn named(m: &mut M, g: &G, cx: T, v: T) -> May<T> {
         push_list(m, &mut kids, kid(v, 3))?;
         finish(m, APP, 0, kids)?
     } else {
-        assert!(tag(v) == ELIM1);
+        sure!(tag(v) == ELIM1);
         eliminated(m, g, v)?;
         let (shared, mut kids) = (spine(m, ELIM, v, a)?, buffer(m));
         kids.push(finish(m, CASES, 0, shared)?);

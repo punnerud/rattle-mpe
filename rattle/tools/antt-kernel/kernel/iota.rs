@@ -82,11 +82,11 @@ pub fn with_kid(m: &mut M, v: T, at: usize, p: T) -> May<T> {
 fn hypothesis(m: &mut M, d: T, c: T, cases: T, con: T, j: usize) -> May<T> {
     let all = expose(m, cases)?;
     let elim = kid(all, 0);
-    assert!(
+    sure!(
         tag(all) == CASES && tag(elim) == ELIM && !is_none(kid(elim, 0)) && len(kid(elim, 0)) > 0
     );
     let other = aux(elim) / PAIR * PAIR + (aux(decl::field(c, j)) - 1);
-    assert!(aux(decl::field(c, j)) <= PAIR);
+    sure!(aux(decl::field(c, j)) <= PAIR);
     let f = if other == aux(elim) {
         cases
     } else {
@@ -166,9 +166,9 @@ pub fn iota(m: &mut M, g: &G, e: &mut Env, t: T, cases: T, con: T, s: &mut Vec<T
     let (d, at) = (declaration(g, t), (aux(con) % PAIR) as usize);
     advice::eval::iota(&mut m.adv, con);
     let c = decl::con(d, at);
-    assert!(tag(con) == CON && aux(kid(t, 0)) == aux(con) / PAIR * PAIR + aux(c));
-    assert!(len(t) == 1 + decl::ne(d) && len(con) == decl::nf(c));
-    assert!(!is_none(d) && len(kid(kid(t, 0), 0)) as u64 == decl::levels(d) + 1 && aux(c) < PAIR);
+    sure!(tag(con) == CON && aux(kid(t, 0)) == aux(con) / PAIR * PAIR + aux(c));
+    sure!(len(t) == 1 + decl::ne(d) && len(con) == decl::nf(c));
+    sure!(!is_none(d) && len(kid(kid(t, 0), 0)) as u64 == decl::levels(d) + 1 && aux(c) < PAIR);
     s.truncate(s.len() - 1 - decl::ni(d, decl::sort(c)));
     let method = kid(t, len(t) - decl::nc(d) + at);
     if advice::eval::in_place(method, c) {

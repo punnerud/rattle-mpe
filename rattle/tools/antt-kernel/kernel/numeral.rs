@@ -177,6 +177,6 @@ pub fn with_word(m: &mut M, op: u8, x: T, y: u64) -> May<T> {
 
 pub fn is_below(m: &mut M, x: T, y: u64) -> May<bool> {
     let o = with_word(m, OP_COMPARE, x, y)?;
-    assert!(tag(o) == NAT);
+    sure!(tag(o) == NAT);
     Ok(aux(o) == 0)
 }

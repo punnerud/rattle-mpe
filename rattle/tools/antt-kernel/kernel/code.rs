@@ -67,7 +67,7 @@ fn new_entry(m: &mut M, g: &G, cx: T, f: T, count: T) -> May<T> {
     if !how::is_hot(&mut m.adv, f, n) || !knot::shaped(m, kid(f, 0))? {
         return Ok(none());
     }
-    assert!(fixed(f) == 2);
+    sure!(fixed(f) == 2);
     let (mut kids, mut s) = (buffer(m), Vec::new());
     kids.push(constant(kid(f, 0)));
     kids.push(constant(kid(f, 1)));
@@ -246,7 +246,7 @@ fn application(m: &mut M, g: &G, cx: T, regs: &Vec<T>, t: T, site: u64) -> May<T
 
 #[inline(always)]
 fn operation(m: &mut M, g: &G, cx: T, regs: &Vec<T>, t: T) -> May<T> {
-    assert!(tag(t) == APP && len(t) == 3);
+    sure!(tag(t) == APP && len(t) == 3);
     let r = native::at_sight(
         m,
         g,
@@ -263,13 +263,13 @@ fn operation(m: &mut M, g: &G, cx: T, regs: &Vec<T>, t: T) -> May<T> {
 
 #[inline(always)]
 fn successor(m: &mut M, g: &G, regs: &Vec<T>, t: T) -> May<T> {
-    assert!(tag(t) == CON && len(t) == 1);
+    sure!(tag(t) == CON && len(t) == 1);
     native::successor(m, g, aux(t), fetch(regs, kid(t, 0)))
 }
 
 #[inline(always)]
 fn field(m: &mut M, g: &G, cx: T, regs: &Vec<T>, t: T) -> May<T> {
-    assert!(tag(t) == PROJ && len(t) == 1);
+    sure!(tag(t) == PROJ && len(t) == 1);
     let v = project(m, fetch(regs, kid(t, 0)), aux(t))?.0;
     knot::whnf(m, g, cx, v)
 }
@@ -295,7 +295,7 @@ fn perform(m: &mut M, g: &G, cx: T, regs: &Vec<T>, kind: u8, code: T) -> May<T> 
 fn proceed(m: &mut M, g: &G, cx: T, mut code: T, regs: &mut Vec<T>) -> May<T> {
     loop {
         let kind = kind_of(code);
-        assert!(aux(code) / 16 == regs.len() as u64);
+        sure!(aux(code) / 16 == regs.len() as u64);
         if kind >= DO_RETURN {
             return Ok(code);
         } else if kind == DO_SWITCH {
@@ -349,7 +349,7 @@ fn start(m: &mut M, g: &G, cx: T, f: T, s: &mut Vec<T>) -> May<T> {
     push_all(&mut regs, s);
     s.truncate(0);
     let r = knot::execute(m, g, cx, kid(row, 1), regs, s)?;
-    assert!(!is_none(r));
+    sure!(!is_none(r));
     Ok(r)
 }
 

@@ -43,7 +43,7 @@ pub fn peel(m: &mut M, g: &G, v: T) -> May<T> {
         let proof = unit(m)?;
         return mk2(m, CON, first(g, EXT_CHAR)?, n, proof);
     }
-    assert!(tag(v) == STR);
+    sure!(tag(v) == STR);
     let list = kid(v, 0);
     if aux(v) >= len(list) as u64 {
         return mk0(m, CON, first(g, EXT_STRING)?);
@@ -61,7 +61,7 @@ pub fn take_apart(m: &mut M, g: &G, v: T, out: &mut Vec<T>) -> May<u64> {
         return Ok(first(g, EXT_NAT)? + 1);
     }
     let con = if tag(v) == CON { v } else { peel(m, g, v)? };
-    assert!(tag(con) == CON);
+    sure!(tag(con) == CON);
     push_kids(out, con, 0, len(con));
     Ok(aux(con))
 }
@@ -142,7 +142,7 @@ pub fn infer(m: &mut M, g: &G, cx: T, v: T) -> May<T> {
         want(chars::is_scalar(aux(v)), INVALID_LITERAL)?;
         sort(m, g, EXT_CHAR)?
     } else {
-        assert!(tag(v) == STR);
+        sure!(tag(v) == STR);
         scalars(v)?;
         sort(m, g, EXT_STRING)?
     })
@@ -308,7 +308,7 @@ fn at_numerals(m: &mut M, bound: u64, x: T, y: T) -> May<T> {
     if op != OP_COMPARE {
         return Ok(n);
     }
-    assert!(tag(n) == NAT);
+    sure!(tag(n) == NAT);
     mk0(m, CON, bound / 32 * PAIR + aux(n))
 }
 
@@ -332,10 +332,10 @@ fn on_numerals(m: &mut M, g: &G, cx: T, bound: u64, call: T) -> May<T> {
         return Ok(x);
     }
     if bound % 32 == 15 {
-        assert!(len(call) == 2);
+        sure!(len(call) == 2);
         return with_word(m, OP_LOG2, x, 0);
     }
-    assert!(len(call) == 3);
+    sure!(len(call) == 3);
     let y = as_numeral(m, g, cx, kid(call, 2))?;
     if is_none(y) || !advice::native::affords(&mut m.adv, bound, x, y)? {
         return Ok(none());
@@ -344,17 +344,17 @@ fn on_numerals(m: &mut M, g: &G, cx: T, bound: u64, call: T) -> May<T> {
 }
 
 fn on_char(m: &mut M, g: &G, cx: T, call: T) -> May<T> {
-    assert!(len(call) == 2);
+    sure!(len(call) == 2);
     let c = as_char(m, g, cx, kid(call, 1))?;
     if is_none(c) {
         return Ok(c);
     }
-    assert!(chars::is_scalar(aux(c)));
+    sure!(chars::is_scalar(aux(c)));
     mk0(m, NAT, chars::width(aux(c)))
 }
 
 fn on_two_texts(m: &mut M, g: &G, cx: T, bound: u64, call: T, mut s: Vec<u64>) -> May<T> {
-    assert!(len(call) == 3);
+    sure!(len(call) == 3);
     let (found, t) = as_text(m, g, cx, kid(call, 2))?;
     if !found {
         return Ok(none());
@@ -369,12 +369,12 @@ fn on_two_texts(m: &mut M, g: &G, cx: T, bound: u64, call: T, mut s: Vec<u64>) -
             advice::native::search(&mut m.adv, &s, &t)?;
             mk0(m, NAT, chars::find(&s, &t))?
         }
-        _ => panic!(),
+        _ => broken!(),
     })
 }
 
 fn char_at(m: &mut M, g: &G, cx: T, call: T, s: &Vec<u64>) -> May<T> {
-    assert!(len(call) == 3);
+    sure!(len(call) == 3);
     let a = as_numeral(m, g, cx, kid(call, 2))?;
     if is_none(a) {
         return Ok(a);
@@ -384,7 +384,7 @@ fn char_at(m: &mut M, g: &G, cx: T, call: T, s: &Vec<u64>) -> May<T> {
 }
 
 fn slice(m: &mut M, g: &G, cx: T, call: T, s: &Vec<u64>) -> May<T> {
-    assert!(len(call) == 4);
+    sure!(len(call) == 4);
     let a = as_numeral(m, g, cx, kid(call, 2))?;
     if is_none(a) {
         return Ok(a);
@@ -450,10 +450,10 @@ fn on_ascii(m: &mut M, g: &G, cx: T, bound: u64, call: T) -> May<T> {
         return Ok(none());
     }
     if bound % 32 == 21 {
-        assert!(len(call) == 3);
+        sure!(len(call) == 3);
         return mk0(m, CHAR, aux(kid(kid(v, 0), (aux(v) + aux(a)) as usize)));
     }
-    assert!(len(call) == 4);
+    sure!(len(call) == 4);
     let b = as_numeral(m, g, cx, kid(call, 3))?;
     if tag(b) != NAT {
         return Ok(none());
@@ -470,11 +470,11 @@ fn on_text(m: &mut M, g: &G, cx: T, bound: u64, call: T) -> May<T> {
     }
     Ok(match (bound % 32) as u8 {
         OP_LEN => {
-            assert!(len(call) == 2);
+            sure!(len(call) == 2);
             mk0(m, NAT, chars::bytes(&s))?
         }
         OP_COUNT => {
-            assert!(len(call) == 2);
+            sure!(len(call) == 2);
             mk0(m, NAT, s.len() as u64)?
         }
         OP_CHAR_AT => char_at(m, g, cx, call, &s)?,
@@ -485,9 +485,9 @@ fn on_text(m: &mut M, g: &G, cx: T, bound: u64, call: T) -> May<T> {
 
 /// The answer of an operation at just its arguments (one flat APP), which are forced; or none.
 pub fn operate(m: &mut M, g: &G, cx: T, call: T) -> May<T> {
-    assert!(tag(call) == APP);
+    sure!(tag(call) == APP);
     let bound = binding(g, kid(call, 0));
-    assert!(bound % 32 != 0);
+    sure!(bound % 32 != 0);
     let answer = if bound % 32 < 16 {
         on_numerals(m, g, cx, bound, call)?
     } else if bound % 32 == 16 {

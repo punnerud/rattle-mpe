@@ -101,7 +101,7 @@ fn fields(
     while k < n {
         advice::tick(&mut m.adv, 1)?;
         let pi = expose(m, tele)?;
-        assert!(former(pi) == PI);
+        sure!(former(pi) == PI);
         let a = part(m, pi, 0)?;
         let l = line(m, z, a)?;
         out.push(field(
@@ -128,11 +128,11 @@ pub fn record(m: &mut M, g: &G, v: T, z: u64, ty: T, marks: T) -> May<T> {
         let out = fields(m, g, v, z, ty, marks, kid(ty, 1), len(kid(ty, 0)), out)?;
         finish(m, REC, 0, out)?
     } else {
-        assert!(tag(ty) == TUPLETY);
+        sure!(tag(ty) == TUPLETY);
         let out = fields(m, g, v, z, ty, marks, kid(ty, 0), aux(ty) as usize, out)?;
         finish(m, TUPLE, 0, out)?
     };
-    assert!(top(it) <= z);
+    sure!(top(it) <= z);
     Ok(it)
 }
 
@@ -141,7 +141,7 @@ pub fn record(m: &mut M, g: &G, v: T, z: u64, ty: T, marks: T) -> May<T> {
 /// Kid `which` of the innermost of the `k + 1` binders of an extension type, with its dimensions at the indices from `base` on.
 fn under_dims(m: &mut M, ty: T, k: usize, which: usize, base: usize) -> May<T> {
     advice::stack(&m.adv)?;
-    assert!(former(ty) == EXT && aux(text(ty)) == k as u64);
+    sure!(former(ty) == EXT && aux(text(ty)) == k as u64);
     let name = top(ty);
     let i = dimension(m, name)?;
     let x = inst(m, ty, if k == 0 { which } else { 0 }, i)?;
@@ -169,7 +169,7 @@ fn cube(m: &mut M, mut body: T, mut n: usize) -> May<T> {
         n -= 1;
         body = mk1(m, ELAM, 0, body)?;
     }
-    assert!(closed(body));
+    sure!(closed(body));
     Ok(body)
 }
 
@@ -191,7 +191,7 @@ pub fn coe_ext(m: &mut M, g: &G, v: T, z: u64, ty: T) -> May<T> {
         let body = mk4(m, COE, 0, kid(v, 0), kid(v, 1), l, e)?;
         return cube(m, body, k + 1);
     }
-    assert!(top(phi) <= z && tag(phi) >= TOP && tag(phi) <= COR);
+    sure!(top(phi) <= z && tag(phi) >= TOP && tag(phi) <= COR);
     let args = [kid(v, 0), kid(v, 1), l, phi, ext_line(m, z, ty, k, 2)?, e];
     let (t, args) = (rule_text(g, codes::COM), tail(m, &args, 0));
     let body = substituted(m, t, none(), args)?;
@@ -303,7 +303,7 @@ fn for_all(m: &mut M, z: u64, phi: T) -> May<T> {
         let (a, b) = (for_all(m, z, kid(phi, 0))?, for_all(m, z, kid(phi, 1))?);
         mk2(m, tag(phi), 0, a, b)?
     } else {
-        assert!(top(phi) <= z && (tag(phi) == FVAR || tag(phi) >= TOP && tag(phi) <= HELD));
+        sure!(top(phi) <= z && (tag(phi) == FVAR || tag(phi) >= TOP && tag(phi) <= HELD));
         phi
     })
 }

@@ -23,7 +23,7 @@ pub fn check_rec(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T, ty: T) -> May {
     let rt = record_form(m, g, cx, ty)?;
     want(tag(rt) == RECTY, EXPECTED_RECORD)?;
     want(len(kid(t, 0)) == len(kid(rt, 0)), FIELD_MISMATCH)?;
-    assert!(len(t) == 1 + len(kid(t, 0)));
+    sure!(len(t) == 1 + len(kid(t, 0)));
     want(same_labels(kid(t, 0), kid(rt, 0)), FIELD_MISMATCH)?;
     entries(m, g, cx, s, t, 1, kid(rt, 1))?;
     Ok(())
@@ -98,7 +98,7 @@ fn infer_lcoe(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T) -> May<T> {
 
 fn infer_tcoe(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T) -> May<T> {
     let v = layer(m, &s.terms, t)?;
-    assert!(tag(v) == TCOE);
+    sure!(tag(v) == TCOE);
     let d = indexed(m, g, v)?;
     let r = checked_as(m, g, cx, s, kid(t, 1), DIMT)?;
     checked_as(m, g, cx, s, kid(t, 2), DIMT)?;

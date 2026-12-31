@@ -149,7 +149,7 @@ fn own_faces(m: &mut M, mut t: T, n: usize) -> May {
         t = inner_ext(t);
     }
     let ends = advice::check::ends_on(&mut m.adv, kid(t, 1), kid(t, 2), n)?;
-    assert!(ends.len() == n);
+    sure!(ends.len() == n);
     want(
         tag(kid(t, 1)) == BOT || holds_at(m, kid(t, 1), &ends)?,
         EXT_BOUNDARY_SCOPE,
@@ -200,7 +200,7 @@ pub fn infer_eapp(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T) -> May<T> {
 
 /// The text is a line of types; the answer is its value.
 fn line_of_types(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T) -> May<T> {
-    assert!(tag(t) == LAM);
+    sure!(tag(t) == LAM);
     let (next, dim) = (s.next, mk0(m, DIMT, 0)?);
     assume(m, cx, s, dim, dim)?;
     kan_type(m, g, cx, s, kid(t, 0), NOT_KAN)?;

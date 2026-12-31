@@ -25,7 +25,7 @@ fn sort_of_product(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T, dom: T) -> May<
 fn body(m: &mut M, g: &G, cx: T, s: &mut Scope, dom: T, t: T, ty: T) -> May {
     if former(dom) == PRF {
         let prf = expose(m, dom)?;
-        assert!(tag(prf) == PRF);
+        sure!(tag(prf) == PRF);
         check_under(m, g, cx, s, kid(prf, 0), t, ty)?
     } else {
         knot::check(m, g, cx, s, t, ty)?
@@ -63,10 +63,10 @@ fn sort_of_pi(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T) -> May<T> {
 fn telescope(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T, n: usize) -> May<T> {
     advice::stack(&m.adv)?;
     if n == 0 {
-        assert!(tag(t) == NIL);
+        sure!(tag(t) == NIL);
         return level::zero(m);
     }
-    assert!(tag(t) == PI);
+    sure!(tag(t) == PI);
     let first = kan_type(m, g, cx, s, kid(t, 0), EXPECTED_TYPE)?;
     let (next, dom) = (s.next, val(m, s, t, 0)?);
     assume(m, cx, s, dom, dom)?;
@@ -78,10 +78,10 @@ fn telescope(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T, n: usize) -> May<T> {
 /// The labels differ: advice gives the place of each in their order, and a label is found again at its place.
 pub fn distinct(labels: T) -> May {
     let order = advice::check::order(labels);
-    assert!(order.len() == len(labels));
+    sure!(order.len() == len(labels));
     let mut i = 0;
     while i < len(labels) {
-        assert!(order[i] < len(labels));
+        sure!(order[i] < len(labels));
         if i > 0 {
             want(
                 aux(kid(labels, order[i - 1])) < aux(kid(labels, order[i])),
@@ -96,7 +96,7 @@ pub fn distinct(labels: T) -> May {
 fn sort_of_term(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T) -> May<T> {
     let ty = knot::infer(m, g, cx, s, t)?;
     let k = headed(m, g, cx, ty, UNIV, EXPECTED_TYPE)?;
-    assert!(top(k) == 0);
+    sure!(top(k) == 0);
     Ok(k)
 }
 
@@ -115,7 +115,7 @@ fn sort_rule(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T) -> May<T> {
 /// The levels of a constant, and its type as a text under them.
 #[inline(always)]
 fn declared(m: &mut M, g: &G, s: &Scope, c: T) -> May<(T, T)> {
-    assert!(!is_none(kid(c, 0)));
+    sure!(!is_none(kid(c, 0)));
     Ok((
         level::put_in(m, s.terms.lv, kid(c, 0))?,
         globals::type_text(m, g, c)?,
@@ -165,7 +165,7 @@ fn infer_the(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T) -> May<T> {
 fn infer_univ(m: &mut M, s: &Scope, t: T) -> May<T> {
     let u = later(m, &s.terms, t)?;
     let u = expose(m, u)?;
-    assert!(tag(u) == UNIV);
+    sure!(tag(u) == UNIV);
     level::succ(m, u)
 }
 
@@ -355,7 +355,7 @@ pub fn check(m: &mut M, g: &G, cx: T, s: &mut Scope, t: T, ty: T) -> May {
     if tag(ty) == PRE {
         sort_of(m, g, cx, s, t)?;
     } else if advice::check::is_checked(t, ty)? {
-        assert!(!is_none(ty) && tag(ty) != SORT);
+        sure!(!is_none(ty) && tag(ty) != SORT);
         once(m, g, cx, s, t, ty)?;
     } else {
         let found = infer(m, g, cx, s, t)?;

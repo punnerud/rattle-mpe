@@ -25,10 +25,10 @@ fn next_to(m: &mut M, g: &G, cx: T, t: T, k: usize) -> May<T> {
             globals::body_text(m, g, cx, t)?
         }
     } else if tag(t) == DATA {
-        assert!(closed(t) && aux(t) % PAIR == 0 && k < 2);
+        sure!(closed(t) && aux(t) % PAIR == 0 && k < 2);
         data::con_type(m, g, t, aux(t) + k as u64)?
     } else {
-        assert!(
+        sure!(
             tag(t) != FVAR && (tag(t) < STATIC || tag(t) >= BINDERS) && (k == 0 || !is_closure(t))
         );
         kid(t, k)
@@ -58,7 +58,7 @@ fn explore(m: &mut M, g: &G, cx: T, root: T) -> May<Vec<T>> {
 
 fn pick(m: &mut M, g: &G, near: &Vec<T>, ch: u8) -> May<T> {
     let t = near[advice::native::pick(&m.adv, g, near, ch)?];
-    assert!(closed(t) && top(t) == 0);
+    sure!(closed(t) && top(t) == 0);
     Ok(t)
 }
 
@@ -83,7 +83,7 @@ fn sort_at(m: &mut M, s: &Site, k: u64) -> May<T> {
             let rest = mk2(m, PI, 0, s.n, s.n)?;
             mk2(m, PI, 0, s.n, rest)?
         }
-        _ => panic!(),
+        _ => broken!(),
     })
 }
 
@@ -121,7 +121,7 @@ fn constructor(m: &mut M, s: &Site, code: u64, k: u64) -> May<T> {
             let body = two_fields(m, aux(s.t) + 1)?;
             two_lams(m, body)?
         }
-        _ => panic!(),
+        _ => broken!(),
     })
 }
 
@@ -145,7 +145,7 @@ fn equal(m: &mut M, g: &G, cx: T, ty: T, a: T, b: T) -> May {
 
 fn itself(m: &mut M, g: &G, s: &Site, ty: T) -> May<T> {
     let own = knot::type_of(m, g, s.cx, s.root)?;
-    assert!(!is_none(own));
+    sure!(!is_none(own));
     want(knot::conv_ty(m, g, s.cx, own, ty)?, INVALID_SIGNATURE)?;
     Ok(s.root)
 }
@@ -168,10 +168,10 @@ fn meaning(m: &mut M, g: &G, s: &Site, near: &Vec<T>, ch: u8) -> May<T> {
         }
         4 => pick(m, g, near, ch)?,
         5 => {
-            assert!(aux(s.c) == native::first(g, EXT_CHAR)?);
+            sure!(aux(s.c) == native::first(g, EXT_CHAR)?);
             mk0(m, CHAR, 0)?
         }
-        _ => panic!(),
+        _ => broken!(),
     };
     check::definition(m, g, s.cx, ty, t)?;
     Ok(t)
@@ -324,7 +324,7 @@ pub fn sort(m: &mut M, g: &G, ext: u64, id: u64) -> May<u64> {
 /// Part 7, as a task. After it a NAT whose aux is the answer may stand under (APP, id).
 pub fn op(m: &mut M, g: &G, ext: u64, k: u64, id: u64) -> May<u64> {
     let op = advice::native::operation(g, ext, k)?;
-    assert!(0 < op && op < 24 && ext == crate::numeral::order(op as u64, 16));
+    sure!(0 < op && op < 24 && ext == crate::numeral::order(op as u64, 16));
     let levels = mk0(m, LIST, 0)?;
     let root = mk1(m, DEF, id, levels)?;
     Ok(lawful(m, g, ext, native::first(g, ext)?, op, root)? * 32 + op as u64)

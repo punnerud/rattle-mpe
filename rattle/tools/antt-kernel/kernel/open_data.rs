@@ -19,7 +19,7 @@ pub fn which(v: T) -> usize {
 /// Appends the `n` entries of a TUPLE.
 fn push_tuple(m: &mut M, out: &mut Vec<T>, v: T, n: usize) -> May {
     let t = expose(m, v)?;
-    assert!(tag(t) == TUPLE && len(t) == n);
+    sure!(tag(t) == TUPLE && len(t) == n);
     push_kids(out, t, 0, n);
     Ok(())
 }
@@ -32,7 +32,7 @@ fn entries(m: &mut M, v: T) -> May<T> {
         out.push(kid(l, 0));
         l = expose(m, kid(l, 1))?;
     }
-    assert!(tag(l) == NIL);
+    sure!(tag(l) == NIL);
     finish(m, LIST, 0, out)
 }
 
@@ -43,7 +43,7 @@ pub fn on_face(m: &mut M, g: &G, cx: T, v: T) -> May<T> {
     }
     let d = data::declaration_of(m, g, v)?;
     let (c, rs) = (decl::con(d, which(v)), entries(m, kid(v, 3))?);
-    assert!(len(rs) == decl::dims(c) && len(rs) != 0);
+    sure!(len(rs) == decl::dims(c) && len(rs) != 0);
     let phi = data::at_kids(m, kid(v, 0), decl::face(c), rs, 0, len(rs))?;
     if !cof::holds(m, cx, phi)? {
         return Ok(none());

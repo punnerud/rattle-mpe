@@ -101,7 +101,7 @@ fn abstract_kids(m: &mut M, z: u64, k: usize, v: T) -> May<T> {
         if top(x) <= z {
             kids.push(x);
         } else {
-            assert!(j >= from);
+            sure!(j >= from);
             kids.push(knot::abstracted(m, z, k + binds(tag(v), j), x)?);
         }
         j += 1;
@@ -117,7 +117,7 @@ fn abstract_text(m: &mut M, z: u64, k: usize, v: T) -> May<T> {
         lv: kid(v, 1),
     };
     let (mut kids, n) = (buffer(m), loose(kid(v, 0)));
-    assert!(top(e.lv) <= z && closed(e.lv));
+    sure!(top(e.lv) <= z && closed(e.lv));
     kids.push(knot::abstracted(m, z, n, kid(v, 0))?);
     kids.push(e.lv);
     let mut i = 0;
@@ -136,10 +136,10 @@ pub fn abstracted(m: &mut M, z: u64, k: usize, v: T) -> May<T> {
     }
     let index = bvar(m, k)?;
     if tag(v) == FVAR {
-        assert!(aux(v) == z);
+        sure!(aux(v) == z);
         return Ok(index);
     }
-    assert!(tag(v) != BVAR);
+    sure!(tag(v) != BVAR);
     if !is_closure(v) && weight(v) <= 24 {
         return abstract_kids(m, z, k, v);
     }
@@ -162,6 +162,6 @@ pub fn abstracted(m: &mut M, z: u64, k: usize, v: T) -> May<T> {
 pub fn line(m: &mut M, z: u64, v: T) -> May<T> {
     let body = abstracted(m, z, 0, v)?;
     let it = dim_lam(m, body)?;
-    assert!(closed(it));
+    sure!(closed(it));
     Ok(it)
 }

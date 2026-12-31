@@ -189,7 +189,7 @@ fn domain_after(m: &mut M, chain: T, a: T, mut j: usize, k: usize) -> May<T> {
         } else {
             let rest = later(m, &e, t)?;
             let pi = expose(m, rest)?;
-            assert!(former(pi) == PI);
+            sure!(former(pi) == PI);
             e = enter(m, pi);
             t = text(pi);
         }

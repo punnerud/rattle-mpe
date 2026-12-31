@@ -182,7 +182,7 @@ fn fields_and_hyps(m: &mut M, fs: T, mut n: usize) -> May<(T, T)> {
 
 /// `allEnv`, or else `extEnv`, over the parameters.
 fn field_env(m: &mut M, fs: T, ps: T, xs: T, all: bool) -> May<T> {
-    assert!(len(xs) == len(fs));
+    sure!(len(xs) == len(fs));
     let mut s = env_of(m, ps)?;
     let mut j = 0;
     while j < len(fs) {
@@ -329,7 +329,7 @@ fn read_fcoe(m: &mut M, o: Own, w: Reading, b: T) -> May<(T, T)> {
 
 pub fn read(m: &mut M, o: Own, w: Reading, b: T) -> May<(T, T)> {
     advice::tick(&mut m.adv, 64)?;
-    assert!(closed(o.lv));
+    sure!(closed(o.lv));
     let kind = aux(b);
     Ok(if kind == NONE as u64 {
         let t = knot::subst(m, o.lv, kid(b, 0), w.s)?;
@@ -689,7 +689,7 @@ fn own(m: &mut M, d: T) -> May<Own> {
 /// The row of a data declaration.
 pub fn data(m: &mut M, raw: T) -> May<T> {
     want(decl::ns(raw) > 0, INVALID_SIGNATURE)?;
-    assert!(tag(kid(raw, 1)) == UNIV);
+    sure!(tag(kid(raw, 1)) == UNIV);
     let (o, id) = (own(m, raw)?, mk0(m, NAT, aux(raw))?);
     knot::avoids(m, id, kid(raw, 2))?;
     knot::avoids(m, id, kid(raw, 3))?;
@@ -722,7 +722,7 @@ pub fn data(m: &mut M, raw: T) -> May<T> {
 
 /// The row of a record declaration.
 pub fn record(m: &mut M, raw: T) -> May<T> {
-    assert!(tag(kid(raw, 1)) == UNIV && len(kid(raw, 3)) == len(kid(raw, 4)));
+    sure!(tag(kid(raw, 1)) == UNIV && len(kid(raw, 3)) == len(kid(raw, 4)));
     let nil = mk0(m, NIL, 0)?;
     let (ty, tele) = (
         chain(m, PI, kid(raw, 2), kid(raw, 1))?,
