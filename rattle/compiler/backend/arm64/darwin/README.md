@@ -705,6 +705,21 @@ following.
     mapped by `IsLowPath`, which is proved from `loaded_low` and `room_low`. What macOS does with a pointer above 2^47
     (`EFAULT`) isn't modelled: the row doesn't cover it.
 
+31. **`renameatx_np`, `renameat`, `linkat` and `symlinkat` read no byte of either path after its first zero.** It is
+    assumed of each that of the program's memory macOS reads nothing but the two paths (X1 and X3; X0 and X2 for
+    `symlinkat`, whose first string is what the link is to hold), each from its first byte up to and including its first
+    zero, and writes nothing. They may be the same bytes, since both are only read. **No order of the accesses is
+    assumed, and a real kernel may read either path once or more, at any time before the call returns**: the call holds
+    both until then. Where Apple's published kernel does this: `bsd/vfs/vfs_syscalls.c` (`renameat_internal` and
+    `linkat_internal` look both paths up by `namei`, as in 30; `symlinkat_internal` copies its first string with
+    `copyinstr`, of at most 1024 bytes, and looks the second up), read on 31 December and not run.
+
+    What 30 says of the model's kernel being given more than macOS looks at, of a path that can't be read and of where
+    a path is holds for each of the two. The stand-in reads the first path and then the second, one word for each byte,
+    so 8195 words. Tried on 31 December on the M3 Pro (macOS 26.7.2) and the M1 (26.7.1): for each of the four, with
+    the first or the second path in a page that may not be read, or running into one, the call gives -1 and `EFAULT`,
+    and with no zero -1 and `ENAMETOOLONG`, and the program's memory is as it was.
+
 **A read with no room** is a `pread$NOCANCEL` of 0 bytes at offset 0 here, since macOS's `read` of 0 bytes throws a datagram away that
 waits in a socket, and Linux's leaves it. MIR's trace has it as the `read` that the program asked for (`reads_nothing` in
 `service_for`), so for such a call this assumes that `pread$NOCANCEL` does what an empty `read` may do. It fails where a file has no
