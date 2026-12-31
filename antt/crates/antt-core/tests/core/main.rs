@@ -12,6 +12,8 @@ mod forged;
 mod honest;
 mod literals;
 mod mixed;
+#[cfg(windows)]
+mod refused_memory;
 mod shown;
 
 use antt_terms::globals::ItemRef;

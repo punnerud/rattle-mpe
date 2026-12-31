@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, which is Linux's")]
 fn a_running_antt_gets_no_huge_pages() {
     let mut antt = Command::new(common::antt_program())
         .arg("lsp")

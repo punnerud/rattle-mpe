@@ -169,7 +169,7 @@ fn a_folder_gives_a_line_for_each_checked_file() {
         "", ".Axiom", ".Covers", ".Holed", ".Nat", ".Noted", ".R", ".Top", ".Unused", ".Uses",
         ".Wrong",
     ]
-    .map(|m| format!("cache/l{m}.oantt"))
+    .map(|m| common::native(&format!("cache/l{m}.oantt")))
     .to_vec();
     expected.sort();
     assert_eq!(files, expected);
@@ -384,11 +384,11 @@ fn the_lines_say_what_a_run_that_loads_the_files_says() {
         for line in lines.iter().filter(|l| l["kind"] == "module") {
             let name = line["module"].as_str().expect("a name");
             let file = match name.strip_prefix("l.") {
-                Some(own) => format!("src/{own}.antt: "),
+                Some(own) => common::native(&format!("src/{own}.antt: ")),
                 None => continue,
             };
             let said = check.stderr.lines().find(|l| {
-                l.trim_start_matches("./").starts_with(&file)
+                common::undotted(l).starts_with(&file)
                     && l.contains("unchanged since it was last checked")
             });
             let said = said.unwrap_or_else(|| panic!("no line of {name}:\n{}", check.stderr));
@@ -728,12 +728,13 @@ fn the_run_goes_on_past_a_refused_file() {
         .filter(|l| l.get("refused").is_some())
         .map(|l| &l["file"])
         .collect();
-    assert_eq!(refused, [&json!("cache/l.Noted.oantt"), &json!(PACK)]);
+    let noted = json!(common::native("cache/l.Noted.oantt"));
+    assert_eq!(refused, [&noted, &json!(PACK)]);
     // (in the folder the pack is passed over; named itself it is refused for what it is)
     assert_eq!(lines[12]["kind"], json!("record-pack"), "{}", lines[12]);
     assert_eq!(
         (&lines[11]["file"], &lines[11]["module"]),
-        (&json!("cache/l.Nat.oantt"), &json!("l.Nat"))
+        (&json!(common::native("cache/l.Nat.oantt")), &json!("l.Nat"))
     );
     // (what is refused before any file is read keeps its place too)
     std::fs::create_dir_all(p.0.join("bare")).expect("a folder");
@@ -756,6 +757,10 @@ fn the_run_goes_on_past_a_refused_file() {
 /// A folder below the one that was named, which cannot be listed, costs what lies in it and no other file: it has a refused line at its place. (It is nested so deep that its
 /// path is longer than the system takes. The tests run as root on some machines, for whom no folder is closed.)
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "Windows lists a folder whose path is this long: no folder that it cannot list is made this way"
+)]
 fn a_subfolder_that_cannot_be_listed_costs_no_other_file() {
     let p = Project::new("deep");
     // (each step goes down by a short relative name, which the system takes at any depth)
@@ -826,7 +831,9 @@ fn a_reader_that_goes_away_is_no_failure() {
     let p = Project::new("gone");
     let nat = p.file("Nat");
     let mut args = vec!["print", "--json", "-j", "2"];
-    args.extend(std::iter::repeat_n(&nat[..], 3000));
+    // (Windows takes no command line past 32,767 characters)
+    let named = if cfg!(windows) { 1500 } else { 3000 };
+    args.extend(std::iter::repeat_n(&nat[..], named));
     let run = |out: std::process::Stdio| {
         let mut child = Command::new(common::antt_program())
             .current_dir(&p.0)

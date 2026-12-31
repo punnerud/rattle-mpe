@@ -98,6 +98,7 @@ jobs:
         run: |
           cd all/antt
           cargo test -p antt-win --test commit -- --nocapture
+          cargo test -p antt-core --test antt_core_alone refused_memory -- --nocapture
 
   # The whole workspace's tests, unoptimized. Linux runs them from the same tar, so that a test which needs a file that
   # the tar lacks is told apart from one that fails on Windows. On Windows they are too long for one job: `oracle` is

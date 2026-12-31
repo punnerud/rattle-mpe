@@ -225,20 +225,15 @@ fn run_as(command: &str, tag: &str, files: &[(&str, &str)]) -> std::process::Out
 }
 
 fn run_with(words: &[&str], tag: &str, files: &[(&str, &str)]) -> std::process::Output {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let dir = tmp.join(format!("grind-{tag}-{}", common::unique()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let at = |p: &str| root.join(p).display().to_string();
     let project = format!(
         r#"{{ "name": "scratch", "src": ".", "native-extensions": ["nat"],
   "mounts": {{ "native": "{}", "std": "{}" }} }}"#,
-        at("lib/native"),
-        at("lib"),
+        common::in_the_tree("lib/native"),
+        common::in_the_tree("lib"),
     );
     std::fs::write(dir.join("antt-project.json"), project).unwrap();
     for (name, text) in files {

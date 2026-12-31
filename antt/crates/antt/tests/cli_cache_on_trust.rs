@@ -379,12 +379,20 @@ fn nf_and_type_say_what_their_answer_rests_on() {
         ])
     );
     // a reader that takes none of the answer still gets the note
-    let full = std::fs::File::options().write(true).open("/dev/full");
+    // (only Linux has a device with no room: elsewhere the answer goes to a pipe that nobody reads)
+    let full: std::process::Stdio = if cfg!(target_os = "linux") {
+        let full = std::fs::File::options().write(true).open("/dev/full");
+        full.expect("/dev/full").into()
+    } else {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        writer.into()
+    };
     let out = Command::new(common::antt_program())
         .args(["nf", "src/Top.antt", "p"])
         .current_dir(&t.dir)
         .env("ANTT_CACHE_DIR", &t.cache)
-        .stdout(full.expect("/dev/full"))
+        .stdout(full)
         .output()
         .expect("antt runs");
     let said = String::from_utf8_lossy(&out.stderr);

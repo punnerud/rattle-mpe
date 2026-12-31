@@ -7,7 +7,7 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 /// A module of the scratch library, and what `antt report` is to say of it.
@@ -97,10 +97,6 @@ const MODULES: [Module; 10] = [
 
 #[test]
 fn clients_go_by_the_interface_alone_and_the_controls_are_refused() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
     // a project of its own beside the library
     let dir =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("m-types-{}", std::process::id()));
@@ -108,7 +104,7 @@ fn clients_go_by_the_interface_alone_and_the_controls_are_refused() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     let project = format!(
         r#"{{ "name": "scratch", "mounts": {{ "std": "{}" }} }}"#,
-        root.join("lib").display(),
+        common::in_the_tree("lib"),
     );
     std::fs::write(dir.join("antt-project.json"), project).unwrap();
     let mods: String = (MODULES.iter())

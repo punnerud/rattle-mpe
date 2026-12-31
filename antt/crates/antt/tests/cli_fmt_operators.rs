@@ -649,7 +649,12 @@ fn a_core_file_is_left_alone() {
         .arg(dir.join("A.core.antt"))
         .output()
         .expect("antt runs");
-    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("not formatted: `antt fmt` lays out surface files"),
+        "{said}"
+    );
     let left = std::fs::read_to_string(dir.join("A.core.antt")).expect("readable");
     assert_eq!(left, text);
 }

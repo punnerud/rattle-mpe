@@ -810,11 +810,47 @@ pub fn uri_to_path(uri: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8(out).unwrap_or_else(|_| rest.to_owned())
+    let path = String::from_utf8(out).unwrap_or_else(|_| rest.to_owned());
+    if cfg!(windows) {
+        windows_path(path)
+    } else {
+        path
+    }
+}
+
+/// What follows `file://` in a URI, decoded, as Windows writes the path: `/c:/a` is `c:\a`, and `server/share` is
+/// `\\server\share`. Another is left as it is.
+pub(crate) fn windows_path(said: String) -> String {
+    let drive = |b: &[u8]| b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    match said.strip_prefix('/') {
+        Some(rest) if drive(rest.as_bytes()) => rest.replace('/', "\\"),
+        None if !said.is_empty() && !drive(said.as_bytes()) => {
+            format!(r"\\{}", said.replace('/', "\\"))
+        }
+        _ => said,
+    }
+}
+
+/// A path of Windows as it follows `file://`: `c:\a` is `/c:/a`, and `\\server\share` is `server/share`. Another is
+/// left as it is.
+pub(crate) fn windows_uri_path(path: &str) -> String {
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    if let Some(share) = path.strip_prefix(r"\\") {
+        share.replace('\\', "/")
+    } else if path.as_bytes().get(1) == Some(&b':') {
+        format!("/{}", path.replace('\\', "/"))
+    } else {
+        path.to_owned()
+    }
 }
 
 pub fn path_to_uri(path: &str) -> String {
     let mut s = String::from("file://");
+    let path = if cfg!(windows) {
+        std::borrow::Cow::Owned(windows_uri_path(path))
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    };
     for b in path.bytes() {
         if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
             s.push(b as char);

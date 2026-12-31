@@ -8,10 +8,17 @@ mod common;
 
 use std::process::{Command, Output};
 
+/// A whole path of no folder (without a drive a path is not whole on Windows, and `antt` says so).
+const NO_CACHE_DIR: &str = if cfg!(windows) {
+    r"C:\nonexistent\antt-cli-flags"
+} else {
+    "/nonexistent/antt-cli-flags"
+};
+
 /// Runs antt with a cache directory that does not exist, so that the caller's own is not touched.
 fn antt(args: &[&str]) -> Output {
     Command::new(common::antt_program())
-        .env("ANTT_CACHE_DIR", "/nonexistent/antt-cli-flags")
+        .env("ANTT_CACHE_DIR", NO_CACHE_DIR)
         .args(args)
         .output()
         .expect("antt runs")

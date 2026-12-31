@@ -470,6 +470,8 @@ pub fn read_text(
     each: bool,
     probed: bool,
 ) {
+    // (what is pinned is written with `/`)
+    let shown = &shown.replace('\\', "/");
     if let Some(why) = &module.stopped {
         tally.stopped.push(format!("{shown}: {why}"));
         if each {
@@ -889,7 +891,8 @@ fn every_admitted_function_descends_as_written() {
             .strip_prefix(&repo)
             .unwrap_or(tree)
             .display()
-            .to_string();
+            .to_string()
+            .replace('\\', "/");
         let floor = DESCEND_AT_LEAST.iter().find(|(t, _)| *t == shown);
         if let Some((_, floor)) = floor.filter(|(_, floor)| counts.descends < *floor) {
             too_few.push(format!(

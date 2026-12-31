@@ -431,6 +431,8 @@ fn what_the_writer_writes_the_kernel_judges() {
 #[test]
 fn bytes_that_are_cut_short_are_no_item() {
     let whole = double();
+    // (the whole of them are one, so a refusal below is of what was cut)
+    task(NO_LIMIT, |m| assert!(m.install(&whole).is_ok()));
     for len in 0..whole.len() {
         task(NO_LIMIT, |m| assert!(m.install(&whole[..len]).is_err()));
     }

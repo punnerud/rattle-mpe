@@ -363,9 +363,9 @@ fn goal_blocks_are_the_named_files_only() {
         "an import's goals are not listed:\n{stdout}"
     );
     assert!(
-        stdout.contains(
+        stdout.contains(&common::native(
             "src/A.antt:12:12: TypeMismatch: too many arguments for this constructor (in `bad`)"
-        ),
+        )),
         "{stdout}"
     );
     assert!(

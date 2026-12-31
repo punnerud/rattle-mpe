@@ -56,10 +56,10 @@ impl Drop for Project {
 }
 
 /// The places at which the warning is printed. (A check of a folder writes a file's path with `./` before it.)
-fn places(all: &str) -> Vec<&str> {
+fn places(all: &str) -> Vec<String> {
     all.lines()
-        .filter_map(|line| line.trim_start_matches("./").split_once(SAYS))
-        .map(|(place, _)| place)
+        .filter_map(|line| common::undotted(line).split_once(SAYS))
+        .map(|(place, _)| place.replace(std::path::MAIN_SEPARATOR, "/"))
         .collect()
 }
 
@@ -108,7 +108,7 @@ fn a_type_that_takes_too_long_is_told_over_the_cache_too() {
     for (text, at) in [(app, "16:12"), (app, "16:12"), (&edited, "19:12")] {
         common::write(p.0.join("src/App.antt"), text).expect("a file");
         let (code, _, all) = p.antt(&["check", "-j", "1", "."]);
-        let told = all.contains(&format!("src/App.antt:{at}: {says}"));
+        let told = all.contains(&common::native(&format!("src/App.antt:{at}: {says}")));
         assert!(code == Some(0) && told, "{all}");
     }
 }
@@ -118,10 +118,18 @@ fn a_run_over_the_cache_says_it_again() {
     let p = Project::new("cache");
     let over_the_cache = &["check", "-j", "1", "."];
     let (code, _, cold) = p.antt(over_the_cache);
-    assert_eq!((code, places(&cold)), (Some(0), vec![AT]), "{cold}");
+    assert_eq!(
+        (code, places(&cold)),
+        (Some(0), vec![AT.to_string()]),
+        "{cold}"
+    );
     // the checked file is loaded whole
     let (code, _, warm) = p.antt(over_the_cache);
-    assert_eq!((code, places(&warm)), (Some(0), vec![AT]), "{warm}");
+    assert_eq!(
+        (code, places(&warm)),
+        (Some(0), vec![AT.to_string()]),
+        "{warm}"
+    );
     assert!(
         warm.contains(
             "src/App.antt: 1 declaration(s) admitted (unchanged since it was last checked"
@@ -135,7 +143,7 @@ fn a_run_over_the_cache_says_it_again() {
     let (code, _, replayed) = p.antt(over_the_cache);
     assert_eq!(
         (code, places(&replayed)),
-        (Some(0), vec!["src/App.antt:8:26"]),
+        (Some(0), vec!["src/App.antt:8:26".to_string()]),
         "{replayed}"
     );
     assert!(

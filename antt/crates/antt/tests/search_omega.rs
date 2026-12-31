@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 const HEAD: &str = "\
@@ -25,20 +25,15 @@ ruleset outer = (mine)
 
 /// A project of its own beside the libraries, whose one file is `text`: its folder, and the cache.
 fn project(tag: &str, text: &str) -> (PathBuf, PathBuf) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("search-omega-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let at = |p: &str| root.join(p).display().to_string();
     let project = format!(
         r#"{{ "name": "scratch", "src": ".", "native-extensions": ["nat"],
   "mounts": {{ "native": "{}", "std": "{}" }} }}"#,
-        at("lib/native"),
-        at("lib"),
+        common::in_the_tree("lib/native"),
+        common::in_the_tree("lib"),
     );
     std::fs::write(dir.join("antt-project.json"), project).unwrap();
     std::fs::write(dir.join("Lib.antt"), text).unwrap();

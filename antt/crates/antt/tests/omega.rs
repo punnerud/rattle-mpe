@@ -6,7 +6,7 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 const HEAD: &str = "\
@@ -33,22 +33,17 @@ fn check_beside(tag: &str, other: Option<&str>, text: &str) -> String {
 
 /// `antt {command}` of a file with `HEAD` and `text`, in a project of its own beside the libraries, with `other` as [`check_beside`] has it.
 fn run(command: &str, tag: &str, other: Option<&str>, text: &str) -> std::process::Output {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
     // (two tests may use one tag at the same time)
     let test = std::thread::current().id();
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("omega-{tag}-{test:?}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let at = |p: &str| root.join(p).display().to_string();
     let project = format!(
         r#"{{ "name": "scratch", "src": ".", "native-extensions": ["nat"],
   "mounts": {{ "native": "{}", "std": "{}" }} }}"#,
-        at("lib/native"),
-        at("lib"),
+        common::in_the_tree("lib/native"),
+        common::in_the_tree("lib"),
     );
     std::fs::write(dir.join("antt-project.json"), project).unwrap();
     let file = match other {

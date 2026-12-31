@@ -607,11 +607,15 @@ fn a_globs_row_says_what_the_glob_brings() {
     // (the token itself leads to the module's file)
     let file = &of_k["definitions"][0]["file"];
     assert!(
-        file.as_str().is_some_and(|f| f.ends_with("/src/F/K.antt")),
+        file.as_str()
+            .is_some_and(|f| f.ends_with(&common::native("/src/F/K.antt"))),
         "{of_k}"
     );
     let file = file.as_str().expect("a path");
-    let other = file.replace("/src/F/K.antt", "/src/Other.antt");
+    let other = file.replace(
+        &common::native("/src/F/K.antt"),
+        &common::native("/src/Other.antt"),
+    );
     let site = |file: &str, line: u32, column: u32, end: u32| serde_json::json!([{"file": file, "in": "file", "line": line, "column": column, "end_column": end}]);
     assert_eq!(
         of_k["brings"],
@@ -700,7 +704,7 @@ fn a_globs_row_says_what_comes_unfoldable_and_what_the_glob_joins() {
     };
     let file = |name: &str| {
         let top = of_sh["definitions"][0]["file"].as_str().expect("a path");
-        top.replace("/src/Top/Sh.antt", name)
+        top.replace(&common::native("/src/Top/Sh.antt"), &common::native(name))
     };
     let (src, inner) = (file("/src/Src.antt"), file("/src/Top/Inner.antt"));
     let entry = |name: &str, file: &str, line: u32, column: u32, unfoldable: bool| {
@@ -858,7 +862,7 @@ fn tokens_lists_at_every_token_what_info_answers_there() {
     );
     let there = &u[u.len() - 2]["definitions"][0];
     let file = there["file"].as_str().expect("a path");
-    assert!(file.ends_with("/src/T.antt"), "{there}");
+    assert!(file.ends_with(&common::native("/src/T.antt")), "{there}");
     assert_eq!((&there["line"], &there["column"]), (&5.into(), &12.into()));
     // a module's name: the start of its file, an empty place
     let module = &u[1]["definitions"][0];
@@ -892,7 +896,10 @@ fn tokens_lists_at_every_token_what_info_answers_there() {
         panic!("one name: {zero}")
     };
     let file = files[name[2].as_u64().expect("a place") as usize].as_str();
-    assert!(file.is_some_and(|f| f.ends_with("/src/T.antt")), "{files}");
+    assert!(
+        file.is_some_and(|f| f.ends_with(&common::native("/src/T.antt"))),
+        "{files}"
+    );
     let numbers: Vec<_> = (name.as_array().expect("six numbers").iter())
         .map(|n| n.as_u64().expect("a number"))
         .collect();

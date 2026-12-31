@@ -69,7 +69,9 @@ fn an_import_that_met_a_limit_is_said_to_have_met_it() {
     );
     assert_eq!(code, Some(3), "{said}");
     assert!(
-        said.contains("src/A.antt: module `l.A` (imported) met a limit (step-limit)\n"),
+        said.contains(&common::native(
+            "src/A.antt: module `l.A` (imported) met a limit (step-limit)\n"
+        )),
         "{said}"
     );
     assert!(
@@ -103,7 +105,11 @@ fn imports_with_errors_and_imports_at_a_limit_are_counted_apart() {
         "src/W.antt: module `l.W` (imported) has errors\n",
         "; not accepted: 1 imported module has errors, 2 imported modules met a limit (named above)",
     ] {
-        assert!(said.contains(line), "no {line:?} in: {said}");
+        // (the imports' files are put together with the system's separator; the last line names none)
+        assert!(
+            said.contains(&common::native(line)),
+            "no {line:?} in: {said}"
+        );
     }
 }
 
@@ -148,7 +154,11 @@ fn an_import_that_only_waits_on_one_at_a_limit_is_said_to_wait() {
         "; not accepted: 1 imported module met a limit, 2 imported modules have declarations skipped because of other modules (named above)",
         "verdict memory-limit: nothing here was found wrong",
     ] {
-        assert!(said.contains(line), "no {line:?} in: {said}");
+        // (the imports' files are put together with the system's separator; the last line names none)
+        assert!(
+            said.contains(&common::native(line)),
+            "no {line:?} in: {said}"
+        );
     }
     assert!(
         !said.contains("has errors") && !said.contains("have errors"),
@@ -183,7 +193,11 @@ fn an_import_that_only_waits_on_one_with_an_error_is_said_to_wait() {
         "src/W.antt: module `l.W` (imported) has declarations skipped because of other modules\n",
         "; not accepted: 1 imported module has errors, 1 imported module has declarations skipped because of other modules (named above)",
     ] {
-        assert!(said.contains(line), "no {line:?} in: {said}");
+        // (the imports' files are put together with the system's separator; the last line names none)
+        assert!(
+            said.contains(&common::native(line)),
+            "no {line:?} in: {said}"
+        );
     }
 }
 

@@ -14,7 +14,7 @@ mod common;
 use std::process::{Command, Stdio};
 
 /// Where a stream of the command goes, if not to a pipe that is read to its end.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum To {
     /// a pipe whose reader has gone before the first byte
     NoReader,
@@ -23,6 +23,14 @@ enum To {
 }
 
 impl To {
+    /// The ways in which a stream cannot be written that this system can make. A device with no room is Linux's
+    /// `/dev/full`, so what is said of one is not tried elsewhere.
+    const ALL: &[To] = if cfg!(target_os = "linux") {
+        &[To::NoReader, To::NoRoom]
+    } else {
+        &[To::NoReader]
+    };
+
     fn stdio(self) -> Stdio {
         match self {
             To::NoReader => {
@@ -178,6 +186,10 @@ fn no_command_panics_where_standard_output_cannot_be_written() {
         let (gone, _, err) = ended(laid.antt(&args).stdout(To::NoReader.stdio()));
         assert!(!err.contains("panicked"), "{args:?}: {err}");
         assert_eq!(gone, status, "{args:?}: {err}");
+        if !To::ALL.contains(&To::NoRoom) {
+            printed += usize::from(!out.is_empty());
+            continue;
+        }
         let (full, _, err) = ended(laid.antt(&args).stdout(To::NoRoom.stdio()));
         assert!(!err.contains("panicked"), "{args:?}: {err}");
         let said = says_that_it_could_not_be_written(&err);
@@ -204,7 +216,7 @@ fn no_command_panics_where_standard_error_cannot_be_written() {
     for args in laid.commands() {
         let (status, out, _) = ended(&mut laid.antt(&args));
         assert_ne!(status, Some(101), "{args:?}");
-        for to in [To::NoReader, To::NoRoom] {
+        for &to in To::ALL {
             let (ends, written, _) = ended(laid.antt(&args).stderr(to.stdio()));
             assert_eq!(ends, status, "{args:?}, standard error to {to:?}");
             if steady(&args) {
@@ -277,8 +289,8 @@ fn the_language_server_goes_on_where_its_log_cannot_be_written() {
             .to_string(),
         r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#.to_string(),
         format!(
-            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file://{}","languageId":"antt","version":1,"text":{}}}}}}}"#,
-            file.display(),
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","languageId":"antt","version":1,"text":{}}}}}}}"#,
+            common::file_uri(&file),
             source.expect("a string")
         ),
         r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#.to_string(),
@@ -307,7 +319,7 @@ fn the_language_server_goes_on_where_its_log_cannot_be_written() {
     // (PREMISE: the session writes a line of its log)
     assert!(log.contains("antt lsp: "), "{log}");
     assert_eq!(status, Some(0), "{log}");
-    for to in [To::NoReader, To::NoRoom] {
+    for &to in To::ALL {
         let (ends, answered, _) = session(to.stdio());
         assert_eq!((ends, answered), (status, answers.clone()), "{to:?}");
     }

@@ -665,7 +665,9 @@ fn a_library_that_cannot_be_checked_at_all_is_exit_2() {
     let (code, said) = check();
     assert_eq!(code, Some(2), "{said}");
     assert!(
-        said.contains("library `b`: source root ./b/src does not exist"),
+        said.contains(&common::native(
+            "library `b`: source root ./b/src does not exist"
+        )),
         "{said}"
     );
     assert!(said.contains("1 rejected"), "{said}");
@@ -673,7 +675,7 @@ fn a_library_that_cannot_be_checked_at_all_is_exit_2() {
     let (code, said) = check();
     assert_eq!(code, Some(2), "{said}");
     assert!(
-        said.contains("library `b`: no module under ./b/src"),
+        said.contains(&common::native("library `b`: no module under ./b/src")),
         "{said}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -1040,7 +1042,7 @@ fn a_project_files_key_that_antt_does_not_read_is_ignored_aloud() {
         // (one line of its own, with the file named from the working directory)
         let files: Vec<_> = (noted.2.lines().filter_map(|l| l.strip_suffix(note))).collect();
         assert!(
-            matches!(files[..], ["antt-project.json" | "./antt-project.json"]),
+            matches!(files[..], [f] if common::undotted(f) == "antt-project.json"),
             "{args:?}: {}",
             noted.2
         );

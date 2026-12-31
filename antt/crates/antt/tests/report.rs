@@ -156,7 +156,12 @@ fn report_goldens() {
         if flagged {
             cmd.arg("--allow-holes");
         }
-        let out = cmd.arg(rel).output().expect("antt runs");
+        // (named with `/`, which the report gives back as it was given; Windows reads it too)
+        let named = rel
+            .to_str()
+            .expect("text")
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        let out = cmd.arg(named).output().expect("antt runs");
         let got: serde_json::Value = match serde_json::from_slice(&out.stdout) {
             Ok(v) => antt_elab::report::keys_sorted(normalized(v)),
             Err(e) => {
@@ -1558,7 +1563,9 @@ fn a_report_carries_an_imported_modules_diagnostics() {
     };
     let in_file = |span: &serde_json::Value, tail: &str| {
         assert!(
-            span["file"].as_str().is_some_and(|f| f.ends_with(tail)),
+            span["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with(&common::native(tail))),
             "{span}"
         );
     };

@@ -488,12 +488,14 @@ fn what_else_the_document_says() {
         limits["arena_nodes"].as_u64().is_some_and(|n| n > 0),
         "{limits}"
     );
-    assert!(
-        limits["process_memory_bytes"]
-            .as_u64()
-            .is_some_and(|n| n > 0),
-        "{limits}"
-    );
+    // (antt reads the memory sizes in /proc alone, so only on Linux does it set a limit of its own on the process)
+    let memory = &limits["process_memory_bytes"];
+    let said = if cfg!(target_os = "linux") {
+        memory.as_u64().is_some_and(|n| n > 0)
+    } else {
+        memory.is_null()
+    };
+    assert!(said, "{limits}");
     // (and how full the arena is: four tables; the nodes' room is the limit's, and so is each run table's)
     let arena = in_order["arena"].as_object().expect("an object");
     assert_eq!(arena.len(), 4, "{arena:?}");

@@ -47,6 +47,44 @@ pub fn unique() -> String {
     )
 }
 
+/// `path`, written here with `/`, as `antt` writes a path that it has put together: Windows' separator is `\`.
+pub fn native(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
+/// `line` without the `./` that a check of a folder writes before a file's path (`.\` on Windows).
+pub fn undotted(line: &str) -> &str {
+    line.strip_prefix('.')
+        .and_then(|rest| rest.strip_prefix(std::path::MAIN_SEPARATOR))
+        .unwrap_or(line)
+}
+
+/// The whole path of `at` in antt's own tree, as the text of a project file can hold it: on Windows with `/`, which it
+/// reads too (a `\` begins an escape in JSON), and without the `\\?\` that a canonical path begins with there, after which
+/// `/` separates nothing.
+pub fn in_the_tree(at: &str) -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("antt's tree");
+    let said = root.join(at).display().to_string();
+    if cfg!(windows) {
+        (said.strip_prefix(r"\\?\").unwrap_or(&said)).replace('\\', "/")
+    } else {
+        said
+    }
+}
+
+/// The `file:` URI of the file at `path`, whole, as an editor writes it.
+pub fn file_uri(path: &std::path::Path) -> String {
+    let said = path.display().to_string();
+    if cfg!(windows) {
+        format!("file:///{}", said.replace('\\', "/"))
+    } else {
+        format!("file://{said}")
+    }
+}
+
 /// Makes every `.antt` file in `dir`, and below it, a module of a library `scratch`: by the one-line project file, and by
 /// the `mod` lines that [`write`] lays for each file that is written afterward ([`lay_tree`] for those that stand already).
 /// antt checks no file that no project file governs, and none that no `mod` line names (docs/packaging.md §2.2).

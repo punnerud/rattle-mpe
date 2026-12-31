@@ -70,6 +70,7 @@ dependencies = [
  "antt-proved",
  "antt-terms",
  "antt-text",
+ "antt-win",
  "mimalloc",
 ]
 

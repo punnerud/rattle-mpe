@@ -339,7 +339,7 @@ fn the_closing_line_speaks_of_a_hole_of_the_file_itself() {
             let with_it: Vec<&str> = said.lines().filter(|line| says(line)).collect();
             assert_eq!(with_it.len(), 1, "{said}");
             assert!(
-                with_it[0].starts_with("./src/M.antt: verdict step-limit:"),
+                with_it[0].starts_with(&common::native("./src/M.antt: verdict step-limit:")),
                 "{said}"
             );
         }

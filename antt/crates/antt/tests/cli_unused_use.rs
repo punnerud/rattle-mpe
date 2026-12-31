@@ -36,7 +36,7 @@ impl Dir {
             .map(|bytes| String::from_utf8_lossy(bytes))
             .concat();
         let warnings = (printed.lines().filter(|line| line.contains("warning")))
-            .map(|line| line.trim_start_matches("./").to_string())
+            .map(|line| common::undotted(line).to_string())
             .collect();
         (out.status.code(), warnings)
     }

@@ -2925,7 +2925,11 @@ fn print_unused(
     match unused {
         [first, _, ..] if !each => {
             let leaves: Vec<&str> = unused.iter().map(|leaf| leaf.text(src)).collect();
-            let said = antt_elab::report::unused_uses_text(&leaves, file.trim_start_matches("./"));
+            // (a check of a folder writes `./` before a file's path, on Windows `.\`)
+            let short = file.trim_start_matches("./");
+            #[cfg(windows)]
+            let short = short.trim_start_matches(".\\");
+            let said = antt_elab::report::unused_uses_text(&leaves, short);
             out.line(format_args!("{}: warning: {said}", at(first)));
         }
         [_, _, _, _, _, _, ..] => {

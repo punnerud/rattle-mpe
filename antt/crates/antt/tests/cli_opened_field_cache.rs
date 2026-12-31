@@ -86,6 +86,6 @@ fn a_parent_comes_moves_and_goes_under_one_cache() {
     }
     // (`s.x` might have been a path, and its module has a cached file all the same)
     let all = all_that_is_said(&dir, "src", true);
-    let b = all.lines().find(|l| l.starts_with("src/B.antt"));
+    let b = (all.lines()).find(|l| l.starts_with(&common::native("src/B.antt")));
     assert!(b.is_some_and(|b| b.contains("unchanged")), "{all}");
 }

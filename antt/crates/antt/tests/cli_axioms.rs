@@ -134,10 +134,14 @@ fn a_check_lists_every_axiom_whatever_it_opens() {
 /// The summary line of `file`, after the file's name.
 fn summary_of(out: &Output, file: &str) -> String {
     let printed = String::from_utf8_lossy(&out.stderr).into_owned();
-    let own = format!("{file}: ");
+    // (a file that was named keeps its `/`; one that a folder's check found has the system's separator)
+    let (own, found) = (format!("{file}: "), common::native(&format!("{file}: ")));
     (printed.lines())
         .filter(|l| l.contains(" declaration(s) admitted"))
-        .find_map(|l| l.split_once(&own).map(|(_, rest)| rest.to_string()))
+        .find_map(|l| {
+            let at = l.split_once(&own).or_else(|| l.split_once(&found));
+            at.map(|(_, rest)| rest.to_string())
+        })
         .unwrap_or_else(|| panic!("no summary line of {file}: {printed}"))
 }
 
@@ -545,10 +549,10 @@ fn an_axiom_that_is_taken_off_the_list_refuses_the_next_check_from_the_cache() {
     assert_eq!((warm.status.code(), cold.status.code()), (Some(1), Some(1)));
     assert_eq!(
         refusals(&warm),
-        [
+        [common::native(
             "./antt-project.json: AxiomNotAccepted: this check does not accept the axiom `low.Base.given`, which the modules `low.Base`, `low.Over` and `top.Use` \
              declare or rest on. To accept it, add \"low.Base.given\" to the list \"axioms\" at the top of antt-project.json, or pass `--allow-axioms low.Base.given` to `antt check`"
-        ]
+        )]
     );
     assert_eq!(refusals(&warm), refusals(&cold));
     let said = String::from_utf8_lossy(&warm.stderr).into_owned();

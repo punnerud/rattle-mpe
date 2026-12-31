@@ -107,6 +107,14 @@ unsafe extern "system" {
     ) -> i32;
     fn GetCurrentProcess() -> *mut c_void;
     fn TerminateProcess(process: *mut c_void, status: u32) -> i32;
+    fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> *mut c_void;
+    fn SetInformationJobObject(
+        job: *mut c_void,
+        class: c_int,
+        from: *const c_void,
+        len: u32,
+    ) -> i32;
+    fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
     fn K32GetProcessMemoryInfo(process: *mut c_void, into: *mut MemoryCounters, len: u32) -> i32;
     fn GetFileInformationByHandleEx(
         file: *mut c_void,
@@ -138,6 +146,78 @@ pub fn committed() -> usize {
     let done = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut it, it.len) };
     assert!(done != 0, "the system did not say what is committed");
     it.private
+}
+
+/// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`
+#[repr(C)]
+#[derive(Default)]
+struct JobLimits {
+    process_time: i64,
+    job_time: i64,
+    flags: u32,
+    least_working_set: usize,
+    most_working_set: usize,
+    active_processes: u32,
+    affinity: usize,
+    priority: u32,
+    scheduling: u32,
+    io: [u64; 6],
+    process_memory: usize,
+    job_memory: usize,
+    most_process_memory_used: usize,
+    most_job_memory_used: usize,
+}
+
+/// For the tests of what follows a refusal: from now on the system refuses this process, and each that it starts, to
+/// commit more than `bytes`. It cannot be taken back.
+///
+/// # Errors
+/// If the system will not make or join the job object that holds the limit.
+pub fn limit_committed(bytes: usize) -> io::Result<()> {
+    // SAFETY: the pseudo-handle of this process.
+    unsafe { limit_process(GetCurrentProcess(), bytes) }
+}
+
+/// The same, of a child that already runs: it gets no more from now on.
+///
+/// # Errors
+/// If the system will not make the job object, or the child cannot join it, as one that has ended cannot.
+pub fn limit_committed_of_child(child: &std::process::Child, bytes: usize) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    // SAFETY: the handle of a child, which `std` holds open and with every right.
+    unsafe { limit_process(child.as_raw_handle().cast(), bytes) }
+}
+
+/// # Safety
+/// `process` is a handle of a process, with the right to set its quota and to end it.
+unsafe fn limit_process(process: *mut c_void, bytes: usize) -> io::Result<()> {
+    /// `JobObjectExtendedLimitInformation`
+    const EXTENDED: c_int = 9;
+    /// `JOB_OBJECT_LIMIT_PROCESS_MEMORY`
+    const PROCESS_MEMORY: u32 = 0x100;
+    let limits = JobLimits {
+        flags: PROCESS_MEMORY,
+        process_memory: bytes,
+        ..JobLimits::default()
+    };
+    // SAFETY: a job with no name and the usual security.
+    let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
+    // SAFETY: a struct of the class's shape and size; the handle is kept open till the process ends.
+    let done = !job.is_null()
+        && unsafe {
+            SetInformationJobObject(
+                job,
+                EXTENDED,
+                (&raw const limits).cast(),
+                size_of::<JobLimits>() as u32,
+            ) != 0
+                && AssignProcessToJobObject(job, process) != 0
+        };
+    if done {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// Ends the process where a page of a lazy mapping can't be committed: a fault there has no caller to answer. It

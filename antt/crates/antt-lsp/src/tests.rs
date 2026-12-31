@@ -1669,4 +1669,19 @@ fn uris_and_paths() {
     assert_eq!(uri_to_path("untitled:Untitled-1"), "untitled:Untitled-1");
     assert_eq!(path_to_uri("/a/b c.antt"), "file:///a/b%20c.antt");
     assert_eq!(uri_to_path(&path_to_uri("/tmp/λ.antt")), "/tmp/λ.antt");
+    // Windows' paths, tried on every system
+    use crate::server::{windows_path, windows_uri_path};
+    for (path, after) in [
+        (r"c:\a\b c.antt", "/c:/a/b c.antt"),
+        (r"\\server\share\x.antt", "server/share/x.antt"),
+    ] {
+        assert_eq!(windows_uri_path(path), after);
+        assert_eq!(windows_path(after.to_owned()), path);
+    }
+    assert_eq!(windows_uri_path(r"\\?\c:\a"), "/c:/a");
+    assert_eq!(windows_path("/tmp/x.antt".to_owned()), "/tmp/x.antt");
+    if cfg!(windows) {
+        assert_eq!(uri_to_path("file:///c%3A/a.antt"), r"c:\a.antt");
+        assert_eq!(path_to_uri(r"c:\a.antt"), "file:///c%3A/a.antt");
+    }
 }

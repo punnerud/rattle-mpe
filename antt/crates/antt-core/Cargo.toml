@@ -20,6 +20,10 @@ mimalloc.workspace = true
 # for tests/with_elab alone
 antt-elab = { path = "../antt-elab" }
 
+# for tests/core/refused_memory.rs
+[target.'cfg(windows)'.dev-dependencies]
+antt-win = { path = "../antt-win" }
+
 # Named for this crate, so that no two packages have a target of one name.
 [[test]]
 name = "antt_core_alone"
