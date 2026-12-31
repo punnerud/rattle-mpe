@@ -207,6 +207,10 @@ fn a_print_that_cannot_be_written_is_no_yes() {
             .status();
         assert_eq!(run.expect("it runs").code(), Some(2));
     };
+    // (where its print can be written it is a yes of the default kernel, so the 2 below is the print's: a kernel that
+    // did not run would end with 2 as well)
+    let (status, said) = core(&["--allow-axioms", "far", &text]);
+    assert_eq!(status, 0, "{said}");
     let (nobody_reads, out) = std::io::pipe().expect("a pipe");
     drop(nobody_reads);
     ends_with_2(out.into());
