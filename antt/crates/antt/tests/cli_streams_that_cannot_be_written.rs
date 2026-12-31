@@ -247,7 +247,9 @@ fn no_command_panics_where_standard_error_cannot_be_written() {
             r#"exec "$0" "$@" 2>&-"#,
             r#"set -o pipefail; "$0" "$@" 2>&1 | head -n 1 > /dev/null"#,
         ] {
-            let mut shell = Command::new("bash");
+            // (Windows' own `bash` is found before any other, and runs programs of Linux: its `sh` is the bash that
+            // comes with git)
+            let mut shell = Command::new(if cfg!(windows) { "sh" } else { "bash" });
             (shell.current_dir(&laid.dir).arg("-c").arg(script))
                 .arg(common::antt_program())
                 .args(&args)

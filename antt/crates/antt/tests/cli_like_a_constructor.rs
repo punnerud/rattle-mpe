@@ -131,9 +131,9 @@ fn a_run_over_the_cache_says_it_again() {
         "{warm}"
     );
     assert!(
-        warm.contains(
+        warm.contains(&common::native(
             "src/App.antt: 1 declaration(s) admitted (unchanged since it was last checked"
-        ),
+        )),
         "PREMISE: App came from the cache:\n{warm}"
     );
     // a declaration is put in BEFORE `p`, which is installed from its record: the warning's place moves with the text, three lines down

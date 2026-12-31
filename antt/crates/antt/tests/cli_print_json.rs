@@ -189,7 +189,7 @@ fn a_folder_gives_a_line_for_each_checked_file() {
     // the mark
     let mark = lines
         .iter()
-        .find(|l| l["file"] == "cache/l.Wrong.oantt")
+        .find(|l| l["file"] == common::native("cache/l.Wrong.oantt"))
         .expect("the mark");
     let keys: Vec<&String> = mark.as_object().expect("an object").keys().collect();
     assert_eq!(
@@ -734,7 +734,7 @@ fn the_run_goes_on_past_a_refused_file() {
     assert_eq!(lines[12]["kind"], json!("record-pack"), "{}", lines[12]);
     assert_eq!(
         (&lines[11]["file"], &lines[11]["module"]),
-        (&json!(common::native("cache/l.Nat.oantt")), &json!("l.Nat"))
+        (&json!("cache/l.Nat.oantt"), &json!("l.Nat"))
     );
     // (what is refused before any file is read keeps its place too)
     std::fs::create_dir_all(p.0.join("bare")).expect("a folder");

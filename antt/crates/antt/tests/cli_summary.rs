@@ -369,7 +369,7 @@ fn goal_blocks_are_the_named_files_only() {
         "{stdout}"
     );
     assert!(
-        stderr.contains("src/A.antt: module `probe.A` (imported) has 2 holes in 2 declaration(s), admitted by their signatures (--allow-holes); `antt check --allow-holes src/A.antt` shows them"),
+        stderr.contains(&common::native("src/A.antt: module `probe.A` (imported) has 2 holes in 2 declaration(s), admitted by their signatures (--allow-holes); `antt check --allow-holes src/A.antt` shows them")),
         "{stderr}"
     );
 }
