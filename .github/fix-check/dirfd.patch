@@ -1,0 +1,107 @@
+diff --git a/rattle/bootstrap/macos/README.md b/rattle/bootstrap/macos/README.md
+index 4daeb511..f61764ed 100644
+--- a/rattle/bootstrap/macos/README.md
++++ b/rattle/bootstrap/macos/README.md
+@@ -175,7 +175,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
+ | `open` flags | CREAT 0x40, EXCL 0x80, NOCTTY 0x100, TRUNC 0x200, APPEND 0x400, NONBLOCK 0x800, DSYNC 0x1000, DIRECTORY 0x10000, NOFOLLOW 0x20000, CLOEXEC 0x80000, SYNC 0x101000, (none) | CREAT 0x200, EXCL 0x800, NOCTTY 0x20000, TRUNC 0x400, APPEND 0x8, NONBLOCK 0x4, DSYNC 0x400000, DIRECTORY 0x100000, NOFOLLOW 0x100, CLOEXEC 0x1000000, SYNC 0x80, NOFOLLOW_ANY 0x20000000 | `emit_openat_body`, from `OPEN_FLAGS` in the same file. NOFOLLOW_ANY has its own number on both sides. Access mode 0, 1, 2 is the same. A flag that Darwin has no use for (PATH, TMPFILE, NOATIME, DIRECT, ASYNC) is dropped without a word, and TMPFILE's directory bit then opens a directory |
+ | `fcntl` | DUPFD 0, GETFD 1, SETFD 2, GETFL 3, DUPFD_CLOEXEC 1030 | 0, 1, 2, 3, 67 | One name for each (`fcntl_dupfd_cloexec`, ...). The flags that GETFL gives are turned back to Linux's. SETFL has no name: not reachable |
+ | Record locks of `fcntl` | GETLK 5, SETLK 6, SETLKW 7, OFD_GETLK 36, OFD_SETLK 37, OFD_SETLKW 38. RDLCK 0, WRLCK 1, UNLCK 2 | 7, 8, 9, 92, 90, 91. RDLCK 1, WRLCK 3, UNLCK 2 | `CallKind::RecordLock`, one name for each (`fcntl_ofd_setlk`, ...). `emit_record_lock` moves the fields of `struct flock`, and back for GETLK if a lock is in the way. An unknown kind or whence, and a process number with an OFD lock, reach Darwin as the kind 0, so that it gives EINVAL, and still EBADF first. OFD_GETLK with UNLCK gives EINVAL too: Linux tells the file's own locks then, and Darwin another's. Test `tests/record_locks` on a Mac, with a second process. Darwin itself differs in four things that stay, seen on macOS 26.5.2: `flock` and these locks are in each other's way, also on one descriptor, so a program that has `flock` on a file and waits for a record lock of it waits for ever, where Linux keeps the two apart; a pipe or a socket gives EBADF; a range before the start of the file, given from its end, is not refused while the file has no lock; and GETLK gives the length of a lock that ends at the last offset, where Linux gives 0 |
+-| `AT_FDCWD`, `AT_REMOVEDIR`, `AT_SYMLINK_NOFOLLOW`, `AT_SYMLINK_FOLLOW` | -100, 0x200, 0x100, 0x400 | -2, 0x80, 0x20, 0x40 | `fix_dirfd`, `Unlinkat`, `Newfstatat`, `Linkat`, `Utimensat`. `AT_EMPTY_PATH` (0x1000) has no Darwin flag: 0x1000 is unassigned in Darwin's public `AT_` block, between `AT_SYMLINK_NOFOLLOW_ANY` 0x800 and `AT_RESOLVE_BENEATH` 0x2000. For `Utimensat` the flag alone does not decide where the call goes: the pathname does. A pathname with something in it is resolved, flag or no flag. An empty one with the flag reaches the descriptor's own file through `futimens`, or, beside `AT_FDCWD`, the working directory -- which Darwin's `namei` cannot be asked for by an empty name, so it is spelled `.`, as this tree's Windows port spells it in `library/std/src/os/windows/files/control.rt`. That needs the right to search the directory: without it the answer is EACCES, where Linux needs no right to it. An empty one without the flag answers ENOENT, made here and before the descriptor is read, since Linux raises it in `do_getname` before the descriptor is looked at at all, while Darwin's `nameiat` reads the descriptor first and would say ENOTDIR or EBADF. `Newfstatat` and `statx` decide the same way, through `fstat`, but leave an empty name without the flag to Darwin. `Utimensat` also refuses a flag that is neither of the two Linux allows, and refuses it before the path is resolved, where Darwin drops it without a word. Test `tests/syscall_verify` on a Mac |
++| `AT_FDCWD`, `AT_REMOVEDIR`, `AT_SYMLINK_NOFOLLOW`, `AT_SYMLINK_FOLLOW` | -100, 0x200, 0x100, 0x400 | -2, 0x80, 0x20, 0x40 | `fix_dirfd`, `Unlinkat`, `Newfstatat`, `Linkat`, `Utimensat`. A program's -2 is no descriptor on Linux, so `fix_dirfd` makes it -1, and Darwin does not take it for AT_FDCWD. Test `tests/programs/linux/minus_two`. `AT_EMPTY_PATH` (0x1000) has no Darwin flag: 0x1000 is unassigned in Darwin's public `AT_` block, between `AT_SYMLINK_NOFOLLOW_ANY` 0x800 and `AT_RESOLVE_BENEATH` 0x2000. For `Utimensat` the flag alone does not decide where the call goes: the pathname does. A pathname with something in it is resolved, flag or no flag. An empty one with the flag reaches the descriptor's own file through `futimens`, or, beside `AT_FDCWD`, the working directory -- which Darwin's `namei` cannot be asked for by an empty name, so it is spelled `.`, as this tree's Windows port spells it in `library/std/src/os/windows/files/control.rt`. That needs the right to search the directory: without it the answer is EACCES, where Linux needs no right to it. An empty one without the flag answers ENOENT, made here and before the descriptor is read, since Linux raises it in `do_getname` before the descriptor is looked at at all, while Darwin's `nameiat` reads the descriptor first and would say ENOTDIR or EBADF. `Newfstatat` and `statx` decide the same way, through `fstat`, but leave an empty name without the flag to Darwin. `Utimensat` also refuses a flag that is neither of the two Linux allows, and refuses it before the path is resolved, where Darwin drops it without a word. Test `tests/syscall_verify` on a Mac |
+ | Flags that Linux refuses | all but 0x200 for `unlinkat`, 0x1400 for `linkat`, 0x7900 for `newfstatat` and `statx`, 0x80000 for `dup3`, 0x80800 for `pipe2`, and more than 5 for `getrandom`. A Linux that has them also takes O_DIRECT (0x4000) and O_NOTIFICATION_PIPE (0x80) for `pipe2` | other flags, or no such argument | `refuse_unknown_flags` answers EINVAL before the call, as Linux does, and `Getrandom` compares. `statx` also refuses 0x6000 as a whole and bit 31 of its mask. Three answers differ from Linux 7.2.4: `linkat` with `AT_EMPTY_PATH` and an empty name gives ENOENT, where Linux can link the descriptor's file; `pipe2` refuses O_DIRECT and O_NOTIFICATION_PIPE, which Darwin's pipes don't have; and beside an empty name, `AT_EMPTY_PATH` and an open descriptor, the flag 1 gives EINVAL for `newfstatat` and `statx`, where Linux takes it. Test `tests/syscall_verify` on a Mac |
+ | `fsync`, `fdatasync` | the disk was asked to write its cache out | `fsync` leaves it in the disk's cache. `fcntl` with F_FULLFSYNC (51) asks the disk to write that out | `CallKind::Flush` makes both calls. On an M4 Pro a flush takes about 4 ms in place of 0.03. A file system without F_FULLFSYNC keeps the answer of `fsync`, and so does a terminal, which Linux refuses. For a device such as `/dev/null` it is EINVAL, as on Linux. A named pipe answers 0, and Linux EINVAL. On a read-only volume it can be EROFS, as on a disk image, and Linux says 0. Test `tests/syscall_verify` on a Mac |
+ | `link` with a symbolic link as its first path | another name of the symbolic link itself | `link` follows it, and answers ENOENT if it leads nowhere. `linkat` without AT_SYMLINK_FOLLOW links the symbolic link | `CallKind::Link` makes the call of `linkat`, with AT_FDCWD twice and no flag. Test `link_makes_a_link_to_the_symbolic_link_itself`, and `tests/syscall_verify` on a Mac |
+diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
+index f15bc716..efa8786e 100644
+--- a/rattle/compiler/backend/arm64/src/runtime.rt
++++ b/rattle/compiler/backend/arm64/src/runtime.rt
+@@ -522,9 +522,17 @@ pub fn emit_spawn(has_callbacks: bool) -> CodeBuf {
+ 
+ // ---- SystemCall adapters
+ 
++/// Gives a program's directory descriptor Darwin's form: Linux's AT_FDCWD, -100, becomes Darwin's, -2. A program's -2
++/// is no descriptor, and becomes -1, which Darwin refuses as Linux does. It uses X9.
+ fn fix_dirfd(b: &mut CodeBuf, r: u32) {
+     let ok = b.new_label();
++    let other = b.new_label();
+     b.emit(uxt(Width::B32, r, r));
++    b.load_imm(X9, 0xFFFF_FFFE);
++    b.emit(cmp_reg(r, X9));
++    b.b_cond(Cond::Ne, other);
++    b.emit(movn(r, 0, 0)); // -1
++    b.bind(other);
+     b.load_imm(X9, 0xFFFF_FF9C);
+     b.emit(cmp_reg(r, X9));
+     b.b_cond(Cond::Ne, ok);
+diff --git a/rattle/tests/programs/linux/minus_two/BUILD.bazel b/rattle/tests/programs/linux/minus_two/BUILD.bazel
+new file mode 100644
+index 00000000..c24b5872
+--- /dev/null
++++ b/rattle/tests/programs/linux/minus_two/BUILD.bazel
+@@ -0,0 +1,11 @@
++# Copyright 2026 Rattle Foundation contributors
++# SPDX-License-Identifier: Apache-2.0
++
++load("//tests:defs.bzl", "program_test")
++
++# The interpreter has no files.
++program_test(
++    name = "minus_two",
++    interpret = False,
++    deps = ["//library/std"],
++)
+diff --git a/rattle/tests/programs/linux/minus_two/src/main.rt b/rattle/tests/programs/linux/minus_two/src/main.rt
+new file mode 100644
+index 00000000..8efed6d4
+--- /dev/null
++++ b/rattle/tests/programs/linux/minus_two/src/main.rt
+@@ -0,0 +1,46 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! A directory descriptor of -2 is no descriptor, so a call that takes a relative name with it says EBADF, as on
++//! Linux. It is what a failed `openat` answers for a missing file, so a program that goes on with that answer must not
++//! reach the working directory. All of this happens in a new folder that the program makes itself.
++
++#![dialect(Rust)]
++
++use std::fs;
++use std::io;
++use std::os::linux;
++
++const MINUS_TWO: u32 = 0xFFFF_FFFE;
++
++/// O_WRONLY, O_CREAT and O_NOCTTY.
++const CREATE: u32 = 0x141;
++
++/// -EBADF.
++const BAD_DESCRIPTOR: isize = -9;
++
++fn main() -> io::Result<()> {
++    let base = std::env::var("TEST_TMPDIR").unwrap();
++    assert!(base.starts_with("/"));
++    let folder = format!("{base}/minus-two");
++    // Both fail rather than go on in a folder that was there before, or in the wrong one.
++    fs::create_dir(folder.as_str())?;
++    std::env::set_current_dir(folder.as_str())?;
++    fs::write("victim", "kept")?;
++
++    let mut status = [0u8; 144];
++    assert!(linux::newfstatat(MINUS_TWO, b"victim\0", &mut status, 0) == BAD_DESCRIPTOR);
++    assert!(linux::utimensat(MINUS_TWO, b"victim\0", None, 0) == BAD_DESCRIPTOR);
++    assert!(linux::openat(MINUS_TWO, b"opened\0", CREATE, 0o644) == BAD_DESCRIPTOR);
++    assert!(linux::mkdirat(MINUS_TWO, b"made\0", 0o755) == BAD_DESCRIPTOR);
++    assert!(linux::unlinkat(MINUS_TWO, b"victim\0", 0) == BAD_DESCRIPTOR);
++    assert!(fs::exists("victim")?);
++    assert!(!fs::exists("opened")?);
++    assert!(!fs::exists("made")?);
++
++    // An absolute name doesn't use the descriptor.
++    let absolute = format!("{folder}/victim\0");
++    assert!(linux::unlinkat(MINUS_TWO, absolute.as_bytes(), 0) == 0);
++    assert!(!fs::exists("victim")?);
++    Ok(())
++}
+-- 
+2.43.0
+

@@ -1,0 +1,162 @@
+diff --git a/rattle/bootstrap/macos/README.md b/rattle/bootstrap/macos/README.md
+index 4daeb511..311c2936 100644
+--- a/rattle/bootstrap/macos/README.md
++++ b/rattle/bootstrap/macos/README.md
+@@ -199,7 +199,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
+ | Most bytes in one call | 0x7FFFF000, and a call that asks for more moves up to that many | 0x7FFFFFFF, and a call that asks for more gives EINVAL, also if a list of buffers has more in all | `cap_count` and `cap_buffers` cut at Linux's number. `tests/large_counts` on a Mac |
+ | `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable |
+ | `uname`, `getrlimit`, `prlimit64`, `statfs` | | | Not reachable. Darwin's `utsname` has 5 fields of 256 bytes, 1,280 in all, and Linux's 390 |
+-| Structures | `stat` 144 bytes, `dirent64`, `sockaddr_in6` 28 bytes | `stat` 144 bytes of another order, `dirent` with a 64-bit inode, `sockaddr_in6` with a length byte | `emit_translate_stat_buf`, `Getdents64`, `map_sockaddr`. `timespec` (16 bytes) and `pollfd` (8) are the same |
++| Structures | `stat` 144 bytes, `dirent64`, `sockaddr_in6` 28 bytes | `stat` 144 bytes of another order, `dirent` with a 64-bit inode, `sockaddr_in6` with a length byte | `emit_translate_stat_buf`, `Getdents64`, `map_sockaddr`. `timespec` (16 bytes) and `pollfd` (8) are the same. Darwin gives a Unix path address the length that it was bound with, and `shorten_unix` ends it after the path's first zero, as Linux does, if the room shows that zero. Test `tests/programs/linux/unix_address` |
+ 
+ A call that returns an `int` returns it in the low half of `x0` when it is C code in `libSystem`, and a stub that is
+ assembly sets all of `x0` to -1. `check_int_error` reads only the low half, and `check_posix_error` the whole
+diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
+index f15bc716..14cd2b4e 100644
+--- a/rattle/compiler/backend/arm64/src/runtime.rt
++++ b/rattle/compiler/backend/arm64/src/runtime.rt
+@@ -978,7 +978,7 @@ fn emit_sockaddr_result(b: &mut CodeBuf, imp: u32, addr: u32, len: u32) {
+     b.emit(ldr_uoff(Width::B32, X11, X11, 0));
+     map_family(b, X10, X12, X11);
+     b.emit(ldr_uoff(Width::B64, X13, SP, 1));
+-    shorten_unnamed(b, X10, X12, X11, if imp == IMP_RECVFROM { 0 } else { 2 });
++    shorten_unix(b, X10, X12, X11, if imp == IMP_RECVFROM { 0 } else { 2 });
+     b.emit(str_uoff(Width::B32, X11, X13, 0));
+ 
+     b.bind(done);
+@@ -1005,10 +1005,14 @@ fn map_family(b: &mut CodeBuf, addr: u32, room: u32, len: u32) {
+ }
+ 
+ /// Darwin gives a Unix socket with no name 16 bytes, where the path is zeros, and to Linux those are an abstract name.
+-/// The registers hold what they hold for `map_family`, which has run, and `len` becomes the size that Linux gives. A
+-/// room of less than 3 bytes doesn't show the path, so there the length stays. It uses X9.
+-fn shorten_unnamed(b: &mut CodeBuf, addr: u32, room: u32, len: u32, unnamed: u32) {
++/// It gives a path the length that it was bound with, which may count zeros after it, and Linux's length ends after the
++/// first one. The registers hold what they hold for `map_family`, which has run, and `len` becomes the size that Linux
++/// gives. A room of less than 3 bytes doesn't show the path, and a path that has no zero within the room and the length
++/// stays as it is. It uses X9, X14 and X15.
++fn shorten_unix(b: &mut CodeBuf, addr: u32, room: u32, len: u32, unnamed: u32) {
+     let done = b.new_label();
++    let named = b.new_label();
++    let next = b.new_label();
+     b.emit(cmp_imm(room, 3));
+     b.b_cond(Cond::Lo, done);
+     b.emit(cmp_imm(len, 3));
+@@ -1017,8 +1021,23 @@ fn shorten_unnamed(b: &mut CodeBuf, addr: u32, room: u32, len: u32, unnamed: u32
+     b.emit(cmp_imm(X9, 1)); // AF_UNIX
+     b.b_cond(Cond::Ne, done);
+     b.emit(ldr_uoff(Width::B8, X9, addr, 2));
+-    b.cbnz(X9, done);
++    b.cbnz(X9, named);
+     b.emit(movz(len, unnamed, 0));
++    b.b(done);
++    // X14 is the address of the next byte, and X15 its index.
++    b.bind(named);
++    b.emit(add_imm(X14, addr, 3));
++    b.emit(movz(X15, 3, 0));
++    b.bind(next);
++    b.emit(cmp_reg(X15, room));
++    b.b_cond(Cond::Hs, done);
++    b.emit(cmp_reg(X15, len));
++    b.b_cond(Cond::Hs, done);
++    b.emit(ldr_uoff(Width::B8, X9, X14, 0));
++    b.emit(add_imm(X14, X14, 1));
++    b.emit(add_imm(X15, X15, 1));
++    b.cbnz(X9, next);
++    b.emit(mov_reg(len, X15));
+     b.bind(done);
+ }
+ 
+@@ -2490,7 +2509,7 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+             b.emit(ldr_uoff(Width::B32, X11, X19, 2));
+             b.cbz(X10, done);
+             map_family(&mut b, X10, X20, X11);
+-            shorten_unnamed(&mut b, X10, X20, X11, 0);
++            shorten_unix(&mut b, X10, X20, X11, 0);
+             b.emit(str_uoff(Width::B32, X11, X19, 2));
+             b.b(done);
+             b.bind(refused);
+diff --git a/rattle/tests/programs/linux/unix_address/BUILD.bazel b/rattle/tests/programs/linux/unix_address/BUILD.bazel
+new file mode 100644
+index 00000000..a13c0342
+--- /dev/null
++++ b/rattle/tests/programs/linux/unix_address/BUILD.bazel
+@@ -0,0 +1,11 @@
++# Copyright 2026 Rattle Foundation contributors
++# SPDX-License-Identifier: Apache-2.0
++
++load("//tests:defs.bzl", "program_test")
++
++# The interpreter has no sockets.
++program_test(
++    name = "unix_address",
++    interpret = False,
++    deps = ["//library/std"],
++)
+diff --git a/rattle/tests/programs/linux/unix_address/src/main.rt b/rattle/tests/programs/linux/unix_address/src/main.rt
+new file mode 100644
+index 00000000..b9ead66e
+--- /dev/null
++++ b/rattle/tests/programs/linux/unix_address/src/main.rt
+@@ -0,0 +1,58 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! The length of a Unix socket's path address ends after the path's first zero, also when the program that bound it
++//! passed all of `sockaddr_un`, as C programs often do. It works in the test's temporary folder, with relative names.
++
++#![dialect(Rust)]
++
++use std::io::{self, IoSliceMut};
++use std::os::fd::{AsRawFd, FromRawFd};
++use std::os::linux;
++use std::os::unix::net::UnixDatagram;
++use std::path::Path;
++use std::time::Duration;
++
++const UNIX: u32 = 1;
++
++const DATAGRAMS: u32 = 2;
++
++fn main() -> io::Result<()> {
++    let folder = std::env::var("TEST_TMPDIR").unwrap();
++    std::env::set_current_dir(folder.as_str())?;
++
++    let socket = linux::socket(UNIX, DATAGRAMS, 0);
++    assert!(socket >= 0);
++    let socket = socket as u32;
++
++    // The family, the path `s1`, and zeros up to the size of Linux's `sockaddr_un`.
++    let mut address = [0u8; 106];
++    address[0] = 1;
++    address[2] = b's';
++    address[3] = b'1';
++    assert!(linux::bind(socket, Some(&address), 106) == 0);
++
++    let mut name = [0u8; 128];
++    let mut size = [128, 0, 0, 0];
++    assert!(linux::getsockname(socket, &mut name, &mut size) == 0);
++    assert!(u32::from_le_bytes(size) == 5);
++
++    let receiver = UnixDatagram::bind("r1")?;
++    receiver.set_read_timeout(Some(Duration::from_secs(2)))?;
++    let bound = unsafe { UnixDatagram::from_raw_fd(socket as i32) };
++    assert!(bound.local_addr()?.as_pathname() == Some(Path::new("s1")));
++
++    bound.send_to(b"x", "r1")?;
++    let (_, sender) = receiver.recv_from(&mut [0; 4])?;
++    assert!(sender.as_pathname() == Some(Path::new("s1")));
++    UnixDatagram::unbound()?.connect(sender.as_pathname().unwrap())?;
++
++    // `recvmsg` has a path of its own to the same answer.
++    bound.send_to(b"y", "r1")?;
++    let mut data = [0; 4];
++    let mut from = [0u8; 128];
++    let got = io::receive_message(receiver.as_raw_fd() as u32, &mut [IoSliceMut::new(&mut data)], &mut from, 0);
++    assert!(matches!(got, Ok(it) if it.address_size == 5));
++    assert!(from[..5] == [1, 0, b's', b'1', 0]);
++    Ok(())
++}
+-- 
+2.43.0
+
