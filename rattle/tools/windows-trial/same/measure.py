@@ -48,7 +48,7 @@ def module(name):
 def main():
     folder, label, apps = sys.argv[1], sys.argv[2], sys.argv[3:]
     print(f"### {label}: functions reached from main in the Windows objects, the same as Linux's\n")
-    print("| program | functions | same | by bytes | the program's own | of Linux's, unchanged | constants and variables |")
+    print("| program | same, by bytes | functions | same | the program's own, by bytes (functions) | of Linux's, unchanged | constants and variables |")
     print("|---|---|---|---|---|---|---|")
     details = []
     for app in apps:
@@ -65,8 +65,8 @@ def main():
         own = count(in_windows, windows, linux, True, lambda crate: crate == "app")
         back = count(in_linux, linux, windows, True)
         data = count(in_windows, windows, linux, False)
-        print(f"| {app} | {all_} | {same} ({100 * same / all_:.1f} %) | {same_bytes} of {all_bytes} ({100 * same_bytes / all_bytes:.1f} %) "
-              f"| {own[0]} of {own[1]} | {back[0]} of {back[1]} | {data[0]} of {data[1]} |")
+        print(f"| {app} | {same_bytes} of {all_bytes} ({100 * same_bytes / all_bytes:.1f} %) | {all_} | {same} ({100 * same / all_:.1f} %) "
+              f"| {own[2]} of {own[3]} ({own[0]} of {own[1]}) | {back[0]} of {back[1]} | {data[0]} of {data[1]} |")
 
         differing = collections.Counter()
         sizes = collections.Counter()

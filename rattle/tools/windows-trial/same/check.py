@@ -28,7 +28,7 @@ from objects import Reader, read
 
 CODE, CONSTANT, VARIABLE = "code", "constant", "variable"
 EXECUTE, WRITE = 0x20000000, 0x80000000
-RUNTIME, MARKER = 3, 4
+FUNCTION, RUNTIME, MARKER, THUNK = 0, 3, 4, 6
 NEAR, WORD_LOW, WORD_HIGH, ADDRESS, NEAR_WORD = 0, 3, 4, 5, 16
 FIELDS = (NEAR, WORD_LOW, WORD_HIGH, ADDRESS, NEAR_WORD)  # the others are arm64's, or are in stubs
 RELATIVE = 8  # the kind of each entry in .ptrs
@@ -84,8 +84,10 @@ class Image:
         return found + bytes(size - len(found))
 
     def section(self, address, size):
+        """The section that `address` is in, if the `size` bytes from there are too. An item of 0 bytes at a section's
+        start is in that section, not in the one that ends there."""
         for name, rva, memory, flags in self.sections:
-            if rva <= address and address + size <= rva + memory:
+            if rva <= address < rva + memory and address + size <= rva + memory:
                 return name, flags
         return None
 
@@ -314,11 +316,21 @@ class Check:
             why = self.differs(entry, contents)
             if why is not None:
                 self.faults.append(f"{entry.name}: not as its object says: {why}")
+        for symbol, entry in self.entries.items():
+            if entry.size == 0 and is_label(windows.get(symbol)):
+                function = self.entries.get((FUNCTION, symbol[1], symbol[2])) if symbol[0] == THUNK else None
+                if function is None or function.address != entry.address:
+                    self.faults.append(f"{entry.name}: code of 0 bytes that is not the entry of a function at its address")
         start = self.entries.get((RUNTIME, 0, 0))
         if start is None or start.address != self.image.entry:
             self.faults.append("the program does not start at the runtime's start")
         self.loader_writes()
         self.unaccounted()
+
+
+def is_label(contents):
+    """Code of 0 bytes: a second name for the address of what is placed next."""
+    return contents is not None and contents[0] == CODE and not contents[1]
 
 
 def is_data(contents):
@@ -384,6 +396,7 @@ def report(check, windows, linux, crate, known, out=print):
     groups = {"program": [0, 0, 0, 0], "library": [0, 0, 0, 0], "runtime": [0, 0, 0, 0]}
     data = [0, 0, 0, 0]
     rest = []
+    labels = sum(1 for symbol, entry in check.entries.items() if entry.size == 0 and is_label(windows.get(symbol)))
     executable = [(rva, rva + memory) for _, rva, memory, flags in check.image.sections if flags & EXECUTE]
     starts = [start for start, _ in executable]
     for symbol, entry in check.entries.items():
@@ -408,11 +421,12 @@ def report(check, windows, linux, crate, known, out=print):
             rest.append((entry.name, "code" if is_code else "data", entry.size))
     what = "that a per-crate build for Linux has (not the code that a verdict is given on)"
     program, library, runtime = groups["program"], groups["library"], groups["runtime"]
-    out(f"Of the program's own code, {program[0]} of {program[1]} functions ({program[2]} of {program[3]} bytes) are "
-          f"the code {what}; of the library, {library[0]} of {library[1]} ({library[2]} of {library[3]} bytes). "
+    out(f"Of the program's own code, {program[2]} of {program[3]} bytes ({program[0]} of {program[1]} functions) are "
+          f"the code {what}; of the library, {library[2]} of {library[3]} bytes ({library[0]} of {library[1]} functions). "
           "Nothing about Windows' own parts is proved, and the .exe as a whole is neither proved nor checked.")
     out(f"Not from any object (the runtime and what joins it to Windows): {runtime[1]} functions, {runtime[3]} bytes. "
-          f"Constants and variables the same as Linux's: {data[0]} of {data[1]} ({data[2]} of {data[3]} bytes).")
+          f"Constants and variables the same as Linux's: {data[0]} of {data[1]} ({data[2]} of {data[3]} bytes). "
+          f"Entries of 0 bytes, each at its function's address: {labels}, counted nowhere above.")
     imports = check.check_imports(known)
     by_dll = {}
     for dll, function in imports:
