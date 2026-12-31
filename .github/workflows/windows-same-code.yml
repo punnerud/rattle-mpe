@@ -24,30 +24,39 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # The whole compiler, built and kept as windows-trial.yml's `levels` builds and keeps it.
-      - name: The key of the cached compiler
+      # Two parts are kept, each under its own key: the whole compiler with stage 1 and the generated sources, and
+      # `link_windows`, which stage 1 builds from those. So a change to the Windows linker builds only the linker.
+      - name: The keys of the cached parts
         id: keys
         run: |
-          echo "full=windows-trial-full-$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh linker)" >> "$GITHUB_OUTPUT"
+          compiler=$SEED_SHA256-$(rattle/tools/windows-trial/cache-key.sh stage1)-${{ hashFiles('rattle/tools/ci-proofs/build.sh') }}
+          echo "compiler=windows-same-code-compiler-$compiler" >> "$GITHUB_OUTPUT"
+          echo "linker=windows-same-code-linker-$compiler-$(rattle/tools/windows-trial/cache-key.sh linker)" >> "$GITHUB_OUTPUT"
       - name: Restore the compiler
-        id: full
+        id: compiler
         uses: actions/cache/restore@v4
         with:
-          path: kept/full
-          key: ${{ steps.keys.outputs.full }}
+          path: kept/compiler
+          key: ${{ steps.keys.outputs.compiler }}
+      - name: Restore the linker
+        id: linker
+        uses: actions/cache/restore@v4
+        with:
+          path: kept/linker
+          key: ${{ steps.keys.outputs.linker }}
       - name: Free some disk
-        if: steps.full.outputs.cache-hit != 'true'
+        if: steps.compiler.outputs.cache-hit != 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
           df -h /
       - name: Rust, as antt/rust-toolchain.toml names it
-        if: steps.full.outputs.cache-hit != 'true'
+        if: steps.compiler.outputs.cache-hit != 'true'
         run: |
           cd antt
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
           rustup target add x86_64-unknown-linux-musl
       - name: Build the whole compiler
-        if: steps.full.outputs.cache-hit != 'true'
+        if: steps.compiler.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -58,20 +67,39 @@ jobs:
           # From a copy, since the script wants a tree with no rattle/build, and leaves a large one.
           git worktree add --detach "$RUNNER_TEMP/tree" HEAD
           "$RUNNER_TEMP/tree/rattle/tools/ci-proofs/build.sh" "$RUNNER_TEMP/$SEED" "$RUNNER_TEMP/tools"
-          mkdir -p kept/full
-          cp "$RUNNER_TEMP/tools/rattle" kept/full/
-          "$RUNNER_TEMP/tree/rattle/tools/windows-trial/linker.sh" kept/full
+          mkdir -p kept/compiler
+          cp "$RUNNER_TEMP/tree/rattle/build/stage1/bootstrap" kept/compiler/bootstrap
+          cp -R "$RUNNER_TEMP/tree/rattle/build/compiler" kept/compiler/generated
+          # last, so that a part with `rattle` has the others
+          cp "$RUNNER_TEMP/tools/rattle" kept/compiler/rattle
       - name: Save the compiler
-        if: always() && steps.full.outputs.cache-hit != 'true' && hashFiles('kept/full/link_windows') != ''
+        if: always() && steps.compiler.outputs.cache-hit != 'true' && hashFiles('kept/compiler/rattle') != ''
         uses: actions/cache/save@v4
         with:
-          path: kept/full
-          key: ${{ steps.keys.outputs.full }}
+          path: kept/compiler
+          key: ${{ steps.keys.outputs.compiler }}
+      - name: Build link_windows, by stage 1
+        if: steps.linker.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/linktree" HEAD
+          tree=$RUNNER_TEMP/linktree/rattle
+          mkdir -p "$tree/build/stage1"
+          cp kept/compiler/bootstrap "$tree/build/stage1/bootstrap"
+          chmod +x "$tree/build/stage1/bootstrap"
+          cp -R kept/compiler/generated "$tree/build/compiler"
+          "$tree/tools/windows-trial/linker.sh" kept/linker
+      - name: Save the linker
+        if: always() && steps.linker.outputs.cache-hit != 'true' && hashFiles('kept/linker/link_windows') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: kept/linker
+          key: ${{ steps.keys.outputs.linker }}
       - name: Measure, as dev builds (Quick) and at O3
         run: |
-          chmod +x kept/full/rattle kept/full/link_windows
+          chmod +x kept/compiler/rattle kept/linker/link_windows
           failed=0
-          LINKER=kept/full/link_windows rattle/tools/windows-trial/same/build.sh kept/full/rattle "$RUNNER_TEMP/same" || failed=$?
+          LINKER=kept/linker/link_windows rattle/tools/windows-trial/same/build.sh kept/compiler/rattle "$RUNNER_TEMP/same" || failed=$?
           cat "$RUNNER_TEMP/same/measured.md" >> "$GITHUB_STEP_SUMMARY"
           exit $failed
       - uses: actions/upload-artifact@v4
