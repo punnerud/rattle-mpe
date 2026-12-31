@@ -27,7 +27,7 @@ from Rattle.arm64_order.specs.Lemmas.Stepped use
 from Rattle.arm64_order.specs.Lemmas.Threads use
     Allowed, Code, History, SameBelow, State, and_next, at_first, begins, gave_before, gave_below, gave_here, giving, gives_here, memory_after, or_else, run, slot_here, slot_there, step, then, writes_here
 from Rattle.arm64_theorems.specs.Lemmas.InProcess use
-    scan_parts, asks_early, asks_last, early_cases, called_of, path_sent, unscanned_part, call_filled, after_part, after_part_of, by_part, is_late, is_unheard, scan_cases, scan_silent, says_late, says_start, starts_move, no_part_moves, part_move, move_of_word, MoveKind, heard_for, asks_then_hears, by_call, by_read, by_report, by_write, received_of, result_for, result_of_transfer, heard_at, says_move, says_nothing, joined_nothing, joined_twice, move_of, move_transfer, move_word, said_at, said_before,
+    received_by, scan_parts, asks_early, asks_last, early_cases, called_of, path_sent, unscanned_part, call_filled, after_part, after_part_of, by_part, is_late, is_unheard, scan_cases, scan_silent, says_late, says_start, starts_move, no_part_moves, part_move, move_of_word, MoveKind, heard_for, asks_then_hears, by_call, by_read, by_report, by_write, received_of, result_for, result_of_transfer, heard_at, says_move, says_nothing, joined_nothing, joined_twice, move_of, move_transfer, move_word, said_at, said_before,
     said_at_is, said_before_more, said_before_none, said_from, said_from_next, said_from_none, thread_says, turns_say, turns_say_more, turns_say_none
 from RattleDenotation.Platform use Event, replied, requested, map_refused, spawn_refused
 from RattleLanguage.Bytes use Range, in_range, range
@@ -1207,7 +1207,7 @@ heard_alike word_at label s one other same = elim (heard_cases word_at label s) 
             [ requested label (request_for (move_transfer said.0 s) sent),
               replied label (record {
                   request = request_for (move_transfer said.0 s) sent;
-                  received = received_of (move_transfer said.0 s) s;
+                  received = received_by said.0 s;
                   result = result_for said.0 s;
                 }) ])
           (ranges_alike (move_transfer said.0 s).sent one other (same said.0 said.1 said.2))

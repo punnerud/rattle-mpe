@@ -16,7 +16,7 @@ from Rattle.arm64_darwin.specs.Lemmas.Replying use mac_has_rows, may_read, may_w
 from Rattle.arm64_darwin.specs.MachO use Name
 from Rattle.arm64_darwin.specs.System use IsDarwin, reads_file, symbol_of, writes_file
 from Rattle.arm64_order.specs.Lemmas.Calls use moved_back, kept_byte
-from Rattle.arm64_theorems.specs.Lemmas.InProcess use KeepsCallers, MayReply, ReachesTransfer, reads_of, result_of_transfer, writes_of
+from Rattle.arm64_theorems.specs.Lemmas.InProcess use received_of, KeepsCallers, MayReply, ReachesTransfer, reads_of, result_of_transfer, writes_of
 from Rattle.arm64_theorems.specs.Lemmas.Landed use IsLanded
 from Rattle.arm64_theorems.specs.Lemmas.Looser use looser
 from Rattle.arm64_theorems.specs.Lemmas.Unmapped use stay
@@ -144,8 +144,8 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
   same _ = record { link = refl; stack = refl; kept = λ _ _ _. refl; doubles = λ _ _ _. refl; to_come = λ _. refl }
 
   pub both_answered :
-      MayReply (silent_steps quiet) abi host reading reading (reads_of reading) (result_of_transfer reading) (moved_back reading)
-        × MayReply (silent_steps quiet) abi host writing writing (writes_of writing) (result_of_transfer writing) (moved_back writing)
+      MayReply (silent_steps quiet) abi host reading reading (reads_of reading) (received_of (reads_of reading) reading) (result_of_transfer reading) (moved_back reading)
+        × MayReply (silent_steps quiet) abi host writing writing (writes_of writing) (received_of (writes_of writing) writing) (result_of_transfer writing) (moved_back writing)
   both_answered = (
       may_read (silent_steps quiet) abi host reading reading (same reading) (λ _. some (reads_of reading))
         (λ bounded returns. inr (finds_transfer (λ _. some (reads_of reading)), (reads_file, a_read, refl, refl),
