@@ -8,1298 +8,1123 @@
 
 ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 
-fn put_u8(out: &mut Vec<u8>, value: u8)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    out.push(value);
+/// The server must say the same.
+pub const VERSION: &str = "ca2600ccda343339adb32d663e83ed22f1d58f2765c993f7f289ba80f4da6419";
+
+/// Calls as they will be sent. It writes only with `copy_from_slice`: `extend_from_slice` takes several times
+/// as long in a build of the baseline.
+pub struct Out {
+    bytes: Vec<u8>,
+    at: usize,
 }
 
-fn put_u32(out: &mut Vec<u8>, value: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    out.extend_from_slice(&value.to_le_bytes());
-}
+impl Out {
+    pub fn with_room(room: usize) -> Out
+        total_if { ⊤ }
+        panics_only_if { AnttMayPanic }
+    {
+        Out { bytes: vec![0; room], at: 0 }
+    }
 
-fn put_u64(out: &mut Vec<u8>, value: u64)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    out.extend_from_slice(&value.to_le_bytes());
+    pub fn len(&self) -> usize {
+        self.at
+    }
+
+    pub fn clear(&mut self)
+        total_if { ⊤ }
+    {
+        self.at = 0;
+    }
+
+    pub fn as_bytes(&self) -> &[u8]
+        total_if { ⊤ }
+        panics_only_if { AnttMayPanic }
+    {
+        &self.bytes[..self.at]
+    }
+
+    pub fn put(&mut self, more: &[u8])
+        total_if { ⊤ }
+        panics_only_if { AnttMayPanic }
+    {
+        let Some(end) = self.at.checked_add(more.len()) else {
+            std::process::abort();
+        };
+        if end > self.bytes.len() {
+            self.bytes.resize(end.saturating_mul(2), 0);
+        }
+        self.bytes[self.at..end].copy_from_slice(more);
+        self.at = end;
+    }
 }
 
 /// A text too long for its length aborts: the server must never read a part of it as the whole.
-fn put_bytes(out: &mut Vec<u8>, value: &[u8])
+fn length(value: &[u8]) -> u32
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
     let Ok(length) = u32::try_from(value.len()) else {
         std::process::abort();
     };
-    put_u32(out, length);
-    out.extend_from_slice(value);
+    length
 }
 
-pub fn new_path(out: &mut Vec<u8>, result: u32)
+pub fn new_path(out: &mut Out, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 0);
-    put_u32(out, result);
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[0, r0, r1, r2, r3]);
 }
 
-pub fn push_name(out: &mut Vec<u8>, path: u32, name: &str)
+pub fn push_name(out: &mut Out, path: u32, name: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 1);
-    put_u32(out, path);
-    put_bytes(out, name.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = path.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[1, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
 }
 
-pub fn universe(out: &mut Vec<u8>, n: u32, result: u32)
+pub fn universe(out: &mut Out, n: u32, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 2);
-    put_u32(out, n);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = n.to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[2, a0_0, a0_1, a0_2, a0_3, r0, r1, r2, r3]);
 }
 
-pub fn universe_above_level(out: &mut Vec<u8>, n: u32, result: u32)
+pub fn universe_above_level(out: &mut Out, n: u32, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 3);
-    put_u32(out, n);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = n.to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[3, a0_0, a0_1, a0_2, a0_3, r0, r1, r2, r3]);
 }
 
-pub fn universe_at(out: &mut Vec<u8>, level: u32, result: u32)
+pub fn universe_at(out: &mut Out, level: u32, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 4);
-    put_u32(out, level);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = level.to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[4, a0_0, a0_1, a0_2, a0_3, r0, r1, r2, r3]);
 }
 
-pub fn number_of_level(out: &mut Vec<u8>, level: u32, result: u32)
+pub fn number_of_level(out: &mut Out, level: u32, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 5);
-    put_u32(out, level);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = level.to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[5, a0_0, a0_1, a0_2, a0_3, r0, r1, r2, r3]);
 }
 
-pub fn global_at(out: &mut Vec<u8>, path: u32, item: &str, levels: u32, result: u32)
+pub fn global_at(out: &mut Out, path: u32, item: &str, levels: u32, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 6);
-    put_u32(out, path);
-    put_bytes(out, item.as_bytes());
-    put_u32(out, levels);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = path.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(item.as_bytes()).to_le_bytes();
+    out.put(&[6, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(item.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3] = levels.to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3, r0, r1, r2, r3]);
 }
 
-pub fn universe_of_body(out: &mut Vec<u8>, result: u32)
+pub fn universe_of_body(out: &mut Out, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 7);
-    put_u32(out, result);
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[7, r0, r1, r2, r3]);
 }
 
-pub fn own_universe(out: &mut Vec<u8>, result: u32)
+pub fn own_universe(out: &mut Out, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 8);
-    put_u32(out, result);
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[8, r0, r1, r2, r3]);
 }
 
-pub fn universe_above_both_levels(out: &mut Vec<u8>, result: u32)
+pub fn universe_above_both_levels(out: &mut Out, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 9);
-    put_u32(out, result);
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[9, r0, r1, r2, r3]);
 }
 
-pub fn snippet(out: &mut Vec<u8>, text: &str, column: usize, location_id: u32, level: &str, result: u32)
+pub fn snippet(out: &mut Out, text: &str, column: usize, location_id: u32, level: &str, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 10);
-    put_bytes(out, text.as_bytes());
-    put_u64(out, column as u64);
-    put_u32(out, location_id);
-    put_bytes(out, level.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[10, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
+    let [a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7] = (column as u64).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = location_id.to_le_bytes();
+    let [a3_0, a3_1, a3_2, a3_3] = length(level.as_bytes()).to_le_bytes();
+    out.put(&[a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7, a2_0, a2_1, a2_2, a2_3, a3_0, a3_1, a3_2, a3_3]);
+    out.put(level.as_bytes());
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[r0, r1, r2, r3]);
 }
 
-pub fn level_number(out: &mut Vec<u8>, constant: u32, result: u32)
+pub fn level_number(out: &mut Out, constant: u32, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 11);
-    put_u32(out, constant);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = constant.to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[11, a0_0, a0_1, a0_2, a0_3, r0, r1, r2, r3]);
 }
 
-pub fn blank_level(out: &mut Vec<u8>, result: u32)
+pub fn blank_level(out: &mut Out, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 12);
-    put_u32(out, result);
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[12, r0, r1, r2, r3]);
 }
 
-pub fn raise_to_logic(out: &mut Vec<u8>, level: u32, steps: u32)
+pub fn raise_to_logic(out: &mut Out, level: u32, steps: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 13);
-    put_u32(out, level);
-    put_u32(out, steps);
+    let [a0_0, a0_1, a0_2, a0_3] = level.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = steps.to_le_bytes();
+    out.put(&[13, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
 }
 
-pub fn raise_to_further(out: &mut Vec<u8>, level: u32, index: u32, steps: u32)
+pub fn raise_to_further(out: &mut Out, level: u32, index: u32, steps: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 14);
-    put_u32(out, level);
-    put_u32(out, index);
-    put_u32(out, steps);
+    let [a0_0, a0_1, a0_2, a0_3] = level.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = index.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = steps.to_le_bytes();
+    out.put(&[14, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
 }
 
-pub fn new_levels(out: &mut Vec<u8>, result: u32)
+pub fn new_levels(out: &mut Out, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 15);
-    put_u32(out, result);
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[15, r0, r1, r2, r3]);
 }
 
-pub fn push_level(out: &mut Vec<u8>, levels: u32, level: u32)
+pub fn push_level(out: &mut Out, levels: u32, level: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 16);
-    put_u32(out, levels);
-    put_u32(out, level);
+    let [a0_0, a0_1, a0_2, a0_3] = levels.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = level.to_le_bytes();
+    out.put(&[16, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
 }
 
-pub fn signature_above(out: &mut Vec<u8>, least: u32, result: u32)
+pub fn signature_above(out: &mut Out, least: u32, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 17);
-    put_u32(out, least);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = least.to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[17, a0_0, a0_1, a0_2, a0_3, r0, r1, r2, r3]);
 }
 
-pub fn push_parameter(out: &mut Vec<u8>, signature: u32, name: &str, key: u64, least: u32)
+pub fn push_parameter(out: &mut Out, signature: u32, name: &str, key: u64, least: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 18);
-    put_u32(out, signature);
-    put_bytes(out, name.as_bytes());
-    put_u64(out, key);
-    put_u32(out, least);
+    let [a0_0, a0_1, a0_2, a0_3] = signature.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[18, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = key.to_le_bytes();
+    let [a3_0, a3_1, a3_2, a3_3] = least.to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7, a3_0, a3_1, a3_2, a3_3]);
 }
 
-pub fn make_optional(out: &mut Vec<u8>, signature: u32)
+pub fn make_optional(out: &mut Out, signature: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 19);
-    put_u32(out, signature);
+    let [a0_0, a0_1, a0_2, a0_3] = signature.to_le_bytes();
+    out.put(&[19, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn leave_out_level(out: &mut Vec<u8>, signature: u32)
+pub fn leave_out_level(out: &mut Out, signature: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 20);
-    put_u32(out, signature);
+    let [a0_0, a0_1, a0_2, a0_3] = signature.to_le_bytes();
+    out.put(&[20, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn allow_empty(out: &mut Vec<u8>, signature: u32)
+pub fn allow_empty(out: &mut Out, signature: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 21);
-    put_u32(out, signature);
+    let [a0_0, a0_1, a0_2, a0_3] = signature.to_le_bytes();
+    out.put(&[21, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn leave_out_instance(out: &mut Vec<u8>, signature: u32)
+pub fn leave_out_instance(out: &mut Out, signature: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 22);
-    put_u32(out, signature);
+    let [a0_0, a0_1, a0_2, a0_3] = signature.to_le_bytes();
+    out.put(&[22, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn packer_of(out: &mut Vec<u8>, module: u32, result: u32)
+pub fn packer_of(out: &mut Out, module: u32, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 23);
-    put_u32(out, module);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[23, a0_0, a0_1, a0_2, a0_3, r0, r1, r2, r3]);
 }
 
-pub fn push_word(out: &mut Vec<u8>, terms: u32, word: &str)
+pub fn push_word(out: &mut Out, terms: u32, word: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 24);
-    put_u32(out, terms);
-    put_bytes(out, word.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(word.as_bytes()).to_le_bytes();
+    out.put(&[24, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(word.as_bytes());
 }
 
-pub fn push_node(out: &mut Vec<u8>, terms: u32, node: u32)
+pub fn push_node(out: &mut Out, terms: u32, node: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 25);
-    put_u32(out, terms);
-    put_u32(out, node);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = node.to_le_bytes();
+    out.put(&[25, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
 }
 
-pub fn finish(out: &mut Vec<u8>, terms: u32)
+pub fn finish(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 26);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[26, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn global(out: &mut Vec<u8>, terms: u32, item: &str)
+pub fn global(out: &mut Out, terms: u32, item: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 27);
-    put_u32(out, terms);
-    put_bytes(out, item.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(item.as_bytes()).to_le_bytes();
+    out.put(&[27, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(item.as_bytes());
 }
 
-pub fn innermost(out: &mut Vec<u8>, terms: u32, index: usize)
+pub fn innermost(out: &mut Out, terms: u32, index: usize)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 28);
-    put_u32(out, terms);
-    put_u64(out, index as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7] = (index as u64).to_le_bytes();
+    out.put(&[28, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7]);
 }
 
-pub fn local(out: &mut Vec<u8>, terms: u32, level: usize)
+pub fn local(out: &mut Out, terms: u32, level: usize)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 29);
-    put_u32(out, terms);
-    put_u64(out, level as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7] = (level as u64).to_le_bytes();
+    out.put(&[29, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7]);
 }
 
-pub fn number(out: &mut Vec<u8>, terms: u32, high: u64, low: u64)
+pub fn number(out: &mut Out, terms: u32, high: u64, low: u64)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 30);
-    put_u32(out, terms);
-    put_u64(out, high);
-    put_u64(out, low);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7] = high.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = low.to_le_bytes();
+    out.put(&[30, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7, a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7]);
 }
 
-pub fn variable(out: &mut Vec<u8>, terms: u32, name: &str)
+pub fn variable(out: &mut Out, terms: u32, name: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 31);
-    put_u32(out, terms);
-    put_bytes(out, name.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[31, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
 }
 
-pub fn apply(out: &mut Vec<u8>, terms: u32)
+pub fn apply(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 32);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[32, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn lambda(out: &mut Vec<u8>, terms: u32, name: &str)
+pub fn lambda(out: &mut Out, terms: u32, name: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 33);
-    put_u32(out, terms);
-    put_bytes(out, name.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[33, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
 }
 
-pub fn pi(out: &mut Vec<u8>, terms: u32, name: &str)
+pub fn pi(out: &mut Out, terms: u32, name: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 34);
-    put_u32(out, terms);
-    put_bytes(out, name.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[34, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
 }
 
-pub fn record_type(out: &mut Vec<u8>, terms: u32)
+pub fn record_type(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 35);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[35, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn let_instance(out: &mut Vec<u8>, terms: u32)
+pub fn let_instance(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 36);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[36, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn let_in(out: &mut Vec<u8>, terms: u32, name: &str)
+pub fn let_in(out: &mut Out, terms: u32, name: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 37);
-    put_u32(out, terms);
-    put_bytes(out, name.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[37, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
 }
 
-pub fn telescope(out: &mut Vec<u8>, terms: u32)
+pub fn telescope(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 38);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[38, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn record_value(out: &mut Vec<u8>, terms: u32)
+pub fn record_value(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 39);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[39, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn project_field(out: &mut Vec<u8>, terms: u32, field: &str)
+pub fn project_field(out: &mut Out, terms: u32, field: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 40);
-    put_u32(out, terms);
-    put_bytes(out, field.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(field.as_bytes()).to_le_bytes();
+    out.put(&[40, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(field.as_bytes());
 }
 
-pub fn or_else(out: &mut Vec<u8>, terms: u32)
+pub fn or_else(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 41);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[41, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn pair(out: &mut Vec<u8>, terms: u32)
+pub fn pair(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 42);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[42, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn instance_pi(out: &mut Vec<u8>, terms: u32, name: &str)
+pub fn instance_pi(out: &mut Out, terms: u32, name: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 43);
-    put_u32(out, terms);
-    put_bytes(out, name.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[43, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
 }
 
-pub fn opened_field(out: &mut Vec<u8>, terms: u32)
+pub fn opened_field(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 44);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[44, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn tactic(out: &mut Vec<u8>, terms: u32, name: &str)
+pub fn tactic(out: &mut Out, terms: u32, name: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 45);
-    put_u32(out, terms);
-    put_bytes(out, name.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[45, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
 }
 
-pub fn cases(out: &mut Vec<u8>, terms: u32, path_length: usize)
+pub fn cases(out: &mut Out, terms: u32, path_length: usize)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 46);
-    put_u32(out, terms);
-    put_u64(out, path_length as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7] = (path_length as u64).to_le_bytes();
+    out.put(&[46, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7]);
 }
 
-pub fn declared(out: &mut Vec<u8>, terms: u32)
+pub fn declared(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 47);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[47, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn data_type(out: &mut Vec<u8>, terms: u32)
+pub fn data_type(out: &mut Out, terms: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 48);
-    put_u32(out, terms);
+    let [a0_0, a0_1, a0_2, a0_3] = terms.to_le_bytes();
+    out.put(&[48, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn new_module(out: &mut Vec<u8>, result: u32)
+pub fn new_module(out: &mut Out, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 49);
-    put_u32(out, result);
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[49, r0, r1, r2, r3]);
 }
 
-pub fn set_signature(out: &mut Vec<u8>, module: u32, signature: u32)
+pub fn set_signature(out: &mut Out, module: u32, signature: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 50);
-    put_u32(out, module);
-    put_u32(out, signature);
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = signature.to_le_bytes();
+    out.put(&[50, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
 }
 
-pub fn take_level(out: &mut Vec<u8>, module: u32)
+pub fn take_level(out: &mut Out, module: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 51);
-    put_u32(out, module);
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    out.put(&[51, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn take_instance(out: &mut Vec<u8>, module: u32, from: u32, item: &str)
+pub fn take_instance(out: &mut Out, module: u32, from: u32, item: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 52);
-    put_u32(out, module);
-    put_u32(out, from);
-    put_bytes(out, item.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = from.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    out.put(&[52, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
+    out.put(item.as_bytes());
 }
 
-pub fn fingerprint(out: &mut Vec<u8>, module: u32, result: u32)
+pub fn fingerprint(out: &mut Out, module: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 53);
-    put_u32(out, module);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    out.put(&[53, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn open_module(out: &mut Vec<u8>, module: u32, opened: u32)
+pub fn open_module(out: &mut Out, module: u32, opened: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 54);
-    put_u32(out, module);
-    put_u32(out, opened);
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = opened.to_le_bytes();
+    out.put(&[54, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
 }
 
-pub fn use_module(out: &mut Vec<u8>, module: u32, used: u32)
+pub fn use_module(out: &mut Out, module: u32, used: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 55);
-    put_u32(out, module);
-    put_u32(out, used);
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = used.to_le_bytes();
+    out.put(&[55, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
 }
 
-pub fn pass_on(out: &mut Vec<u8>, module: u32, from: u32, item: &str)
+pub fn pass_on(out: &mut Out, module: u32, from: u32, item: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 56);
-    put_u32(out, module);
-    put_u32(out, from);
-    put_bytes(out, item.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = from.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    out.put(&[56, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
+    out.put(item.as_bytes());
 }
 
-pub fn unfold(out: &mut Vec<u8>, module: u32, from: u32, item: &str)
+pub fn unfold(out: &mut Out, module: u32, from: u32, item: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 57);
-    put_u32(out, module);
-    put_u32(out, from);
-    put_bytes(out, item.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = from.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    out.put(&[57, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
+    out.put(item.as_bytes());
 }
 
-pub fn withhold(out: &mut Vec<u8>, module: u32, location_id: u32, name: &str)
+pub fn withhold(out: &mut Out, module: u32, location_id: u32, name: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 58);
-    put_u32(out, module);
-    put_u32(out, location_id);
-    put_bytes(out, name.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = location_id.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[58, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
+    out.put(name.as_bytes());
 }
 
-pub fn import_line(out: &mut Vec<u8>, module: u32, snippet: u32, text: &str, generics: &str, at: u32)
+pub fn import_line(out: &mut Out, module: u32, snippet: u32, text: &str, generics: &str, at: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 59);
-    put_u32(out, module);
-    put_u32(out, snippet);
-    put_bytes(out, text.as_bytes());
-    put_bytes(out, generics.as_bytes());
-    put_u32(out, at);
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = snippet.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[59, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
+    out.put(text.as_bytes());
+    let [a3_0, a3_1, a3_2, a3_3] = length(generics.as_bytes()).to_le_bytes();
+    out.put(&[a3_0, a3_1, a3_2, a3_3]);
+    out.put(generics.as_bytes());
+    let [a4_0, a4_1, a4_2, a4_3] = at.to_le_bytes();
+    out.put(&[a4_0, a4_1, a4_2, a4_3]);
 }
 
-pub fn define(out: &mut Vec<u8>, module: u32, name: &str, terms: u32, opaque: bool, location_id: u32)
+pub fn define(out: &mut Out, module: u32, name: &str, terms: u32, opaque: bool, location_id: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 60);
-    put_u32(out, module);
-    put_bytes(out, name.as_bytes());
-    put_u32(out, terms);
-    put_u8(out, u8::from(opaque));
-    put_u32(out, location_id);
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[60, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3] = terms.to_le_bytes();
+    let [a4_0, a4_1, a4_2, a4_3] = location_id.to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3, u8::from(opaque), a4_0, a4_1, a4_2, a4_3]);
 }
 
-pub fn parts_of(out: &mut Vec<u8>, module: u32, total: usize, result: u32)
+pub fn parts_of(out: &mut Out, module: u32, total: usize, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 61);
-    put_u32(out, module);
-    put_u64(out, total as u64);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = module.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7] = (total as u64).to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[61, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7, r0, r1, r2, r3]);
 }
 
-pub fn begin_part(out: &mut Vec<u8>, parts: u32, result: u32)
+pub fn begin_part(out: &mut Out, parts: u32, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 62);
-    put_u32(out, parts);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = parts.to_le_bytes();
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[62, a0_0, a0_1, a0_2, a0_3, r0, r1, r2, r3]);
 }
 
-pub fn finish_part(out: &mut Vec<u8>, parts: u32, position: usize, part: u32, location_count: u32)
+pub fn finish_part(out: &mut Out, parts: u32, position: usize, part: u32, location_count: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 63);
-    put_u32(out, parts);
-    put_u64(out, position as u64);
-    put_u32(out, part);
-    put_u32(out, location_count);
+    let [a0_0, a0_1, a0_2, a0_3] = parts.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7] = (position as u64).to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = part.to_le_bytes();
+    let [a3_0, a3_1, a3_2, a3_3] = location_count.to_le_bytes();
+    out.put(&[63, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a1_4, a1_5, a1_6, a1_7, a2_0, a2_1, a2_2, a2_3, a3_0, a3_1, a3_2, a3_3]);
 }
 
-pub fn add_parts(out: &mut Vec<u8>, parts: u32, module: u32, first_location_id: u32)
+pub fn add_parts(out: &mut Out, parts: u32, module: u32, first_location_id: u32, finished: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 64);
-    put_u32(out, parts);
-    put_u32(out, module);
-    put_u32(out, first_location_id);
+    let [a0_0, a0_1, a0_2, a0_3] = parts.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = module.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = first_location_id.to_le_bytes();
+    let [f0, f1, f2, f3] = finished.to_le_bytes();
+    out.put(&[64, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3, f0, f1, f2, f3]);
 }
 
-pub fn new_files(out: &mut Vec<u8>, result: u32)
+pub fn new_files(out: &mut Out, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 65);
-    put_u32(out, result);
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[65, r0, r1, r2, r3]);
 }
 
-pub fn add_file(out: &mut Vec<u8>, files: u32, path: &str, text: &str, location_id: u32)
+pub fn add_file(out: &mut Out, files: u32, path: &str, text: &str, location_id: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 66);
-    put_u32(out, files);
-    put_bytes(out, path.as_bytes());
-    put_bytes(out, text.as_bytes());
-    put_u32(out, location_id);
+    let [a0_0, a0_1, a0_2, a0_3] = files.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(path.as_bytes()).to_le_bytes();
+    out.put(&[66, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(path.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3]);
+    out.put(text.as_bytes());
+    let [a3_0, a3_1, a3_2, a3_3] = location_id.to_le_bytes();
+    out.put(&[a3_0, a3_1, a3_2, a3_3]);
 }
 
-pub fn new_project(out: &mut Vec<u8>, result: u32)
+pub fn new_project(out: &mut Out, result: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 67);
-    put_u32(out, result);
+    let [r0, r1, r2, r3] = result.to_le_bytes();
+    out.put(&[67, r0, r1, r2, r3]);
 }
 
-pub fn add_folder(out: &mut Vec<u8>, project: u32, name: &str, folder: &str)
+pub fn add_folder(out: &mut Out, project: u32, name: &str, folder: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 68);
-    put_u32(out, project);
-    put_bytes(out, name.as_bytes());
-    put_bytes(out, folder.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[68, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3] = length(folder.as_bytes()).to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3]);
+    out.put(folder.as_bytes());
 }
 
-pub fn hold_folder(out: &mut Vec<u8>, project: u32, name: &str, paths: &str, bytes: &[u8])
+pub fn hold_folder(out: &mut Out, project: u32, name: &str, paths: &str, bytes: &[u8])
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 69);
-    put_u32(out, project);
-    put_bytes(out, name.as_bytes());
-    put_bytes(out, paths.as_bytes());
-    put_bytes(out, bytes);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[69, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3] = length(paths.as_bytes()).to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3]);
+    out.put(paths.as_bytes());
+    let [a3_0, a3_1, a3_2, a3_3] = length(bytes).to_le_bytes();
+    out.put(&[a3_0, a3_1, a3_2, a3_3]);
+    out.put(bytes);
 }
 
-pub fn check_whole(out: &mut Vec<u8>, project: u32, library: &str)
+pub fn check_whole(out: &mut Out, project: u32, library: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 70);
-    put_u32(out, project);
-    put_bytes(out, library.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(library.as_bytes()).to_le_bytes();
+    out.put(&[70, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(library.as_bytes());
 }
 
-pub fn accept_axiom(out: &mut Vec<u8>, project: u32, name: &str)
+pub fn accept_axiom(out: &mut Out, project: u32, name: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 71);
-    put_u32(out, project);
-    put_bytes(out, name.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[71, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
 }
 
-pub fn describe_axioms(out: &mut Vec<u8>, project: u32, cache: &str, threads: usize, result: u32)
+pub fn describe_axioms(out: &mut Out, project: u32, cache: &str, threads: usize)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 72);
-    put_u32(out, project);
-    put_bytes(out, cache.as_bytes());
-    put_u64(out, threads as u64);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(cache.as_bytes()).to_le_bytes();
+    out.put(&[72, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(cache.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = (threads as u64).to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7]);
 }
 
-pub fn add_cache(out: &mut Vec<u8>, project: u32, folder: &str)
+pub fn add_cache(out: &mut Out, project: u32, folder: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 73);
-    put_u32(out, project);
-    put_bytes(out, folder.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(folder.as_bytes()).to_le_bytes();
+    out.put(&[73, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(folder.as_bytes());
 }
 
-pub fn number_greater_level_by(out: &mut Vec<u8>, project: u32, module: u32, item: &str)
+pub fn number_greater_level_by(out: &mut Out, project: u32, module: u32, item: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 74);
-    put_u32(out, project);
-    put_u32(out, module);
-    put_bytes(out, item.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = module.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    out.put(&[74, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
+    out.put(item.as_bytes());
 }
 
-pub fn type_by(out: &mut Vec<u8>, project: u32, written: u32, generated: u32, suffix: &str)
+pub fn type_by(out: &mut Out, project: u32, written: u32, generated: u32, suffix: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 75);
-    put_u32(out, project);
-    put_u32(out, written);
-    put_u32(out, generated);
-    put_bytes(out, suffix.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = written.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = generated.to_le_bytes();
+    let [a3_0, a3_1, a3_2, a3_3] = length(suffix.as_bytes()).to_le_bytes();
+    out.put(&[75, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3, a3_0, a3_1, a3_2, a3_3]);
+    out.put(suffix.as_bytes());
 }
 
-pub fn add_interface(out: &mut Vec<u8>, project: u32, bytes: &[u8])
+pub fn add_interface(out: &mut Out, project: u32, bytes: &[u8])
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 76);
-    put_u32(out, project);
-    put_bytes(out, bytes);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(bytes).to_le_bytes();
+    out.put(&[76, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(bytes);
 }
 
-pub fn add_stored_interface(out: &mut Vec<u8>, project: u32, records: &[u8], path: &str, start: u64, length: u64, checksum: &[u8], is_shared: bool, is_passed_on: bool)
+pub fn add_stored_interface(out: &mut Out, project: u32, records: &[u8], path: &str, start: u64, length: u64, checksum: &[u8], is_shared: bool, is_passed_on: bool)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 77);
-    put_u32(out, project);
-    put_bytes(out, records);
-    put_bytes(out, path.as_bytes());
-    put_u64(out, start);
-    put_u64(out, length);
-    put_bytes(out, checksum);
-    put_u8(out, u8::from(is_shared));
-    put_u8(out, u8::from(is_passed_on));
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(records).to_le_bytes();
+    out.put(&[77, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(records);
+    let [a2_0, a2_1, a2_2, a2_3] = length(path.as_bytes()).to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3]);
+    out.put(path.as_bytes());
+    let [a3_0, a3_1, a3_2, a3_3, a3_4, a3_5, a3_6, a3_7] = start.to_le_bytes();
+    let [a4_0, a4_1, a4_2, a4_3, a4_4, a4_5, a4_6, a4_7] = length.to_le_bytes();
+    let [a5_0, a5_1, a5_2, a5_3] = length(checksum).to_le_bytes();
+    out.put(&[a3_0, a3_1, a3_2, a3_3, a3_4, a3_5, a3_6, a3_7, a4_0, a4_1, a4_2, a4_3, a4_4, a4_5, a4_6, a4_7, a5_0, a5_1, a5_2, a5_3]);
+    out.put(checksum);
+    out.put(&[u8::from(is_shared), u8::from(is_passed_on)]);
 }
 
-pub fn add_files(out: &mut Vec<u8>, project: u32, library: u32, files: u32)
+pub fn add_files(out: &mut Out, project: u32, library: u32, files: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 78);
-    put_u32(out, project);
-    put_u32(out, library);
-    put_u32(out, files);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = library.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = files.to_le_bytes();
+    out.put(&[78, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
 }
 
-pub fn redirect(out: &mut Vec<u8>, project: u32, from: u32, to: u32)
+pub fn redirect(out: &mut Out, project: u32, from: u32, to: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 79);
-    put_u32(out, project);
-    put_u32(out, from);
-    put_u32(out, to);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = from.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = to.to_le_bytes();
+    out.put(&[79, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
 }
 
-pub fn add_module(out: &mut Vec<u8>, project: u32, library: u32, module: u32)
+pub fn add_module(out: &mut Out, project: u32, library: u32, module: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 80);
-    put_u32(out, project);
-    put_u32(out, library);
-    put_u32(out, module);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = library.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = module.to_le_bytes();
+    out.put(&[80, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
 }
 
-pub fn export(out: &mut Vec<u8>, project: u32, library: u32)
+pub fn export(out: &mut Out, project: u32, library: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 81);
-    put_u32(out, project);
-    put_u32(out, library);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = library.to_le_bytes();
+    out.put(&[81, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
 }
 
-pub fn report_alone(out: &mut Vec<u8>, project: u32, library: u32)
+pub fn report_alone(out: &mut Out, project: u32, library: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 82);
-    put_u32(out, project);
-    put_u32(out, library);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = library.to_le_bytes();
+    out.put(&[82, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
 }
 
-pub fn mark_indirect(out: &mut Vec<u8>, project: u32, library: u32)
+pub fn mark_indirect(out: &mut Out, project: u32, library: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 83);
-    put_u32(out, project);
-    put_u32(out, library);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = library.to_le_bytes();
+    out.put(&[83, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
 }
 
-pub fn compute(out: &mut Vec<u8>, project: u32, library: u32, item: &str)
+pub fn compute(out: &mut Out, project: u32, library: u32, item: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 84);
-    put_u32(out, project);
-    put_u32(out, library);
-    put_bytes(out, item.as_bytes());
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = library.to_le_bytes();
+    let [a2_0, a2_1, a2_2, a2_3] = length(item.as_bytes()).to_le_bytes();
+    out.put(&[84, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3, a2_0, a2_1, a2_2, a2_3]);
+    out.put(item.as_bytes());
 }
 
-pub fn check(out: &mut Vec<u8>, project: u32, cache: &str, threads: usize, result: u32)
+pub fn check(out: &mut Out, project: u32, cache: &str, threads: usize)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 85);
-    put_u32(out, project);
-    put_bytes(out, cache.as_bytes());
-    put_u64(out, threads as u64);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = project.to_le_bytes();
+    let [a1_0, a1_1, a1_2, a1_3] = length(cache.as_bytes()).to_le_bytes();
+    out.put(&[85, a0_0, a0_1, a0_2, a0_3, a1_0, a1_1, a1_2, a1_3]);
+    out.put(cache.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = (threads as u64).to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7]);
 }
 
-pub fn fingerprint_word(out: &mut Vec<u8>, fingerprint: u32, index: usize)
+pub fn public_functions(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 86);
-    put_u32(out, fingerprint);
-    put_u64(out, index as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[87, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
 }
 
-pub fn public_functions(out: &mut Vec<u8>, text: &str, result: u32)
+pub fn given_fields(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 87);
-    put_bytes(out, text.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[88, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
 }
 
-pub fn given_fields(out: &mut Vec<u8>, text: &str, result: u32)
+pub fn public_modules(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 88);
-    put_bytes(out, text.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[89, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
 }
 
-pub fn public_modules(out: &mut Vec<u8>, text: &str, result: u32)
+pub fn named_paths(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 89);
-    put_bytes(out, text.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[90, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
 }
 
-pub fn named_paths(out: &mut Vec<u8>, text: &str, result: u32)
+pub fn product(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 90);
-    put_bytes(out, text.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[93, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
 }
 
-pub fn name_count(out: &mut Vec<u8>, names: u32)
+pub fn binds_elsewhere(out: &mut Out, text: &str, name: &str, position: usize)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 91);
-    put_u32(out, names);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[99, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
+    let [a1_0, a1_1, a1_2, a1_3] = length(name.as_bytes()).to_le_bytes();
+    out.put(&[a1_0, a1_1, a1_2, a1_3]);
+    out.put(name.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = (position as u64).to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7]);
 }
 
-pub fn name_at(out: &mut Vec<u8>, names: u32, index: usize)
+pub fn binders(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 92);
-    put_u32(out, names);
-    put_u64(out, index as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[100, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
 }
 
-pub fn product(out: &mut Vec<u8>, text: &str, result: u32)
+pub fn arguments(out: &mut Out, text: &str, head: &str, index: usize)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 93);
-    put_bytes(out, text.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[101, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
+    let [a1_0, a1_1, a1_2, a1_3] = length(head.as_bytes()).to_le_bytes();
+    out.put(&[a1_0, a1_1, a1_2, a1_3]);
+    out.put(head.as_bytes());
+    let [a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7] = (index as u64).to_le_bytes();
+    out.put(&[a2_0, a2_1, a2_2, a2_3, a2_4, a2_5, a2_6, a2_7]);
 }
 
-pub fn product_variable(out: &mut Vec<u8>, product: u32)
+pub fn names_in_import(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 94);
-    put_u32(out, product);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[102, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
 }
 
-pub fn factor_count(out: &mut Vec<u8>, product: u32)
+pub fn whole_paths(out: &mut Out, import: &str, path: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 95);
-    put_u32(out, product);
+    let [a0_0, a0_1, a0_2, a0_3] = length(import.as_bytes()).to_le_bytes();
+    out.put(&[103, a0_0, a0_1, a0_2, a0_3]);
+    out.put(import.as_bytes());
+    let [a1_0, a1_1, a1_2, a1_3] = length(path.as_bytes()).to_le_bytes();
+    out.put(&[a1_0, a1_1, a1_2, a1_3]);
+    out.put(path.as_bytes());
 }
 
-pub fn factor_head(out: &mut Vec<u8>, product: u32, index: usize)
+pub fn parsed(out: &mut Out, text: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 96);
-    put_u32(out, product);
-    put_u64(out, index as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = length(text.as_bytes()).to_le_bytes();
+    out.put(&[104, a0_0, a0_1, a0_2, a0_3]);
+    out.put(text.as_bytes());
 }
 
-pub fn factor_start(out: &mut Vec<u8>, product: u32, index: usize)
+pub fn has_hash(out: &mut Out, bytes: &[u8], hash: &str)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 97);
-    put_u32(out, product);
-    put_u64(out, index as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = length(bytes).to_le_bytes();
+    out.put(&[110, a0_0, a0_1, a0_2, a0_3]);
+    out.put(bytes);
+    let [a1_0, a1_1, a1_2, a1_3] = length(hash.as_bytes()).to_le_bytes();
+    out.put(&[a1_0, a1_1, a1_2, a1_3]);
+    out.put(hash.as_bytes());
 }
 
-pub fn factor_end(out: &mut Vec<u8>, product: u32, index: usize)
+pub fn records_length(out: &mut Out, interface: &[u8])
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 98);
-    put_u32(out, product);
-    put_u64(out, index as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = length(interface).to_le_bytes();
+    out.put(&[111, a0_0, a0_1, a0_2, a0_3]);
+    out.put(interface);
 }
 
-pub fn binds_elsewhere(out: &mut Vec<u8>, text: &str, name: &str, position: usize)
+pub fn drop_path(out: &mut Out, handle: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 99);
-    put_bytes(out, text.as_bytes());
-    put_bytes(out, name.as_bytes());
-    put_u64(out, position as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    out.put(&[125, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn binders(out: &mut Vec<u8>, text: &str, result: u32)
+pub fn drop_term(out: &mut Out, handle: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 100);
-    put_bytes(out, text.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    out.put(&[126, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn arguments(out: &mut Vec<u8>, text: &str, head: &str, index: usize, result: u32)
+pub fn drop_level(out: &mut Out, handle: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 101);
-    put_bytes(out, text.as_bytes());
-    put_bytes(out, head.as_bytes());
-    put_u64(out, index as u64);
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    out.put(&[127, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn names_in_import(out: &mut Vec<u8>, text: &str, result: u32)
+pub fn drop_levels(out: &mut Out, handle: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 102);
-    put_bytes(out, text.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    out.put(&[128, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn whole_paths(out: &mut Vec<u8>, import: &str, path: &str, result: u32)
+pub fn drop_signature(out: &mut Out, handle: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 103);
-    put_bytes(out, import.as_bytes());
-    put_bytes(out, path.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    out.put(&[129, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn parsed(out: &mut Vec<u8>, text: &str, result: u32)
+pub fn drop_packer(out: &mut Out, handle: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 104);
-    put_bytes(out, text.as_bytes());
-    put_u32(out, result);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    out.put(&[130, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn part_count(out: &mut Vec<u8>, parsed: u32)
+pub fn drop_module(out: &mut Out, handle: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 105);
-    put_u32(out, parsed);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    out.put(&[131, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn part_kind(out: &mut Vec<u8>, parsed: u32, part: usize)
+pub fn drop_parts(out: &mut Out, handle: u32, finished: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 106);
-    put_u32(out, parsed);
-    put_u64(out, part as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    let [f0, f1, f2, f3] = finished.to_le_bytes();
+    out.put(&[132, a0_0, a0_1, a0_2, a0_3, f0, f1, f2, f3]);
 }
 
-pub fn part_name(out: &mut Vec<u8>, parsed: u32, part: usize)
+pub fn drop_files(out: &mut Out, handle: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 107);
-    put_u32(out, parsed);
-    put_u64(out, part as u64);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    out.put(&[133, a0_0, a0_1, a0_2, a0_3]);
 }
 
-pub fn first_child(out: &mut Vec<u8>, parsed: u32, part: usize)
+pub fn drop_project(out: &mut Out, handle: u32)
     total_if { ⊤ }
     panics_only_if { AnttMayPanic }
 {
-    put_u8(out, 108);
-    put_u32(out, parsed);
-    put_u64(out, part as u64);
-}
-
-pub fn child_count(out: &mut Vec<u8>, parsed: u32, part: usize)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 109);
-    put_u32(out, parsed);
-    put_u64(out, part as u64);
-}
-
-pub fn has_hash(out: &mut Vec<u8>, bytes: &[u8], hash: &str)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 110);
-    put_bytes(out, bytes);
-    put_bytes(out, hash.as_bytes());
-}
-
-pub fn records_length(out: &mut Vec<u8>, interface: &[u8])
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 111);
-    put_bytes(out, interface);
-}
-
-pub fn is_accepted(out: &mut Vec<u8>, report: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 112);
-    put_u32(out, report);
-}
-
-pub fn interface(out: &mut Vec<u8>, report: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 113);
-    put_u32(out, report);
-}
-
-pub fn described_axioms(out: &mut Vec<u8>, report: u32, result: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 114);
-    put_u32(out, report);
-    put_u32(out, result);
-}
-
-pub fn computed_count(out: &mut Vec<u8>, report: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 115);
-    put_u32(out, report);
-}
-
-pub fn computed_at(out: &mut Vec<u8>, report: u32, index: usize)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 116);
-    put_u32(out, report);
-    put_u64(out, index as u64);
-}
-
-pub fn error_count(out: &mut Vec<u8>, report: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 117);
-    put_u32(out, report);
-}
-
-pub fn error_at(out: &mut Vec<u8>, report: u32, index: usize, result: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 118);
-    put_u32(out, report);
-    put_u64(out, index as u64);
-    put_u32(out, result);
-}
-
-pub fn location_id(out: &mut Vec<u8>, error: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 119);
-    put_u32(out, error);
-}
-
-pub fn has_range(out: &mut Vec<u8>, error: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 120);
-    put_u32(out, error);
-}
-
-pub fn start(out: &mut Vec<u8>, error: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 121);
-    put_u32(out, error);
-}
-
-pub fn end(out: &mut Vec<u8>, error: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 122);
-    put_u32(out, error);
-}
-
-pub fn is_undefined(out: &mut Vec<u8>, error: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 123);
-    put_u32(out, error);
-}
-
-pub fn message(out: &mut Vec<u8>, error: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 124);
-    put_u32(out, error);
-}
-
-pub fn drop_path(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 125);
-    put_u32(out, handle);
-}
-
-pub fn drop_term(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 126);
-    put_u32(out, handle);
-}
-
-pub fn drop_level(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 127);
-    put_u32(out, handle);
-}
-
-pub fn drop_levels(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 128);
-    put_u32(out, handle);
-}
-
-pub fn drop_signature(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 129);
-    put_u32(out, handle);
-}
-
-pub fn drop_packer(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 130);
-    put_u32(out, handle);
-}
-
-pub fn drop_module(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 131);
-    put_u32(out, handle);
-}
-
-pub fn drop_parts(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 132);
-    put_u32(out, handle);
-}
-
-pub fn drop_files(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 133);
-    put_u32(out, handle);
-}
-
-pub fn drop_project(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 134);
-    put_u32(out, handle);
-}
-
-pub fn drop_fingerprint(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 135);
-    put_u32(out, handle);
-}
-
-pub fn drop_names(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 136);
-    put_u32(out, handle);
-}
-
-pub fn drop_product(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 137);
-    put_u32(out, handle);
-}
-
-pub fn drop_parsed(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 138);
-    put_u32(out, handle);
-}
-
-pub fn drop_report(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 139);
-    put_u32(out, handle);
-}
-
-pub fn drop_error(out: &mut Vec<u8>, handle: u32)
-    total_if { ⊤ }
-    panics_only_if { AnttMayPanic }
-{
-    put_u8(out, 140);
-    put_u32(out, handle);
+    let [a0_0, a0_1, a0_2, a0_3] = handle.to_le_bytes();
+    out.put(&[134, a0_0, a0_1, a0_2, a0_3]);
 }

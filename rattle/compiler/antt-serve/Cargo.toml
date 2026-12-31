@@ -1,0 +1,20 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "antt-serve"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+antt-facade = { path = "facade" }
+
+[workspace]
+members = ["facade"]
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+# antt requires these two of any workspace that links it.
+overflow-checks = true
+package.antt-appendvec.debug-assertions = true

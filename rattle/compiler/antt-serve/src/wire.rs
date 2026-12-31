@@ -4,8 +4,13 @@
 //! Reading calls, keeping what they name, and writing answers.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::BuildHasherDefault;
 use std::hash::Hasher;
+use std::sync::Arc;
+use std::sync::Condvar;
+use std::sync::Mutex;
+use std::time::Duration;
 
 /// What was read is no call: it is cut short, or names what isn't there.
 #[derive(Debug)]
@@ -152,5 +157,145 @@ impl Writer {
 
     pub fn usize(&mut self, value: usize) {
         self.u64(value as u64);
+    }
+}
+
+impl Writer {
+    pub fn names(&mut self, names: &antt_facade::Names) {
+        let mut all = Vec::new();
+        put_names(&mut all, names);
+        self.answer(&all);
+    }
+
+    pub fn product(&mut self, product: &antt_facade::Product) {
+        let mut all = Vec::new();
+        put_text(&mut all, product.variable());
+        put_count(&mut all, product.count());
+        for index in 0..product.count() {
+            put_text(&mut all, product.head(index));
+            put_count(&mut all, product.start(index));
+            put_count(&mut all, product.end(index));
+        }
+        self.answer(&all);
+    }
+
+    pub fn parsed(&mut self, parsed: &antt_facade::Parsed) {
+        let mut all = Vec::new();
+        put_count(&mut all, parsed.count());
+        for part in 0..parsed.count() {
+            put_number(&mut all, parsed.kind(part));
+            put_text(&mut all, parsed.name(part));
+            put_number(&mut all, parsed.first(part));
+            put_number(&mut all, parsed.child_count(part));
+        }
+        self.answer(&all);
+    }
+
+    pub fn fingerprint(&mut self, fingerprint: &antt_facade::Fingerprint) {
+        let mut all = Vec::new();
+        for index in 0..4 {
+            all.extend_from_slice(&fingerprint.word(index).to_le_bytes());
+        }
+        self.answer(&all);
+    }
+
+    /// An accepted report has no errors to ask for, and a refused one nothing else.
+    pub fn report(&mut self, report: &antt_facade::Report) {
+        let mut all = vec![u8::from(report.is_accepted())];
+        if report.is_accepted() {
+            put_data(&mut all, report.interface());
+            put_names(&mut all, &report.axioms());
+            put_count(&mut all, report.computed_count());
+            for index in 0..report.computed_count() {
+                put_data(&mut all, report.computed(index));
+            }
+        } else {
+            put_count(&mut all, report.error_count());
+            for index in 0..report.error_count() {
+                let error = report.error(index);
+                put_number(&mut all, error.location_id());
+                all.push(u8::from(error.has_range()));
+                put_number(&mut all, error.start());
+                put_number(&mut all, error.end());
+                all.push(u8::from(error.is_undefined()));
+                put_text(&mut all, error.message());
+            }
+        }
+        self.answer(&all);
+    }
+}
+
+fn put_number(all: &mut Vec<u8>, value: u32) {
+    all.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_count(all: &mut Vec<u8>, value: usize) {
+    put_number(all, u32::try_from(value).expect("a count is below 4 G"));
+}
+
+fn put_data(all: &mut Vec<u8>, value: &[u8]) {
+    put_count(all, value.len());
+    all.extend_from_slice(value);
+}
+
+fn put_text(all: &mut Vec<u8>, value: &str) {
+    put_data(all, value.as_bytes());
+}
+
+fn put_names(all: &mut Vec<u8>, names: &antt_facade::Names) {
+    put_count(all, names.count());
+    for index in 0..names.count() {
+        put_text(all, names.get(index));
+    }
+}
+
+/// How long a stream waits for the others' parts. Longer than that is a fault, not a slow part.
+const PATIENCE: Duration = Duration::from_secs(1800);
+
+/// The `Parts`: the only values that more than one stream uses. A stream may name one only after the stream that
+/// made it was answered, and the stream that adds them says how many were finished, and waits for that many.
+#[derive(Default)]
+pub struct Shared {
+    all: Mutex<HashMap<u32, (Arc<antt_facade::Parts>, u32)>>,
+    finished: Condvar,
+}
+
+impl Shared {
+    pub fn put(&self, handle: u32, parts: antt_facade::Parts) -> Result<(), Malformed> {
+        let mut all = self.all.lock().map_err(|_| Malformed)?;
+        match all.entry(handle) {
+            Entry::Vacant(free) => {
+                free.insert((Arc::new(parts), 0));
+                Ok(())
+            }
+            Entry::Occupied(_) => Err(Malformed),
+        }
+    }
+
+    pub fn get(&self, handle: u32) -> Result<Arc<antt_facade::Parts>, Malformed> {
+        let all = self.all.lock().map_err(|_| Malformed)?;
+        all.get(&handle).map(|it| it.0.clone()).ok_or(Malformed)
+    }
+
+    /// One part is in. Its user holds the `Parts` no more.
+    pub fn finished(&self, handle: u32) -> Result<(), Malformed> {
+        let mut all = self.all.lock().map_err(|_| Malformed)?;
+        all.get_mut(&handle).ok_or(Malformed)?.1 += 1;
+        self.finished.notify_all();
+        Ok(())
+    }
+
+    /// Waits until `count` parts are in, and gives the `Parts` to the one who adds or drops them.
+    pub fn take(&self, handle: u32, count: u32) -> Result<antt_facade::Parts, Malformed> {
+        let all = self.all.lock().map_err(|_| Malformed)?;
+        let waiting = |all: &mut HashMap<u32, (Arc<antt_facade::Parts>, u32)>| {
+            all.get(&handle).is_some_and(|it| it.1 < count)
+        };
+        let waited = self.finished.wait_timeout_while(all, PATIENCE, waiting);
+        let (mut all, _) = waited.map_err(|_| Malformed)?;
+        match all.remove(&handle) {
+            Some((parts, done)) if done == count => Arc::into_inner(parts).ok_or(Malformed),
+            _ => Err(Malformed),
+        }
     }
 }

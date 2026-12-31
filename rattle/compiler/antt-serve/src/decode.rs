@@ -7,7 +7,7 @@
 //! the server ends without an answer.
 
 use super::antt_facade;
-use super::wire::{Malformed, Reader, Table, Writer};
+use super::wire::{Malformed, Reader, Shared, Table, Writer};
 
 #[derive(Default)]
 pub struct State {
@@ -18,20 +18,15 @@ pub struct State {
     signature_table: Table<antt_facade::Signature>,
     packer_table: Table<antt_facade::Packer>,
     module_table: Table<antt_facade::Module>,
-    parts_table: Table<antt_facade::Parts>,
     files_table: Table<antt_facade::Files>,
     project_table: Table<antt_facade::Project>,
-    fingerprint_table: Table<antt_facade::Fingerprint>,
-    names_table: Table<antt_facade::Names>,
-    product_table: Table<antt_facade::Product>,
-    parsed_table: Table<antt_facade::Parsed>,
-    report_table: Table<antt_facade::Report>,
-    error_table: Table<antt_facade::Error>,
 }
 
-/// Reads one call and makes it.
+pub const VERSION: &str = "ca2600ccda343339adb32d663e83ed22f1d58f2765c993f7f289ba80f4da6419";
+
+/// Reads one call of one stream and makes it. Only `Parts` is shared between streams.
 #[allow(clippy::too_many_lines)]
-pub fn call(input: &mut Reader<'_>, state: &mut State, reply: &mut Writer) -> Result<(), Malformed> {
+pub fn call(input: &mut Reader<'_>, state: &mut State, parts: &Shared, reply: &mut Writer) -> Result<(), Malformed> {
     match input.u8()? {
         // new_path
         0 => {
@@ -367,9 +362,8 @@ pub fn call(input: &mut Reader<'_>, state: &mut State, reply: &mut Writer) -> Re
         // fingerprint
         53 => {
             let a0 = input.u32()?;
-            let result = input.u32()?;
             let made = antt_facade::Module::fingerprint(state.module_table.get(a0)?);
-            state.fingerprint_table.put(result, made)?;
+            reply.fingerprint(&made);
         }
         // open_module
         54 => {
@@ -432,30 +426,37 @@ pub fn call(input: &mut Reader<'_>, state: &mut State, reply: &mut Writer) -> Re
             let a1 = input.usize()?;
             let result = input.u32()?;
             let made = antt_facade::Parts::of(state.module_table.get(a0)?, a1);
-            state.parts_table.put(result, made)?;
+            parts.put(result, made)?;
+            // Answered, so that no other stream hears of it before it is there.
+            reply.bytes(&[]);
         }
         // begin_part
         62 => {
             let a0 = input.u32()?;
             let result = input.u32()?;
-            let made = antt_facade::Parts::begin(state.parts_table.get(a0)?);
+            let shared0 = parts.get(a0)?;
+            let made = antt_facade::Parts::begin(&shared0);
             state.module_table.put(result, made)?;
         }
         // finish_part
         63 => {
-            let a0 = input.u32()?;
+            let a0_handle = input.u32()?;
             let a1 = input.usize()?;
             let a2 = input.u32()?;
             let a3 = input.u32()?;
             let a2 = state.module_table.take(a2)?;
-            antt_facade::Parts::finish(state.parts_table.get(a0)?, a1, a2, a3);
+            let shared0 = parts.get(a0_handle)?;
+            antt_facade::Parts::finish(&shared0, a1, a2, a3);
+            drop(shared0);
+            parts.finished(a0_handle)?;
         }
         // add_parts
         64 => {
             let a0 = input.u32()?;
             let a1 = input.u32()?;
             let a2 = input.u32()?;
-            let a0 = state.parts_table.take(a0)?;
+            let finished = input.u32()?;
+            let a0 = parts.take(a0, finished)?;
             antt_facade::Parts::add_to(a0, state.module_table.get_mut(a1)?, a2);
         }
         // new_files
@@ -510,9 +511,8 @@ pub fn call(input: &mut Reader<'_>, state: &mut State, reply: &mut Writer) -> Re
             let a0 = input.u32()?;
             let a1 = input.text()?;
             let a2 = input.usize()?;
-            let result = input.u32()?;
             let made = antt_facade::Project::describe_axioms(state.project_table.get(a0)?, a1, a2);
-            state.report_table.put(result, made)?;
+            reply.report(&made);
         }
         // add_cache
         73 => {
@@ -611,90 +611,39 @@ pub fn call(input: &mut Reader<'_>, state: &mut State, reply: &mut Writer) -> Re
             let a0 = input.u32()?;
             let a1 = input.text()?;
             let a2 = input.usize()?;
-            let result = input.u32()?;
             let a0 = state.project_table.take(a0)?;
             let made = antt_facade::check(a0, a1, a2);
-            state.report_table.put(result, made)?;
-        }
-        // fingerprint_word
-        86 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.u64(antt_facade::Fingerprint::word(state.fingerprint_table.get(a0)?, a1));
+            reply.report(&made);
         }
         // public_functions
         87 => {
             let a0 = input.text()?;
-            let result = input.u32()?;
             let made = antt_facade::public_functions(a0);
-            state.names_table.put(result, made)?;
+            reply.names(&made);
         }
         // given_fields
         88 => {
             let a0 = input.text()?;
-            let result = input.u32()?;
             let made = antt_facade::given_fields(a0);
-            state.names_table.put(result, made)?;
+            reply.names(&made);
         }
         // public_modules
         89 => {
             let a0 = input.text()?;
-            let result = input.u32()?;
             let made = antt_facade::public_modules(a0);
-            state.names_table.put(result, made)?;
+            reply.names(&made);
         }
         // named_paths
         90 => {
             let a0 = input.text()?;
-            let result = input.u32()?;
             let made = antt_facade::named_paths(a0);
-            state.names_table.put(result, made)?;
-        }
-        // name_count
-        91 => {
-            let a0 = input.u32()?;
-            reply.usize(antt_facade::Names::count(state.names_table.get(a0)?));
-        }
-        // name_at
-        92 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.bytes(antt_facade::Names::get(state.names_table.get(a0)?, a1).as_bytes());
+            reply.names(&made);
         }
         // product
         93 => {
             let a0 = input.text()?;
-            let result = input.u32()?;
             let made = antt_facade::Product::new(a0);
-            state.product_table.put(result, made)?;
-        }
-        // product_variable
-        94 => {
-            let a0 = input.u32()?;
-            reply.bytes(antt_facade::Product::variable(state.product_table.get(a0)?).as_bytes());
-        }
-        // factor_count
-        95 => {
-            let a0 = input.u32()?;
-            reply.usize(antt_facade::Product::count(state.product_table.get(a0)?));
-        }
-        // factor_head
-        96 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.bytes(antt_facade::Product::head(state.product_table.get(a0)?, a1).as_bytes());
-        }
-        // factor_start
-        97 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.usize(antt_facade::Product::start(state.product_table.get(a0)?, a1));
-        }
-        // factor_end
-        98 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.usize(antt_facade::Product::end(state.product_table.get(a0)?, a1));
+            reply.product(&made);
         }
         // binds_elsewhere
         99 => {
@@ -706,69 +655,35 @@ pub fn call(input: &mut Reader<'_>, state: &mut State, reply: &mut Writer) -> Re
         // binders
         100 => {
             let a0 = input.text()?;
-            let result = input.u32()?;
             let made = antt_facade::binders(a0);
-            state.names_table.put(result, made)?;
+            reply.names(&made);
         }
         // arguments
         101 => {
             let a0 = input.text()?;
             let a1 = input.text()?;
             let a2 = input.usize()?;
-            let result = input.u32()?;
             let made = antt_facade::arguments(a0, a1, a2);
-            state.names_table.put(result, made)?;
+            reply.names(&made);
         }
         // names_in_import
         102 => {
             let a0 = input.text()?;
-            let result = input.u32()?;
             let made = antt_facade::names_in_import(a0);
-            state.names_table.put(result, made)?;
+            reply.names(&made);
         }
         // whole_paths
         103 => {
             let a0 = input.text()?;
             let a1 = input.text()?;
-            let result = input.u32()?;
             let made = antt_facade::whole_paths(a0, a1);
-            state.names_table.put(result, made)?;
+            reply.names(&made);
         }
         // parsed
         104 => {
             let a0 = input.text()?;
-            let result = input.u32()?;
             let made = antt_facade::Parsed::new(a0);
-            state.parsed_table.put(result, made)?;
-        }
-        // part_count
-        105 => {
-            let a0 = input.u32()?;
-            reply.usize(antt_facade::Parsed::count(state.parsed_table.get(a0)?));
-        }
-        // part_kind
-        106 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.u32(antt_facade::Parsed::kind(state.parsed_table.get(a0)?, a1));
-        }
-        // part_name
-        107 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.bytes(antt_facade::Parsed::name(state.parsed_table.get(a0)?, a1).as_bytes());
-        }
-        // first_child
-        108 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.u32(antt_facade::Parsed::first(state.parsed_table.get(a0)?, a1));
-        }
-        // child_count
-        109 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.u32(antt_facade::Parsed::child_count(state.parsed_table.get(a0)?, a1));
+            reply.parsed(&made);
         }
         // has_hash
         110 => {
@@ -780,77 +695,6 @@ pub fn call(input: &mut Reader<'_>, state: &mut State, reply: &mut Writer) -> Re
         111 => {
             let a0 = input.bytes()?;
             reply.usize(antt_facade::records_length(a0));
-        }
-        // is_accepted
-        112 => {
-            let a0 = input.u32()?;
-            reply.bool(antt_facade::Report::is_accepted(state.report_table.get(a0)?));
-        }
-        // interface
-        113 => {
-            let a0 = input.u32()?;
-            reply.bytes(antt_facade::Report::interface(state.report_table.get(a0)?));
-        }
-        // described_axioms
-        114 => {
-            let a0 = input.u32()?;
-            let result = input.u32()?;
-            let made = antt_facade::Report::axioms(state.report_table.get(a0)?);
-            state.names_table.put(result, made)?;
-        }
-        // computed_count
-        115 => {
-            let a0 = input.u32()?;
-            reply.usize(antt_facade::Report::computed_count(state.report_table.get(a0)?));
-        }
-        // computed_at
-        116 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            reply.bytes(antt_facade::Report::computed(state.report_table.get(a0)?, a1));
-        }
-        // error_count
-        117 => {
-            let a0 = input.u32()?;
-            reply.usize(antt_facade::Report::error_count(state.report_table.get(a0)?));
-        }
-        // error_at
-        118 => {
-            let a0 = input.u32()?;
-            let a1 = input.usize()?;
-            let result = input.u32()?;
-            let made = antt_facade::Report::error(state.report_table.get(a0)?, a1);
-            state.error_table.put(result, made)?;
-        }
-        // location_id
-        119 => {
-            let a0 = input.u32()?;
-            reply.u32(antt_facade::Error::location_id(state.error_table.get(a0)?));
-        }
-        // has_range
-        120 => {
-            let a0 = input.u32()?;
-            reply.bool(antt_facade::Error::has_range(state.error_table.get(a0)?));
-        }
-        // start
-        121 => {
-            let a0 = input.u32()?;
-            reply.u32(antt_facade::Error::start(state.error_table.get(a0)?));
-        }
-        // end
-        122 => {
-            let a0 = input.u32()?;
-            reply.u32(antt_facade::Error::end(state.error_table.get(a0)?));
-        }
-        // is_undefined
-        123 => {
-            let a0 = input.u32()?;
-            reply.bool(antt_facade::Error::is_undefined(state.error_table.get(a0)?));
-        }
-        // message
-        124 => {
-            let a0 = input.u32()?;
-            reply.bytes(antt_facade::Error::message(state.error_table.get(a0)?).as_bytes());
         }
         // drop_path
         125 => {
@@ -890,7 +734,8 @@ pub fn call(input: &mut Reader<'_>, state: &mut State, reply: &mut Writer) -> Re
         // drop_parts
         132 => {
             let a0 = input.u32()?;
-            drop(state.parts_table.take(a0)?);
+            let finished = input.u32()?;
+            drop(parts.take(a0, finished)?);
         }
         // drop_files
         133 => {
@@ -901,36 +746,6 @@ pub fn call(input: &mut Reader<'_>, state: &mut State, reply: &mut Writer) -> Re
         134 => {
             let a0 = input.u32()?;
             drop(state.project_table.take(a0)?);
-        }
-        // drop_fingerprint
-        135 => {
-            let a0 = input.u32()?;
-            drop(state.fingerprint_table.take(a0)?);
-        }
-        // drop_names
-        136 => {
-            let a0 = input.u32()?;
-            drop(state.names_table.take(a0)?);
-        }
-        // drop_product
-        137 => {
-            let a0 = input.u32()?;
-            drop(state.product_table.take(a0)?);
-        }
-        // drop_parsed
-        138 => {
-            let a0 = input.u32()?;
-            drop(state.parsed_table.take(a0)?);
-        }
-        // drop_report
-        139 => {
-            let a0 = input.u32()?;
-            drop(state.report_table.take(a0)?);
-        }
-        // drop_error
-        140 => {
-            let a0 = input.u32()?;
-            drop(state.error_table.take(a0)?);
         }
         _ => return Err(Malformed),
     }
