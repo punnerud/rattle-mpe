@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""check.py --exe PROGRAM.exe --map MAP --windows OBJECT... --linux OBJECT... [--crate app]
+"""check.py --exe PROGRAM.exe --map MAP --windows OBJECT... (--saved-code FILE --source FILE... | --linux OBJECT...) [--crate app]
          [--linker-sources compiler/backend/windows/src]
 
 Holds a program for x86_64-windows against the objects that it was linked from and against the machine code for Linux.
@@ -8,6 +8,10 @@ A function of the .exe counts as the same code as Linux's if the file's bytes ar
 distance leads to the same function, constant or variable, and each constant or variable that it refers to is the same
 too. Everything else in the file is counted as not covered, or fails the check. MAP is what `link_windows` writes with
 RATTLE_LINK_MAP; nothing in it is trusted, and each line is held against the file's bytes.
+
+With --saved-code, the other code is what a verdict for Linux linked and saved (`verdict --save-code`), and the check
+refuses a file that does not fit the build: another compiler, other sources. A refused verdict saves none. What is proved
+is then the program's code as a Linux program.
 
 The --linux objects are a separate compile, one per crate. They are NOT the code that a verdict is given on: a verdict
 compiles the whole program together, and many functions differ. So a match ties nothing to a verdict. This is no theorem about the .exe: that Windows loads it as its headers say, the runtime and the calls
@@ -90,6 +94,70 @@ class Image:
             if rva <= address < rva + memory and address + size <= rva + memory:
                 return name, flags
         return None
+
+
+def checksum(data):
+    """`encoding::checksum_of` as a number: the hash that rattle's files end with (compiler/encoding/src/checksum.rt)."""
+    for_word, for_state, all_ones = 0xD6B14C937E25A8F7, 0x8F3AD52C69E41B7D, (1 << 64) - 1
+
+    def mix(state, word):
+        value = state ^ (word * for_word & all_ones)
+        return ((value << 29 | value >> 35) & all_ones) * for_state & all_ones
+
+    whole = len(data) // 32 * 32
+    lanes = [for_state] * 4
+    for block in [data[at:at + 32] for at in range(0, whole, 32)] + [data[whole:].ljust(32, b"\0")]:
+        lanes = [mix(lane, int.from_bytes(block[8 * i:8 * i + 8], "little")) for i, lane in enumerate(lanes)]
+    result = len(data)
+    for lane in lanes:
+        result = mix(result, lane)
+    return result
+
+
+def compiler_of(path):
+    """The compiler that wrote a file of rattle's, from its first line."""
+    with open(path, "rb") as file:
+        words = file.readline().split()
+    if len(words) != 3 or words[0] != b"rattle":
+        raise Wrong(f"{path} is no file of rattle's")
+    return words[1].decode()
+
+
+def saved_code(path, windows, sources, crate):
+    """Refuses the code that a verdict saved unless it fits this build: written whole by the compiler that wrote the
+    Windows objects, from these source files. FILE.from has the checksums; they catch mistakes, not forgery."""
+    said = {}
+    with open(path + ".from", encoding="utf-8") as file:
+        for line in file.read().splitlines():
+            key, _, rest = line.partition(" ")
+            said.setdefault(key, []).append(rest)
+    with open(path, "rb") as file:
+        if said.get("code") != [f"{checksum(file.read()):016x}"]:
+            raise Wrong(f"{path} is not the file that {path}.from is about")
+    ours = compiler_of(path)
+    for other in windows:
+        if compiler_of(other) != ours:
+            raise Wrong(f"the saved code is from another compiler than {other}")
+    proved = {}  # checksum -> path, of the program's own source files that the theorem read
+    for line in said.get("source", []):
+        owner, sum_, name = line.split(" ", 2)
+        if owner == crate and not name.endswith(".interface"):
+            proved[sum_] = name
+    given = {}
+    for name in sources:
+        with open(name, "rb") as file:
+            given[f"{checksum(file.read()):016x}"] = name
+    if not proved or set(given) != set(proved):
+        others = [name for sum_, name in given.items() if sum_ not in proved]
+        unread = [name for sum_, name in proved.items() if sum_ not in given]
+        raise Wrong("the saved code is of another program: "
+                    + "; ".join((["the verdict did not read " + ", ".join(others)] if others else [])
+                                + (["it read, and the build was not given, " + ", ".join(unread)] if unread else [])
+                                or ["no source of the program is named"]))
+    for key in ("executable", "theorem", "level"):
+        if key not in said:
+            raise Wrong(f"{path}.from has no line `{key}`")
+    return said
 
 
 class Entry:
@@ -388,7 +456,18 @@ def declared_imports(folder):
     return pairs
 
 
-def report(check, windows, linux, crate, known, out=print):
+def group(check, symbol, entry, windows, linux, is_code):
+    """Why a thing of the .exe is not compared, or did not match."""
+    if symbol not in windows:
+        return "runtime and what joins it to Windows"
+    if entry.name.startswith("std::os::windows::"):
+        return "std::os::windows"
+    if symbol not in linux:
+        return "tables and recipes" if symbol[0] != FUNCTION else "not in the other code"
+    return "differs" if is_code else "constants and variables that differ"
+
+
+def report(check, windows, linux, crate, known, verdict=False, listed=None, out=print):
     check.against_objects(windows)
     same = same_as_linux(check, windows, linux)
 
@@ -419,11 +498,16 @@ def report(check, windows, linux, crate, known, out=print):
             row[2] += size
         else:
             rest.append((entry.name, "code" if is_code else "data", entry.size))
-    what = "that a per-crate build for Linux has (not the code that a verdict is given on)"
+            if listed is not None:
+                listed.append((group(check, symbol, entry, windows, linux, is_code), entry.name, size or entry.size))
+    what = ("that the verdict on its Linux build linked, but for distances" if verdict
+            else "that a per-crate build for Linux has (not the code that a verdict is given on)")
     program, library, runtime = groups["program"], groups["library"], groups["runtime"]
     out(f"Of the program's own code, {program[2]} of {program[3]} bytes ({program[0]} of {program[1]} functions) are "
           f"the code {what}; of the library, {library[2]} of {library[3]} bytes ({library[0]} of {library[1]} functions). "
-          "Nothing about Windows' own parts is proved, and the .exe as a whole is neither proved nor checked.")
+          + ("What is proved is that code as a Linux program. What Windows' part does with it is not proved, "
+             "and the .exe as a whole is neither proved nor checked." if verdict else
+             "Nothing about Windows' own parts is proved, and the .exe as a whole is neither proved nor checked."))
     out(f"Not from any object (the runtime and what joins it to Windows): {runtime[1]} functions, {runtime[3]} bytes. "
           f"Constants and variables the same as Linux's: {data[0]} of {data[1]} ({data[2]} of {data[3]} bytes). "
           f"Entries of 0 bytes, each at its function's address: {labels}, counted nowhere above.")
@@ -431,6 +515,10 @@ def report(check, windows, linux, crate, known, out=print):
     by_dll = {}
     for dll, function in imports:
         by_dll.setdefault(dll, []).append(function)
+    if listed is not None:
+        for name, _, memory, _ in check.image.sections:
+            if name in (".ptrs", ".idata"):
+                listed.append(("list of pointers and import tables", name, memory))
     out(f"Imported from Windows, each in the list of what may be imported ({len(imports)}; which call goes to which "
         "is not checked): " + "; ".join(f"{dll}: {', '.join(sorted(names))}" for dll, names in sorted(by_dll.items())))
     return rest
@@ -441,7 +529,10 @@ def main():
     parser.add_argument("--exe", required=True)
     parser.add_argument("--map", required=True)
     parser.add_argument("--windows", nargs="+", required=True)
-    parser.add_argument("--linux", nargs="+", required=True)
+    other = parser.add_mutually_exclusive_group(required=True)
+    other.add_argument("--linux", nargs="+", help="per-crate objects for Linux, to measure; no verdict is in this")
+    other.add_argument("--saved-code", help="the file that `verdict --save-code` wrote, with FILE.from beside it")
+    parser.add_argument("--source", nargs="+", default=[], help="with --saved-code: the program's own source files")
     parser.add_argument("--crate", default="app")
     parser.add_argument("--linker-sources", default=LINKER_SOURCES)
     parser.add_argument("--not-covered", help="write the name, kind and size of each thing not covered here")
@@ -452,11 +543,29 @@ def main():
         with open(args.map, encoding="utf-8") as file:
             entries = [Entry(line) for line in file.read().split("\n") if line]
         check = Check(image, entries)
-        rest = report(check, definitions(args.windows), definitions(args.linux), args.crate, declared_imports(args.linker_sources))
+        listed = None
+        if args.saved_code:
+            said = saved_code(args.saved_code, args.windows, args.source, args.crate)
+            linux, listed = definitions([args.saved_code]), []
+        else:
+            linux = definitions(args.linux)
+        rest = report(check, definitions(args.windows), linux, args.crate, declared_imports(args.linker_sources),
+                      bool(args.saved_code), listed)
     except (Wrong, ValueError, OSError) as error:
         print(f"error: the check could not be made: {error}", file=sys.stderr)
         return 2
-    if args.not_covered:
+    if listed is not None:
+        where = args.not_covered or args.exe + ".not-compared.txt"
+        with open(where, "w", encoding="utf-8") as file:
+            file.writelines(f"{of}\t{size}\t{name}\n" for of, name, size in sorted(listed))
+        totals = {}
+        for of, _, size in listed:
+            count, bytes_ = totals.get(of, (0, 0))
+            totals[of] = (count + 1, bytes_ + size)
+        print(f"Not compared, or not the same, each by name and bytes in {where}: "
+              + "; ".join(f"{of}: {count} things, {bytes_} bytes" for of, (count, bytes_) in sorted(totals.items())))
+        print(f"The verdict was at level {said['level'][0]}. Its theorems and executable are named in {args.saved_code}.from.")
+    elif args.not_covered:
         with open(args.not_covered, "w", encoding="utf-8") as file:
             file.writelines(f"{kind} {size} {name}\n" for name, kind, size in sorted(rest))
     for fault in check.faults[:20]:
