@@ -22,6 +22,11 @@ fn whole(path: &str) -> String {
         .expect("a path that is text")
 }
 
+/// What a program wrote, for a test's message.
+pub fn said(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 /// The `antt` program under test. Its path is whole, so it can be started in another folder.
 pub fn antt_program() -> &'static str {
     static PROGRAM: LazyLock<String> = LazyLock::new(|| whole(env!("CARGO_BIN_EXE_antt")));
