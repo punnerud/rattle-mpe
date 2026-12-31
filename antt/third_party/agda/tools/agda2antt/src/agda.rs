@@ -1144,6 +1144,8 @@ mod tests {
         assert!(error_message(&no_build).ends_with("copy of the library's sources)"));
     }
 
+    // (the stand-in is a shell script, which Windows cannot start as a program)
+    #[cfg(unix)]
     /// A stand-in for Agda: a shell script that notes each start in the file 'starts' beside it, and
     /// then runs 'body' with each line of its input in $line. Returns the driver over it.
     fn stand_in(test: &str, body: &str) -> Agda {
@@ -1177,11 +1179,13 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     /// The stand-in's answer to a load, and to a question about the module 'of'.
     const LOADS: &str = r#"case "$line" in *Cmd_load*)
   echo '{"kind":"RunningInfo","message":"Checking M"}'
   echo 'JSON> {"kind":"DisplayInfo","info":{"kind":"AllGoalsWarnings"}}'
   echo '{"kind":"InteractionPoints","interactionPoints":[]}';; esac"#;
+    #[cfg(unix)]
     fn answers(of: &str, name: &str, modules: &str) -> String {
         format!(
             r#"case "$line" in *'AsIs "{of}")')
@@ -1190,6 +1194,7 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     #[test]
     fn agda_is_started_once_for_a_module_and_all_its_submodules() {
         let body = [
@@ -1209,6 +1214,7 @@ mod tests {
         assert_eq!(starts.lines().count(), 1, "Agda's starts");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_submodule_that_agda_cannot_show_is_named_with_agda_s_words() {
         let refuses = r#"case "$line" in *'AsIs "M.B")')
@@ -1221,6 +1227,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn how_agda_ended_is_said_with_its_last_words() {
         let dies = "echo 'agda: Heap exhausted;' >&2; exit 251";

@@ -448,6 +448,24 @@ fn build_stamp() -> &'static (String, Option<String>) {
     })
 }
 
+/// Windows: the SHA-256 of the executable's bytes, so no two builds share it. A PE file need not hold an id that the
+/// linker made (the CodeView record is there only with debug information, and an incremental link keeps its GUID).
+/// Read from the file at the executable's path, which Windows keeps from being overwritten while the process runs.
+#[cfg(windows)]
+fn linker_build_id() -> Result<String, String> {
+    let path = std::env::current_exe().map_err(|e| {
+        format!("it cannot find its own executable to read the build id ({e}): there is no cache")
+    })?;
+    let bytes = std::fs::read(&path).map_err(|e| {
+        format!(
+            "it cannot read its own executable for the build id ({}: {e}): there is no cache",
+            path.display()
+        )
+    })?;
+    let hash = sha256(&bytes);
+    Ok(hash.strip_prefix("sha256:").unwrap_or(&hash).to_string())
+}
+
 /// The running executable's build id, in hex: the linker's own hash of the file it wrote, kept in
 /// a note inside the file ([`build_id_of`]). Read from the file the process was started from:
 /// `/proc/self/exe` opens that file even after a rebuild has put another at its path. `Err`: why
@@ -457,9 +475,14 @@ fn linker_build_id() -> Result<String, String> {
     // macOS has no /proc: open the file at the executable's path, and read the UUID that ld64 writes
     // into every Mach-O file it links (LC_UUID). Unlike /proc/self/exe, a rebuild that replaces the
     // file before this first read is not noticed.
-    let path = std::env::current_exe().map_err(|e| format!("it cannot find its own executable to read the build id ({e}): there is no cache"))?;
+    let path = std::env::current_exe().map_err(|e| {
+        format!("it cannot find its own executable to read the build id ({e}): there is no cache")
+    })?;
     let mut exe = std::fs::File::open(&path).map_err(|e| {
-        format!("it cannot open its own executable to read the build id ({}: {e}): there is no cache", path.display())
+        format!(
+            "it cannot open its own executable to read the build id ({}: {e}): there is no cache",
+            path.display()
+        )
     })?;
     macho_uuid_of(&mut exe).ok_or_else(|| {
         "its executable has no LC_UUID that antt can read (a 64-bit little-endian Mach-O file, as ld64 links by default): there is no cache".to_string()
@@ -472,7 +495,8 @@ fn macho_uuid_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<Stri
     use std::io::SeekFrom;
     const MH_MAGIC_64: u32 = 0xfeed_facf;
     const LC_UUID: u32 = 0x1b;
-    let u32_at = |b: &[u8], at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
+    let u32_at =
+        |b: &[u8], at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
     let mut head = [0u8; 32];
     file.seek(SeekFrom::Start(0)).ok()?;
     file.read_exact(&mut head).ok()?;
@@ -501,7 +525,7 @@ fn macho_uuid_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<Stri
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn linker_build_id() -> Result<String, String> {
     let mut exe = std::fs::File::open("/proc/self/exe").map_err(|e| {
         format!("it cannot open its own executable to read the build id (/proc/self/exe: {e}). antt finds its executable through /proc, as on Linux: on a system without it there is no cache")
@@ -511,6 +535,7 @@ fn linker_build_id() -> Result<String, String> {
     })
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 /// The GNU build id of a 64-bit little-endian ELF file, in hex; `None` for any other file, for one
 /// linked without a build id, and for one whose headers do not hold together. It is the note
 /// named `GNU` of type 3 in a `PT_NOTE` segment. Three reads where the first such segment holds it:
@@ -567,6 +592,7 @@ fn build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String
     None
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 /// The build id among `notes`. Each note has the lengths of its name and its contents and its type, four bytes each,
 /// then the name and the contents, each followed by padding up to an offset that is a multiple of `to`.
 fn build_id_among(notes: &[u8], to: usize) -> Option<String> {
@@ -6541,7 +6567,7 @@ mod header_tests {
     /// The build's stamp joins a hash of the sources with the executable's build id, and
     /// the hash covers this crate and the workspace crates it depends on, as `build.rs` reads
     /// them off the manifests: a new one changes this list, to be renewed knowingly.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn the_build_stamp_names_sources_and_executable() {
         let (stamp, unidentified) = build_stamp();
@@ -6559,7 +6585,8 @@ mod header_tests {
         assert!(kernel_id().ends_with(stamp.as_str()));
         assert_eq!(
             SOURCE_STAMP_CRATES,
-            "antt-appendvec,antt-bytes,antt-elab,antt-formats,antt-ide,antt-judge,antt-matches,antt-refiner,antt-tactics,antt-terms,antt-text,antt-tree,antt-values",
+            // (antt-win is a dependency on Windows only, but `build.rs` reads every manifest's dependencies, so it is hashed everywhere)
+            "antt-appendvec,antt-bytes,antt-elab,antt-formats,antt-ide,antt-judge,antt-matches,antt-refiner,antt-tactics,antt-terms,antt-text,antt-tree,antt-values,antt-win",
             "the crates build.rs hashed: this crate and its workspace dependencies, transitively, by the manifests"
         );
     }

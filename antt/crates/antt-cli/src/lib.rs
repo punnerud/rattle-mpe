@@ -4717,15 +4717,18 @@ fn info(
         ExitCode::from(2)
     };
     let stretch = a_stretch(spec);
-    let mut parts = stretch.map_or(spec, |(from, _)| from).rsplitn(3, ':');
+    let from = stretch.map_or(spec, |(from, _)| from);
+    // (the colon after a drive's letter, `C:\`, is part of the file's name)
+    let (drive, rest) = from.split_at(drive_prefix(from));
+    let mut parts = rest.rsplitn(3, ':');
     let (col, line, file) = match (parts.next(), parts.next(), parts.next()) {
         (Some(c), Some(l), Some(f)) => match (l.parse::<usize>(), c.parse::<usize>()) {
-            (Ok(l), Ok(c)) => (c, l, f.to_owned()),
+            (Ok(l), Ok(c)) => (c, l, format!("{drive}{f}")),
             _ => return malformed(),
         },
         // (no colon: a file)
-        (Some(f), None, None) if stretch.is_none() => {
-            return info_of_file(f, json, no_cache, step_limit, natives, out);
+        (Some(_), None, None) if stretch.is_none() => {
+            return info_of_file(from, json, no_cache, step_limit, natives, out);
         }
         _ => return malformed(),
     };
@@ -4832,6 +4835,16 @@ fn info(
             }
         }
     })
+}
+
+/// How many bytes at the start of a file's name name its drive (`C:`): none but on Windows.
+fn drive_prefix(path: &str) -> usize {
+    let bytes = path.as_bytes();
+    if cfg!(windows) && bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        2
+    } else {
+        0
+    }
 }
 
 /// `FILE:LINE:COL-LINE:COL` taken apart: `FILE:LINE:COL`, and the second line and column. `None` for any other text.
