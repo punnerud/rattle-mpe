@@ -1,0 +1,98 @@
+# AnTT's tests for the joined AnTT changes, before the full proof round. They check no proof.
+# Only this branch starts it: the workflow is not meant for main.
+name: antt-tests-join
+
+on:
+  push:
+    branches: [antt-test-join-20]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: antt-tests-join
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # The whole workspace, as ci-proofs' job `antt-tests` runs it. The test programs are too large to be cached.
+  workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Free some disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h /
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-home-${{ runner.os }}-${{ hashFiles('antt/Cargo.lock') }}
+      - name: The toolchain that rust-toolchain.toml names, and AnTT's dependencies
+        working-directory: antt
+        run: rustup toolchain install && cargo fetch --locked
+      - name: AnTT's tests
+        working-directory: antt
+        env:
+          CARGO_BUILD_JOBS: '1'
+        run: cargo test --locked --workspace --no-fail-fast
+      - if: always()
+        run: df -h /; free -m
+
+  # The compiler's facade over AnTT has no Cargo.toml of its own: Bazel builds and tests it.
+  facade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/antt-bazel-disk
+            ~/.cache/antt-bazel-repos
+          key: bazel-facade-${{ runner.os }}-${{ github.sha }}
+          restore-keys: bazel-facade-${{ runner.os }}-
+      - name: The facade's tests
+        working-directory: rattle
+        run: |
+          bazel test //compiler/antt-facade:all --jobs=2 --test_output=errors \
+            --disk_cache="$HOME/.cache/antt-bazel-disk" --repository_cache="$HOME/.cache/antt-bazel-repos"
+
+  # What only a Mac can run: the process memory limit, which is new on macOS.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            antt/target
+          key: antt-mac-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('antt/Cargo.lock', 'antt/rust-toolchain.toml') }}
+      - name: The toolchain that rust-toolchain.toml names, and AnTT's dependencies
+        working-directory: antt
+        run: rustup toolchain install && cargo fetch --locked
+      - name: The meter, its system calls and the command line's own tests
+        working-directory: antt
+        env:
+          CARGO_BUILD_JOBS: '1'
+        run: cargo test --locked -p antt-meter -p antt-process-sys -p antt-cli --no-fail-fast
+      - name: The process memory limit, through the command line
+        if: success() || failure()
+        working-directory: antt
+        env:
+          CARGO_BUILD_JOBS: '1'
+        run: cargo test --locked -p antt --test cli_process_memory
