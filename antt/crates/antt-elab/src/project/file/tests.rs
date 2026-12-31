@@ -343,6 +343,7 @@ fn what_is_refused() {
     ] {
         let files: Vec<_> = others.into_iter().chain([("a", &*text)]).collect();
         let said = Laid::new("refused", &files).read("a").unwrap_err();
-        assert!(said.contains(words), "{text}: {said}");
+        // (`words` write a path with `/`, and on Windows `said` has `\`)
+        assert!(said.replace('\\', "/").contains(words), "{text}: {said}");
     }
 }

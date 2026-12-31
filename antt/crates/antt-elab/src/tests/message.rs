@@ -1585,7 +1585,8 @@ fn what_blames_antt_is_worded_in_known_places() {
                 .strip_prefix(&src)
                 .expect("under src")
                 .display()
-                .to_string();
+                .to_string()
+                .replace('\\', "/");
             (n > 0).then_some((name, n))
         })
         .collect();

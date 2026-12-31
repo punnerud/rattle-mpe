@@ -522,6 +522,9 @@ fn the_makers_of_a_datum_are_called_in_six_files() {
         let mut found = Vec::new();
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         walk(&src, calls, &mut found);
+        for path in &mut found {
+            *path = path.replace('\\', "/");
+        }
         found.retain(|path| !path.ends_with("/tests.rs") && !path.contains("/src/tests/"));
         found.sort();
         found
@@ -2131,6 +2134,9 @@ fn the_makers_of_declared_syntax_are_called_in_one_file() {
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut found,
     );
+    for path in &mut found {
+        *path = path.replace('\\', "/");
+    }
     found.retain(|path| !path.ends_with("/tests.rs") && !path.contains("/src/tests/"));
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].ends_with("elab/shows/tactic.rs"), "{found:?}");

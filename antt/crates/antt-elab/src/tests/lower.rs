@@ -1007,6 +1007,7 @@ fn the_cores_rules_catch_no_unwind() {
                 out.push(
                     path.display()
                         .to_string()
+                        .replace('\\', "/")
                         .rsplit_once("src/")
                         .expect("under src")
                         .1
