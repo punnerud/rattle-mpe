@@ -17,6 +17,7 @@
 ghost { from Rattle.assembler.specs.Assembler use Appends, Meets };
 ghost { from Rattle.assembler.specs.Labels use IsMade, SettlesWithin };
 ghost { use Rattle.hosted.specs.Entry as spec };
+ghost { use Rattle.hosted.specs.Own as own };
 ghost { from RattleLemmas.Text use codes };
 
 use crate::beside;
@@ -79,14 +80,7 @@ const KEPT_RESULT_BYTES: i32 = 48;
 pub fn definitions(reserve: i32) -> Vec<Definition> {
     if adapters::PUSHES {
         // `runtime_beside_c` has what calls these from C.
-        return vec![
-            Definition::new(key(), Contents::Zeroed(8, 8)),
-            define(routine("_lend"), beside::lend(reserve)),
-            define(routine("_take_back"), beside::take_back(reserve)),
-            define(routine("_adopt_thread"), adopt_thread()),
-            define(routine("_borrowed_size"), borrowed_size(reserve)),
-            define(end_thread_here(), end_thread()),
-        ];
+        return definitions_beside_c(reserve);
     }
     vec![
         Definition::new(key(), Contents::Zeroed(8, 8)),
@@ -97,8 +91,24 @@ pub fn definitions(reserve: i32) -> Vec<Definition> {
     ]
 }
 
+/// These, if C has a stack beside our code's.
+pub fn definitions_beside_c(reserve: i32) -> Vec<Definition>
+    ensures { own.HasFirst reserve result }
+{
+    vec![
+        Definition::new(key(), Contents::Zeroed(8, 8)),
+        define(routine("_lend"), beside::lend(reserve)),
+        define(routine("_take_back"), beside::take_back(reserve)),
+        define(routine("_adopt_thread"), adopt_thread()),
+        define(routine("_borrowed_size"), borrowed_size(reserve)),
+        define(end_thread_here(), end_thread()),
+    ]
+}
+
 /// What `_end_thread` does, where that is only the way in from C.
-pub fn end_thread_here() -> Declaration {
+pub fn end_thread_here() -> Declaration
+    ensures { result.symbol ≡ spec.routine (codes "_end_thread_here") }
+{
     routine("_end_thread_here")
 }
 

@@ -1,0 +1,279 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- In a program that our linker wrote, the `BL` of `from_c` goes to the very code that hosted proved `EndsThread` of, and the call in the
+-- new thread's words to the code that it proved `RunsThread` of. The linker puts each item where its symbol is (`code_is_loaded`), so the
+-- place where `finds_it` finds the code is the address that `from_c_ends_a_thread` and `from_c_runs_a_thread` use.
+--
+-- So it is for the routines that these two call: our callers of C, `UnmapPages` and `_borrowed_size`. All of them are at one `Site`, that
+-- of the calling routine. What stays a premise here is that the program has the items (`HasRoutine`); `ThreadsListed` has
+-- them from what `runtime_beside_c` in `hosted/src/routines.rt` ensures.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+use Rattle.arm64_darwin.specs.Lemmas.BegunFromC
+from Rattle.arm64_darwin.specs.Lemmas.BegunFromC use HasBegin, begins_at, has_begin
+from Rattle.arm64_darwin.specs.Lemmas.EndedFromC use HasFromC, from_c_code, has_from_c
+use Rattle.arm64_darwin.specs.Lemmas.EndingThread
+from Rattle.arm64_darwin.specs.Lemmas.EnteredCode use IsCall
+from Rattle.arm64_darwin.specs.Lemmas.Routed use HasRoutine
+use Rattle.arm64_darwin.specs.Lemmas.RunningThread
+from Rattle.arm64_darwin.specs.Lemmas.SwitchedToC use HasSwitch, has_switch, switch_code
+from Rattle.arm64_darwin.specs.Lemmas.UnmappedHere use HasUnmap, has_unmap, unmap_code
+from Rattle.arm64_theory.specs.Chip use HasWord
+from Rattle.assembler.specs.Assembler use
+    Fragment, HasFragment, Is, Meets, Placement, RefersTo, RefersToSymbol, from_far, from_near, ◌▹◌
+from Rattle.assembler.specs.Encoding use code_bytes, encode
+from Rattle.assembler.specs.Follows use HasCode, Lands, OwnLands
+from Rattle.assembler.specs.Loaded use HasText, IsLoaded, Linked
+from Rattle.assembler.types use Jump, LoadAddress, instruction-Register as Register
+from Rattle.hosted.specs.Entry use EndsThread, RunsThread, SaysBorrowedSize, drops, libc_routine, routine
+from Rattle.object.specs.Code use Code, little_endian
+from Rattle.object.types use
+    FirstLocal, LocalsAlign, Marker, Spawn, UnmapPages, symbol-Marker as Markers, symbol-Symbol as Symbol
+from Rattle.runtime.specs.Written use named_by
+from Rattle.runtime.types use macos_arm64-words-Target as Target
+from Rattle.runtime_theory.specs.Items use is_recipe
+use Rattle.runtime_theory.specs.Lemmas.Memory.Items
+from Rattle.runtime_theory.specs.Lemmas.Memory.Items use Mapped, items, linked_of
+from Rattle.runtime_theory.specs.Lemmas.Runs use Site
+from RattleFunction.Processor use Image
+from RattleIntegers.Integer use pos
+from RattleLemmas.Text use codes
+from std.Bool use false
+from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+
+abbrev pub end_here : Symbol
+end_here = routine (codes "_end_thread_here")
+
+abbrev pub run_here : Symbol
+run_here = routine (codes "_run_thread")
+
+abbrev pub says_size : Symbol
+says_size = routine (codes "_borrowed_size")
+
+-- ## Code without labels is the same at any place of the program
+
+abbrev pub IsFree : Fragment → Type 0
+IsFree fragment = (a b : Placement) → a.image ≡ b.image → (from to : ℕ) → fragment a from to → fragment b from to
+
+is_free : {i : _} → IsFree (Is i)
+is_free {i} a b same from to is = record {
+  has_text = subst (λ (l : Linked). HasText l.text from (encode i)) same is.has_text;
+  is_code = subst (λ (l : Linked). l.is_data from ≡ false) same is.is_code;
+  ends = is.ends;
+  in_range = is.in_range;
+  is_aligned = is.is_aligned;
+}
+
+then_free : {First Rest : Fragment} → IsFree First → IsFree Rest → IsFree (First ▹ Rest)
+then_free first rest a b same from to both = record {
+  middle = both.middle;
+  first = first a b same from both.middle both.first;
+  rest = rest a b same both.middle to both.rest;
+}
+
+jumps_free : (address : ℕ) → IsFree (RefersTo Jump address)
+jumps_free _ a b same from to (distance, jump, lands) =
+    (distance, record { is_far = jump.is_far; code = is_free a b same from to jump.code }, lands)
+
+loads_free : (r : Register) (symbol : Symbol) → IsFree (RefersToSymbol (LoadAddress r) symbol)
+unfolding then_free Rattle.assembler.specs.Loaded.sign_extend
+loads_free r symbol a b same from to (from_near (distance, is, lands)) =
+    from_near (distance, is_free a b same from to is, lands ∙ ap (λ (l : Linked). l.address symbol) same)
+loads_free r symbol a b same from to (from_far far) =
+    let back = far.comes_back in
+    let loads = back.first in
+    from_far (record {
+      stub = far.stub;
+      stub_end = far.stub_end;
+      jump_end = far.jump_end;
+      leaves = jumps_free far.stub a b same from far.jump_end far.leaves;
+      comes_back = record {
+        middle = back.middle;
+        first = record {
+          low = loads.low;
+          high = loads.high;
+          code = then_free is_free (then_free is_free (then_free is_free is_free)) a b same far.stub back.middle loads.code;
+          lands = loads.lands ∙ ap (λ (l : Linked). l.address symbol) same;
+        };
+        rest = jumps_free to a b same back.middle far.stub_end back.rest;
+      };
+      is_low = far.is_low;
+    })
+
+size_is_free : (reserve : ℕ) → IsFree (SaysBorrowedSize (pos reserve))
+size_is_free reserve =
+    then_free (then_free (loads_free _ _) is_free)
+      (then_free
+        (then_free is_free (then_free is_free (then_free is_free
+          (then_free (then_free (loads_free _ _) (then_free (loads_free _ _) is_free))
+            (then_free is_free (then_free is_free (then_free is_free (then_free is_free (then_free is_free is_free)))))))))
+        (then_free is_free (then_free is_free (then_free (then_free is_free is_free) is_free))))
+
+-- ## Where a call comes back to
+
+mod _ (image : Image) {linked : Linked} (own : OwnLands image linked) where
+  after_call : {at to back : ℕ} → back ≡ at + 4 → at % 4 ≡ 0 → linked.is_data at ≡ false → IsCall image at to → Lands image back
+  after_call {at} is_next aligned unmarked call =
+      let word = subst (HasWord image at) call.is_bl.0 call.has_word in
+      subst⁻¹ (Lands image) is_next (own.after_bl at call.imm26 call.is_bl.1 (aligned, word.is_code) unmarked word.byte)
+
+-- ## In a linked program
+
+-- Code that hosted wrote, among the program's items.
+pub record HasWritten (mapped : Mapped) (symbol : Symbol) (fragment : Fragment) : Type 0 where
+  pub code : Code
+  pub is_listed : HasRoutine (items mapped) symbol code
+  pub meets : Meets code fragment
+
+-- C's functions, by our callers' names.
+pub record Asked : Type 0 where
+  pub self : Symbol
+  pub high : Symbol
+  pub size : Symbol
+  pub sets : Symbol
+
+mod _ (mapped : Mapped) (image : Image) (has_code : HasCode image (linked_of mapped)) (own : OwnLands image (linked_of mapped)) where
+  abbrev linked : Linked
+  linked = linked_of mapped
+
+  abbrev Has : Symbol → Code → Type 0
+  Has = HasRoutine (items mapped)
+
+  -- The code of an item lies where its symbol is.
+  pub is_loaded : (symbol : Symbol) {code : Code} → is_recipe mapped symbol ≡ false → Has symbol code
+      → IsLoaded linked (linked.address symbol) code
+  is_loaded symbol {code} free (it, is_listed, is_named, is_code) =
+      subst (λ (at : Symbol). IsLoaded linked (linked.address at) code) is_named
+        (Items.code_is_loaded mapped code is_listed is_code (subst⁻¹ (λ (at : Symbol). is_recipe mapped at ≡ false) is_named free))
+
+  -- One of our callers of C, and where its call goes and comes back to.
+  pub record Switches (at to : ℕ) : Type 0 where
+    pub words : HasSwitch image at to
+    pub may_come_back : Lands image (at + 68)
+
+  pub switches : (symbol c : Symbol) → is_recipe mapped symbol ≡ false → Has symbol (switch_code c)
+      → Switches (linked.address symbol) (linked.address c)
+  unfolding code_bytes little_endian
+  switches symbol c free listed =
+      let loaded = is_loaded symbol free listed in
+      let words = has_switch c has_code loaded in
+      record {
+        words = words;
+        may_come_back = after_call image own (omega only tt) (omega only words.is_aligned) (loaded.is_code 64 (omega)) words.calls_c;
+      }
+
+  -- `UnmapPages` and `_borrowed_size`, as the thread whose code has the labels of `at` wants them.
+  pub record HasFreeing (at : Placement) (reserve to : ℕ) : Type 0 where
+    pub unmaps : HasUnmap image (linked.address (Symbol.Runtime UnmapPages)) to
+    pub may_unmap : Lands image (linked.address (Symbol.Runtime UnmapPages))
+    pub may_come_back : Lands image (linked.address (Symbol.Runtime UnmapPages) + 120)
+    pub size_end : ℕ
+    pub says : SaysBorrowedSize (pos reserve) at (linked.address says_size) size_end
+
+  mod _ (reserve : ℕ) (munmap : Symbol) (unmap_listed : Has (Symbol.Runtime UnmapPages) (unmap_code munmap))
+      (size_listed : HasWritten mapped says_size (SaysBorrowedSize (pos reserve))) where
+    pub has_freeing : (at : Placement) → linked ≡ at.image → HasFreeing at reserve (linked.address munmap)
+    unfolding code_bytes little_endian
+    has_freeing at same =
+        let loaded = is_loaded (Symbol.Runtime UnmapPages) refl unmap_listed in
+        let unmaps = has_unmap munmap has_code loaded in
+        let there = size_listed.meets linked (linked.address says_size) (is_loaded says_size refl size_listed.is_listed) in
+        record {
+          unmaps = unmaps;
+          may_unmap = own.runtime UnmapPages;
+          may_come_back = after_call image own (omega only tt) (omega only unmaps.is_aligned) (loaded.is_code 116 (omega)) unmaps.calls_c;
+          size_end = there.to;
+          says = size_is_free reserve _ at same _ _ there.meets;
+        }
+
+    -- ### The end of a thread
+
+    mod _ (ends_listed : HasWritten mapped end_here EndsThread) where
+      pub ends_there : HasFragment linked (linked.address end_here) EndsThread
+      ends_there = ends_listed.meets linked (linked.address end_here) (is_loaded end_here refl ends_listed.is_listed)
+
+      abbrev pub ends_site : Site
+      ends_site = EndingThread.site_of image has_code own.code ends_there
+
+      pub record EndsTied (c_sets c_drops : Symbol) : Type 0 where
+        -- `from_c`, which is `_end_thread` to C, calls `_end_thread_here`,
+        pub words : HasFromC ends_site.image (linked.address (routine (codes "_end_thread"))) (ends_site.at.image.address end_here)
+        pub comes_back : Lands image (linked.address (routine (codes "_end_thread")) + 80)
+        -- which is what hosted proved it to be,
+        pub finish : ℕ
+        pub code : EndsThread ends_site.at (ends_site.at.image.address end_here) finish
+        -- and calls these.
+        pub sets : Switches (ends_site.at.image.address (libc_routine (codes "pthread_setspecific"))) (linked.address c_sets)
+        pub drops_them : Switches (ends_site.at.image.address drops) (linked.address c_drops)
+        pub frees : HasFreeing ends_site.at reserve (linked.address munmap)
+
+      pub ends_tied : (c_sets c_drops : Symbol)
+          → Has (routine (codes "_end_thread")) (from_c_code end_here)
+          → Has (libc_routine (codes "pthread_setspecific")) (switch_code c_sets)
+          → Has drops (switch_code c_drops)
+          → EndsTied c_sets c_drops
+      unfolding code_bytes little_endian
+      ends_tied c_sets c_drops from_c sets drops_them =
+          let loaded = is_loaded (routine (codes "_end_thread")) refl from_c in
+          let words = has_from_c end_here has_code loaded in
+          record {
+            words = words;
+            comes_back = after_call image own (omega only tt) (omega only words.is_aligned) (loaded.is_code 76 (omega)) words.ends;
+            finish = ends_there.to;
+            code = ends_there.meets;
+            sets = switches _ c_sets refl sets;
+            drops_them = switches _ c_drops refl drops_them;
+            frees = has_freeing ends_site.at refl;
+          }
+
+    -- ### The run of a thread
+
+    mod _ (runs_listed : HasWritten mapped run_here RunsThread) where
+      pub runs_there : HasFragment linked (linked.address run_here) RunsThread
+      runs_there = runs_listed.meets linked (linked.address run_here) (is_loaded run_here refl runs_listed.is_listed)
+
+      abbrev pub runs_site : Site
+      runs_site = EndingThread.site_of image has_code own.code runs_there
+
+      pub record RunsTied (c : Asked) : Type 0 where
+        -- The new thread's words in `_spawn` call `_run_thread`,
+        pub words : HasBegin runs_site.image (linked.address (Symbol.Runtime Spawn) + begins_at) (runs_site.at.image.address run_here)
+            (linked.address (Marker LocalsAlign)) (linked.address (Marker Markers.LoadAddress)) (linked.address (Marker FirstLocal))
+        pub comes_back : Lands image (linked.address (Symbol.Runtime Spawn) + begins_at + 128)
+        -- which is what hosted proved it to be,
+        pub finish : ℕ
+        pub code : RunsThread runs_site.at (runs_site.at.image.address run_here) finish
+        -- and calls these.
+        pub asks_self : Switches (runs_site.at.image.address (libc_routine (codes "pthread_self"))) (linked.address c.self)
+        pub asks_high : Switches (runs_site.at.image.address (libc_routine (codes "pthread_get_stackaddr_np"))) (linked.address c.high)
+        pub asks_size : Switches (runs_site.at.image.address (libc_routine (codes "pthread_get_stacksize_np"))) (linked.address c.size)
+        pub sets : Switches (runs_site.at.image.address (libc_routine (codes "pthread_setspecific"))) (linked.address c.sets)
+        pub frees : HasFreeing runs_site.at reserve (linked.address munmap)
+
+      pub runs_tied : (c : Asked) (run : Target) (kept c_bytes : ℕ) (main : Symbol)
+          → named_by main run ≡ run_here
+          → linked.end < linked.start + 2 ^ 31
+          → Has (Symbol.Runtime Spawn) (BegunFromC.spawn_code kept c_bytes run main)
+          → Has (libc_routine (codes "pthread_self")) (switch_code c.self)
+          → Has (libc_routine (codes "pthread_get_stackaddr_np")) (switch_code c.high)
+          → Has (libc_routine (codes "pthread_get_stacksize_np")) (switch_code c.size)
+          → Has (libc_routine (codes "pthread_setspecific")) (switch_code c.sets)
+          → RunsTied c
+      unfolding code_bytes little_endian
+      runs_tied c run kept c_bytes main is_run is_small spawn self high size sets =
+          let loaded = is_loaded (Symbol.Runtime Spawn) refl spawn in
+          let words = subst (λ (symbol : Symbol). HasBegin image (linked.address (Symbol.Runtime Spawn) + begins_at) (linked.address symbol)
+            (linked.address (Marker LocalsAlign)) (linked.address (Marker Markers.LoadAddress)) (linked.address (Marker FirstLocal))) is_run
+          (has_begin run kept c_bytes main has_code is_small loaded) in
+          record {
+        words = words;
+        comes_back = after_call image own (omega only tt) (omega only words.is_aligned)
+            (subst (λ (at : ℕ). linked.is_data at ≡ false) (omega only tt) (loaded.is_code (begins_at + 124) (omega only (BegunFromC.whole_length run main kept c_bytes)))) words.runs;
+        finish = runs_there.to;
+        code = runs_there.meets;
+        asks_self = switches _ c.self refl self;
+        asks_high = switches _ c.high refl high;
+        asks_size = switches _ c.size refl size;
+        sets = switches _ c.sets refl sets;
+        frees = has_freeing runs_site.at refl;
+      }

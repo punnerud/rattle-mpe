@@ -1,0 +1,75 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What `runtime_beside_c` defines for a program whose C has a stack beside ours: the routines that a thread runs and ends by.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Assembler use Fragment, Meets
+from Rattle.base.specs.Text use Text
+from Rattle.hosted.specs.Entry use EndsThread, RunsThread, SaysBorrowedSize, libc_routine, routine
+from Rattle.object.specs.Code use Code
+from Rattle.object.specs.Object use Definition, Object, symbol_of
+from Rattle.object.types use Spawn, UnmapPages, contents-Contents as Kinds, symbol-Symbol as Symbol
+from Rattle.runtime.specs.Darwin use c_function, calling_pushed, from_c, of_hosted, pushed_spawn
+from Rattle.runtime.specs.Written use code_in
+from Rattle.runtime.types use DropLocals
+from RattleIntegers.Integer use ℤ, pos
+from RattleLemmas.Quantifiers use All, Any
+from RattleLemmas.Text use codes
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- One of the definitions is this code, by this name.
+abbrev pub Lists : List Definition → Symbol → Code → Type 0
+Lists definitions symbol code = Any (λ it. (symbol_of it ≡ symbol) × (it.contents ≡ Kinds.Code code)) definitions
+
+pub record Writes (definitions : List Definition) (symbol : Symbol) (fragment : Fragment) : Type 0 where
+  pub code : Code
+  pub is_listed : Lists definitions symbol code
+  pub meets : Meets code fragment
+
+-- What `definitions` in `src/enter.rt` has of these.
+pub record HasFirst (reserve : ℤ) (definitions : List Definition) : Type 0 where
+  pub sizes : Writes definitions (routine (codes "_borrowed_size")) (SaysBorrowedSize reserve)
+  pub ends : Writes definitions (routine (codes "_end_thread_here")) EndsThread
+
+-- The functions of C's that a thread asks, or tells its record.
+abbrev pub asked : List Text
+asked = [
+  codes "pthread_get_stackaddr_np",
+  codes "pthread_get_stacksize_np",
+  codes "pthread_self",
+  codes "pthread_setspecific",
+]
+
+-- Our caller of this one, on C's stack.
+abbrev pub ListsCaller : (main : Symbol) (definitions : List Definition) (name : Text) → Type 0
+ListsCaller main definitions name =
+    Lists definitions (libc_routine name) (code_in (calling_pushed (c_function name)) main)
+
+-- What an object of `runtime_beside_c` has. `_borrowed_size` keeps `reserve` bytes below the limit.
+pub record HasThreadRoutines (main : Symbol) (definitions : List Definition) : Type 0 where
+  pub first : (reserve : ℕ) × (reserve < 2 ^ 31) × HasFirst (pos reserve) definitions
+  pub runs : Writes definitions (routine (codes "_run_thread")) RunsThread
+  pub from_c :
+      Lists definitions (routine (codes "_end_thread")) (code_in (from_c (of_hosted (codes "_end_thread_here"))) main)
+  pub drops_them : Lists definitions (routine (codes "_call_drop_locals")) (code_in (calling_pushed DropLocals) main)
+
+abbrev pub AsksC : (main : Symbol) (definitions : List Definition) → Type 0
+AsksC main definitions = All (ListsCaller main definitions) asked
+
+-- `_spawn` whose new thread runs `_run_thread`. The numbers are the room that it keeps, and C's stack.
+abbrev pub SpawnsHere : (main : Symbol) (definitions : List Definition) → Type 0
+SpawnsHere main definitions =
+    (kept c_bytes : ℕ)
+    × Lists definitions (Symbol.Runtime Spawn) (code_in (pushed_spawn kept c_bytes (of_hosted (codes "_run_thread"))) main)
+
+-- Where a definition of the standalone runtime goes: `Spawned` is in its place, or it is itself `Kept`.
+abbrev pub GoesTo : (Spawned : Type 0) (Kept : Definition → Type 0) → Definition → Type 0
+GoesTo Spawned Kept it =
+    (symbol_of it ≡ Symbol.Runtime Spawn → Spawned) × (symbol_of it ≡ Symbol.Runtime UnmapPages → Kept it)
+
+-- `runtime_beside_c` has another `_spawn` than the standalone runtime, and the same `UnmapPages`.
+abbrev pub PassesOn : (main : Symbol) (standalone made : List Object) → Type 0
+PassesOn main standalone made =
+    All (λ object. All (GoesTo (Any (λ own. SpawnsHere main own.definitions) made)
+        λ it. Any (λ kept. Any (λ same. same ≡ it) kept.definitions) made) object.definitions) standalone

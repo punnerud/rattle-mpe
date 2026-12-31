@@ -91,6 +91,7 @@ pub record IsCall (image : Image) (at to : ℕ) : Type 0 where
   pub has_word : HasWord image at word
   pub means : decode word ≡ some (richer (call imm26))
   pub leads : (at + extended 28 64 (4 * imm26)) % 2 ^ 64 ≡ to
+  pub is_bl : (word ≡ 0x94000000 + imm26) × (imm26 < 2 ^ 26)
 
 pub leads_there : (at to : ℕ)
     → (at % 4 ≡ 0) × (to % 4 ≡ at % 4)
@@ -114,6 +115,7 @@ is_call_to {image} {at} {to} whole low near there =
       has_word = subst (HasWord image at) same there;
       means = is_call imm (omega only []);
       leads = leads_there at to whole low near;
+      is_bl = (refl, omega only []);
     }
 
 enter_fits : (lends takes_back : ℕ) → lends < 2 ^ 32 → takes_back < 2 ^ 32 → AreWords (enter_words lends takes_back)

@@ -1,0 +1,401 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- **The premises of `from_c_runs_a_thread` hold together** (`RunningThread.antt`), as `EndedInstance.antt` shows for a thread's end. Two words
+-- that answer 0 stand for all of C, and six for the closure. The closure leaves a pair of spare stacks in the record, so that
+-- `_run_thread` asks for their size and unmaps both. The rest is the program's own code.
+--
+-- **Not shown.** That some image holds all these words at once: the statements about the image stay hypotheses.
+
+from Arm64.Decode use decode, decode_more
+from Arm64.Richer use decode_richer
+use Arm64.RicherRuns
+from Arm64.State use Registers
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_darwin.specs.Chip use Quiet
+from Rattle.arm64_darwin.specs.Lemmas.AskingC use CRuns, FreesHere, IsCaller, running_calls_do, running_frees
+from Rattle.arm64_darwin.specs.Lemmas.BegunFromC use HasBegin, less, rounded
+from Rattle.arm64_darwin.specs.Lemmas.CalledFromC use flags_of
+from Rattle.arm64_darwin.specs.Lemmas.EndedInstance use
+    ArePlaces, Holds, IsZeroStub, all, answers_c, has_spares, knows_at, own_way, unmaps_all
+from Rattle.arm64_darwin.specs.Lemmas.EndingThread use bytes_stored
+from Rattle.arm64_darwin.specs.Lemmas.Framed use IsGivenBack, IsUntouched, when_open
+use Rattle.arm64_darwin.specs.Lemmas.OnOurStack
+from Rattle.arm64_darwin.specs.Lemmas.OnOurStack use
+    Frame, Stage, Thread, begun, dropped, forgotten, freed, halved, in_own, marked, own, same_off, sized, still_stands, unpaired
+use Rattle.arm64_darwin.specs.Lemmas.RunningThread
+from Rattle.arm64_darwin.specs.Lemmas.RunningThread use CallsDo, IsOff, IsPlaced, SparesStack, from_c_runs_a_thread
+from Rattle.arm64_darwin.specs.Lemmas.SizedHere use borrowed_size
+from Rattle.arm64_darwin.specs.Lemmas.Sleeping use HasRoutine
+from Rattle.arm64_darwin.specs.Lemmas.Stepping use Flags, at, goes_to, set, sets, steps
+from Rattle.arm64_darwin.specs.Lemmas.SwitchedToC use HasSwitch
+from Rattle.arm64_darwin.specs.Lemmas.UnmappedHere use CFrees, HasUnmap
+from Rattle.arm64_darwin.specs.Lemmas.Within use WritesApart
+from Rattle.arm64_darwin.specs.Turning use turning_chip
+from Rattle.assembler.specs.Follows use AllPass, Lands, Runs, arrives
+from Rattle.assembler.specs.Lemmas.Bytes use load-stored, load_cong, stored_writes
+from Rattle.assembler.specs.Machine use load, stored
+from Rattle.assembler.types use R10, R14, R15, Rdi
+from Rattle.hosted.specs.Entry use RunsThread, SaysBorrowedSize, key, libc_routine, routine
+from Rattle.object.types use UnmapPages, symbol-Symbol as Symbol
+from Rattle.runtime_theory.specs.Lemmas.Bytes use AreBytes, Changes, stored_byte
+from Rattle.runtime_theory.specs.Lemmas.Runs use Site
+from Rattle.runtime_theory.specs.Sizes use locals_size, settings_address
+from RattleFunction.Processor use Cpu, plain
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use range
+from RattleLemmas.Text use codes
+from std.Bool use Bool, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## What stands for the closure
+
+-- The way back is popped off our stack, and then X4 has the record's address: it lies there.
+abbrev pub sparing_words : List ℕ
+sparing_words = [
+  0xF9400090, -- `LDR X16, [X4]`
+  0x91002084, -- `ADD X4, X4, #8`
+  0xD2C02011, -- `MOVZ X17, #256, LSL #32`
+  0xF9000891, -- `STR X17, [X4, #16]`
+  0xD2800000, -- `MOVZ X0, #0`
+  0xD65F0200  -- `RET X16`
+]
+
+pub record IsSparing (site : Site) (thunk : ℕ) : Type 0 where
+  pub is_aligned : thunk % 4 ≡ 0
+  pub is_low : thunk + 24 < 2 ^ 47
+  pub words : HasRoutine site.image thunk sparing_words
+
+mod _ {quiet : Quiet} (may_move : (from to : ℕ) → Bool) (apart : WritesApart quiet) (site : Site) where
+  abbrev popped : (back record_at : ℕ) (x : ℕ → ℕ) → ℕ → ℕ
+  popped back record_at x = set 0 0 (set 17 (2 ^ 40) (set 4 record_at (set 16 back x)))
+
+  leaves_spare : {thunk : ℕ} (sparing : IsSparing site thunk) {Goal : Cpu Registers → Type 0} (now : Cpu Registers) (back record_at : ℕ)
+      → now.registers.pc ≡ thunk
+      → now.registers.x 4 % 2 ^ 64 + 8 ≡ record_at
+      → record_at + 48 < 2 ^ 47
+      → load 8 (now.registers.x 4 % 2 ^ 64) now.bytes ≡ back
+      → back < 2 ^ 47
+      → Lands site.image back
+      → Goal (at (flags_of now) back now.registers.sp (popped back record_at now.registers.x) now.registers.q
+          (stored 8 (record_at + 16) (2 ^ 40) now.bytes))
+      → (own_way may_move apart site).Goes Goal now
+  unfolding decode decode_more decode_richer RicherRuns.load_bytes load RicherRuns.loaded RicherRuns.stored stored
+  leaves_spare {thunk} sparing {Goal} now back record_at there is_record fits holds is_user lands done =
+      let flags = flags_of now in
+      let sp = now.registers.sp in
+      let x = now.registers.x in
+      let q = now.registers.q in
+      let ram = now.bytes in
+      let is_low : thunk < 2 ^ 47 = omega only sparing.is_low in
+      let low : ℕ = x 4 % 2 ^ 64 in
+      let place : (x 4 % 2 ^ 64 + 0) % 2 ^ 64 ≡ low = omega only [] in
+      let ours : (a : ℕ) → a + 8 < 2 ^ 47 → AllPass all (range a 8) = λ a small. record { each = λ _ _ _. refl; is_low = omega only small } in
+      let may : AllPass all (range ((x 4 % 2 ^ 64 + 0) % 2 ^ 64) 8) =
+        subst⁻¹ (λ (p : ℕ). AllPass all (range p 8)) place (ours low (omega only (is_record, fits))) in
+      let read : load 8 ((x 4 % 2 ^ 64 + 0) % 2 ^ 64) ram ≡ back = ap (λ (p : ℕ). load 8 p ram) place ∙ holds in
+      let one : ℕ → ℕ = set 16 back x in
+      let two : ℕ → ℕ = set 4 record_at one in
+      let three : ℕ → ℕ = set 17 (2 ^ 40) two in
+      let there_to : (record_at % 2 ^ 64 + 16) % 2 ^ 64 ≡ record_at + 16 = omega only fits in
+      let first_word : thunk + 4 * 0 ≡ now.registers.pc = omega only there in
+      subst (λ (pc : ℕ). (own_way may_move apart site).Goes Goal (at flags pc sp x q ram)) first_word
+        (sets quiet.has_room may_move quiet Goal flags thunk sparing.is_aligned is_low {value = back} 0 16 (sparing.words 0 omega refl) omega
+          refl refl refl tt tt may refl read
+        (sets quiet.has_room may_move quiet Goal flags thunk sparing.is_aligned is_low {value = record_at} 1 4 (sparing.words 1 omega refl) omega
+          refl refl refl tt tt tt refl (omega only (is_record, fits))
+        (sets quiet.has_room may_move quiet Goal flags thunk sparing.is_aligned is_low {value = 2 ^ 40} 2 17 (sparing.words 2 omega refl) omega
+          refl refl refl tt tt tt refl refl
+        (steps quiet.has_room may_move quiet Goal flags thunk sparing.is_aligned is_low {x' = three} {q' = q}
+          {ram' = stored 8 (record_at + 16) (2 ^ 40) ram} 3 (sparing.words 3 omega refl) omega refl refl refl tt tt
+          (subst⁻¹ (λ (p : ℕ). AllPass all (range p 8)) there_to (ours (record_at + 16) (omega only fits)))
+          (ap (λ (p : ℕ). at flags ((thunk + 4 * 3 + 4) % 2 ^ 64) sp three q (stored 8 p (2 ^ 40) ram)) there_to)
+        (sets quiet.has_room may_move quiet Goal flags thunk sparing.is_aligned is_low {value = 0} 4 0 (sparing.words 4 omega refl) omega
+          refl refl refl tt tt tt refl refl
+        (goes_to quiet.has_room may_move quiet Goal flags thunk sparing.is_aligned is_low {to = back} {x' = set 0 0 three} {q' = q}
+          {ram' = stored 8 (record_at + 16) (2 ^ 40) ram} 5 (sparing.words 5 omega refl) refl refl refl tt
+          (subst⁻¹ (Lands site.image) (omega only is_user) lands) tt
+          (ap (λ to. at flags to sp (set 0 0 three) q (stored 8 (record_at + 16) (2 ^ 40) ram)) (omega only is_user))
+        (arrives done)))))))
+
+  -- ## All the premises at once
+
+  mod _ {c thunk : ℕ} (stub : IsZeroStub site c) (sparing : IsSparing site thunk)
+      (base top region argument entry locals limit other stack reserve : ℕ) where
+    abbrev settings : ℕ
+    settings = settings_address site.at.image
+
+    -- The closure's pair starts here, and each of the two is so long.
+    abbrev pub spare : ℕ
+    spare = 2 ^ 40
+
+    abbrev pub long : ℕ
+    long = borrowed_size stack (locals_size site.at.image + reserve + 16)
+
+    abbrev record_at : ℕ
+    record_at = region - 128
+
+    -- What stays in memory all along: the word before the closure's entry, the default size of a stack, and the end of our spare stack.
+    pub record Stays (ram : ℕ → ℕ) : Type 0 where
+      pub finds : load 8 (entry - 8) ram ≡ thunk
+      pub has_stack : load 8 (settings + 16) ram ≡ stack
+      pub names_other : load 8 (spare + long - 56) ram ≡ other
+
+    abbrev Has : (ram : ℕ → ℕ) → Type 0
+    Has = Holds may_move apart site record_at settings spare long other 0 stack
+
+    -- Once the closure is done, the record has the pair.
+    abbrev pub Knows : Stage → (ram : ℕ → ℕ) → Type 0
+    Knows = knows_at may_move apart site record_at settings spare long other 0 stack Stays
+
+    abbrev IsOut : (at size : ℕ) → Type 0
+    IsOut = IsOff may_move apart site (own_way may_move apart site) base top region argument entry locals limit
+
+    mod _ (placed : IsPlaced may_move apart site (own_way may_move apart site) base top region argument entry locals limit)
+        (has_locals : (0 < locals_size site.at.image) × (reserve < 2 ^ 31))
+        (places : ArePlaces may_move apart site record_at settings spare long other 0 stack)
+        -- The thread's stack and C's frame are none of the three places.
+        (entry_off : IsOut (entry - 8) 8) (entry_fits : entry < 2 ^ 47)
+        (settings_off : IsOut (settings + 16) 8)
+        (end_off : IsOut (spare + long - 56) 8)
+        -- Our callers of C, and where their calls go.
+        (asks_self : HasSwitch site.image (site.at.image.address (libc_routine (codes "pthread_self"))) c)
+        (may_self : Lands site.image (site.at.image.address (libc_routine (codes "pthread_self"))))
+        (self_lands : Lands site.image (site.at.image.address (libc_routine (codes "pthread_self")) + 68))
+        (asks_high : HasSwitch site.image (site.at.image.address (libc_routine (codes "pthread_get_stackaddr_np"))) c)
+        (may_high : Lands site.image (site.at.image.address (libc_routine (codes "pthread_get_stackaddr_np"))))
+        (high_lands : Lands site.image (site.at.image.address (libc_routine (codes "pthread_get_stackaddr_np")) + 68))
+        (asks_size : HasSwitch site.image (site.at.image.address (libc_routine (codes "pthread_get_stacksize_np"))) c)
+        (may_size : Lands site.image (site.at.image.address (libc_routine (codes "pthread_get_stacksize_np"))))
+        (size_lands : Lands site.image (site.at.image.address (libc_routine (codes "pthread_get_stacksize_np")) + 68))
+        (sets : HasSwitch site.image (site.at.image.address (libc_routine (codes "pthread_setspecific"))) c)
+        (may_set : Lands site.image (site.at.image.address (libc_routine (codes "pthread_setspecific"))))
+        (set_lands : Lands site.image (site.at.image.address (libc_routine (codes "pthread_setspecific")) + 68))
+        (may_run : Lands site.image thunk)
+        -- `UnmapPages` and `_borrowed_size`.
+        (unmaps : HasUnmap site.image (site.at.image.address (Symbol.Runtime UnmapPages)) c)
+        (may_unmap : Lands site.image (site.at.image.address (Symbol.Runtime UnmapPages)))
+        (unmap_lands : Lands site.image (site.at.image.address (Symbol.Runtime UnmapPages) + 120))
+        {size_end : ℕ}
+        (says_size : SaysBorrowedSize (pos reserve) site.at (site.at.image.address (routine (codes "_borrowed_size"))) size_end)
+        (may_ask : Lands site.image (site.at.image.address (routine (codes "_borrowed_size")))) where
+      same_word : (old new : ℕ → ℕ) (at : ℕ) → ((i : ℕ) → i < 8 → new (at + i) ≡ old (at + i)) → load 8 at new ≡ load 8 at old
+      same_word old new at same = load_cong 8 at at old new λ i few. ap (λ b. b % 256) (same i few)
+
+      -- Of the three words, off the stack: all bytes that `then_` leaves alone, and more.
+      off_word : (old new : ℕ → ℕ) → ((a : ℕ) → IsOut a 1 → new a ≡ old a) → (at : ℕ) → IsOut at 8 → load 8 at new ≡ load 8 at old
+      off_word old new same at off = same_word old new at λ i few. same (at + i)
+          (elim off.0 [ | inl below ↦ inl (omega only (below, few)) | inr above ↦ inr (omega only above) ],
+            elim off.1 [ | inl below ↦ inl (omega only (below, few)) | inr above ↦ inr (omega only above) ])
+
+      still_stays : (old new : ℕ → ℕ) → ((a : ℕ) → IsOut a 1 → new a ≡ old a) → Stays old → Stays new
+      still_stays old new same stays = record {
+        finds = off_word old new same (entry - 8) entry_off ∙ stays.finds;
+        has_stack = off_word old new same (settings + 16) settings_off ∙ stays.has_stack;
+        names_other = off_word old new same (spare + long - 56) end_off ∙ stays.names_other;
+      }
+
+      still_has : (old new : ℕ → ℕ) → ((a : ℕ) → (a < region - 360) ⊎ (region - 128 ≤ a) → new a ≡ old a) → Has old → Has new
+      still_has old new same has =
+          let far : (a : ℕ) → IsOut a 1 → new a ≡ old a = λ a off. same a (elim off.0 [
+              | inl below ↦ inl (omega only below)
+              | inr above ↦ inr (omega only above)
+            ]) in
+          record {
+            has_spare = same_word old new (record_at + 16) (λ i _. same (record_at + 16 + i) (inr (omega only tt))) ∙ has.has_spare;
+            has_whole = same_word old new (record_at + 24) (λ i _. same (record_at + 24 + i) (inr (omega only tt))) ∙ has.has_whole;
+            has_stack = off_word old new far (settings + 16) settings_off ∙ has.has_stack;
+            names_other = off_word old new far (spare + long - 56) end_off ∙ has.names_other;
+          }
+
+      pub spares_stack : SparesStack may_move apart site (own_way may_move apart site) base top region argument entry locals limit Knows
+      spares_stack = record { first = still_stays; then_ = goes_on }
+        where
+          goes_on : (stage : Stage) (old new : ℕ → ℕ) → ((a : ℕ) → (a < region - 360) ⊎ (region - 128 ≤ a) → new a ≡ old a)
+              → Knows stage old → Knows stage new
+          goes_on begun old new same has = still_stays old new (λ a off. same a (elim off.0 [
+              | inl below ↦ inl (omega only below) | inr above ↦ inr (omega only above) ])) has
+          goes_on marked old new same has = still_stays old new (λ a off. same a (elim off.0 [
+              | inl below ↦ inl (omega only below) | inr above ↦ inr (omega only above) ])) has
+          goes_on dropped old new same has = still_has old new same has
+          goes_on forgotten old new same has = still_has old new same has
+          goes_on (sized _ _) old new same has = (still_has old new same has.0, has.1, has.2)
+          goes_on (halved _ _) old new same has = (still_has old new same has.0, has.1, has.2)
+          goes_on unpaired old new same has = still_has old new same has
+          goes_on freed old new same has = still_has old new same has
+
+      abbrev Rights : (readable writable : (a : ℕ) → Bool) → Type 0
+      Rights = RunningThread.HasRights may_move apart site (own_way may_move apart site) base top region argument entry locals limit
+
+      abbrev its_thread : Thread quiet
+      its_thread = RunningThread.thread may_move apart site (own_way may_move apart site) base top region argument entry locals limit
+
+      abbrev early : Frame
+      early = RunningThread.early may_move apart site (own_way may_move apart site) base top region argument entry locals limit
+
+      abbrev late : Frame
+      late = RunningThread.late may_move apart site (own_way may_move apart site) base top region argument entry locals limit
+
+      abbrev ending : Frame
+      ending = RunningThread.ending may_move apart site (own_way may_move apart site) base top region argument entry locals limit
+
+      -- C's stack is said to be nothing at 0.
+      pub c_runs : CRuns may_move apart site (own_way may_move apart site) base top region argument entry locals limit Knows
+      c_runs = record {
+        self = 0;
+        c_high = 0;
+        c_size = 0;
+        are_words = (omega, omega);
+        calls_self = record { to = c; words = asks_self; may_enter = may_self; may_come_back = self_lands };
+        calls_high = record { to = c; words = asks_high; may_enter = may_high; may_come_back = high_lands };
+        calls_size = record { to = c; words = asks_size; may_enter = may_size; may_come_back = size_lands };
+        calls_setter = record { to = c; words = sets; may_enter = may_set; may_come_back = set_lands };
+        says_self = answers_c may_move apart site stub Rights early λ _ _ _ _ asked. (asked.0, refl);
+        says_high = answers_c may_move apart site stub Rights early λ _ _ _ _ asked. (asked.0, refl);
+        says_size = answers_c may_move apart site stub Rights early λ _ _ _ _ asked. (asked.0, refl);
+        sets = answers_c may_move apart site stub Rights late λ _ _ _ _ asked. (asked.0, refl);
+        clears = answers_c may_move apart site stub Rights ending λ _ _ _ _ asked. (asked.0, refl);
+      }
+
+      abbrev its_known : OnOurStack.Known
+      its_known = RunningThread.known may_move apart site (own_way may_move apart site) base top region argument entry locals limit Knows
+
+      pub frees_pair : FreesHere its_thread ending its_known
+      frees_pair = record {
+        reserve = reserve;
+        stack = stack;
+        to = c;
+        end = size_end;
+        unmaps = unmaps;
+        may_unmap = may_unmap;
+        may_come_back = unmap_lands;
+        says_size = says_size;
+        may_ask = may_ask;
+        has_spares = has_spares may_move apart site record_at settings spare long other 0 stack stub Rights ending places Stays
+            has_locals refl refl (elim end_off.0 [
+              | inl below ↦ inl (omega only below)
+              | inr above ↦ inr (omega only (above, placed.is_region))
+            ]);
+        does = unmaps_all may_move apart site record_at settings spare long other 0 stack stub Rights ending places Stays;
+      }
+
+      -- The closure stores the pair's address in the record, which is in the words that it may write.
+      pub closure_runs : OnOurStack.ComesTo its_thread
+          (RunningThread.free may_move apart site (own_way may_move apart site) base top region argument entry locals limit) thunk
+          (λ now. OnOurStack.Keeps its_thread its_known marked now
+            × RunningThread.HasRecord may_move apart site (own_way may_move apart site) base top region argument entry locals limit Knows
+              0 0 now.bytes
+            × (OnOurStack.reg its_thread now Rdi ≡ argument) × (OnOurStack.reg its_thread now R10 ≡ entry)
+            × (OnOurStack.reg its_thread now R14 ≡ locals) × (OnOurStack.reg its_thread now R15 ≡ limit))
+          (λ _ last. OnOurStack.Keeps its_thread its_known dropped last × (OnOurStack.field its_thread its_known 40 last ≡ 0))
+      closure_runs = record {
+        may_enter = may_run;
+        comes_back = λ back now called given.
+          let high = placed.is_region in
+          let has = given.1 in
+          let new : ℕ → ℕ = stored 8 (record_at + 16) spare now.bytes in
+          let writes : (a : ℕ) → (a < record_at + 16) ⊎ (record_at + 24 ≤ a) → new a ≡ now.bytes a = λ a off.
+            (stored_writes 8 (record_at + 16) spare now.bytes).keeps a (elim off [ | inl below ↦ inl below | inr above ↦ inr (omega only above) ]) in
+          let far : (a : ℕ) → IsOut a 1 → new a ≡ now.bytes a = λ a off. writes a (elim off.0 [
+              | inl below ↦ inl (omega only below)
+              | inr above ↦ inr (omega only (above, high))
+            ]) in
+          let stays : Stays new = still_stays now.bytes new far given.0.knows in
+          let stands = given.0.stands in
+          leaves_spare sparing now back record_at called.is_there (omega only (called.has_stack, high)) (omega only high)
+            (ap (λ (at : ℕ). load 8 at now.bytes) called.has_stack ∙ called.has_address) called.is_low called.may_land
+            (record {
+              is_there = refl;
+              has_sp = refl;
+              has_stack = omega only (called.has_stack, high);
+              keeps_registers = refl;
+              keeps_ours = λ a ours. writes a (elim ours [
+                | inl last ↦ inr (omega only (last, high))
+                | inr its_frame ↦ elim placed.off_frame [
+                    | inl under ↦ inr (omega only (its_frame, under, high))
+                    | inr over ↦ inl (omega only (its_frame, over, high))
+                  ]
+              ]);
+            },
+            (record {
+              stands = record {
+                readable = stands.readable;
+                writable = stands.writable;
+                has = stands.has;
+                owns = stands.owns;
+                reads_image = stands.reads_image;
+                has_image = λ a n found. far a (placed.off_stack a n found) ∙ stands.has_image a n found;
+                are_bytes = bytes_stored 8 (record_at + 16) spare now.bytes stands.are_bytes;
+                reads_key = stands.reads_key;
+                has_key = subst⁻¹ (λ (word : ℕ). 1 ≤ word) (off_word now.bytes new far (site.at.image.address key) placed.key_off) stands.has_key;
+              };
+              reads_record = given.0.reads_record;
+              knows = record {
+                has_spare = load-stored 8 (record_at + 16) spare now.bytes;
+                has_whole = same_word now.bytes new (record_at + 24) (λ i _. writes (record_at + 24 + i) (inr (omega only tt))) ∙ has.is_unmapped;
+                has_stack = stays.has_stack;
+                names_other = stays.names_other;
+              };
+            },
+            same_word now.bytes new (record_at + 40) (λ i _. writes (record_at + 40 + i) (inr (omega only tt))) ∙ has.none_open));
+      }
+
+      -- Every routine that `_run_thread` calls does what is asked of it.
+      pub calls_do : CallsDo may_move apart site (own_way may_move apart site) base top region argument entry locals limit Knows
+      unfolding c_runs
+      calls_do = running_calls_do may_move apart site (own_way may_move apart site) base top region argument entry locals limit Knows placed
+          spares_stack c_runs thunk (omega only sparing.is_low) (λ _ stays. stays.finds) closure_runs
+          (running_frees may_move apart site (own_way may_move apart site) base top region argument entry locals limit Knows placed
+            spares_stack frees_pair)
+
+      -- That every premise is met: C begins the thread, and the processor comes back to C.
+      pub holds_together : {finish : ℕ} (flags : Flags) (x q ram : ℕ → ℕ) (to_align to_load to_first : ℕ)
+          → (x 1 % 2 ^ 64 ≡ limit) × (x 2 % 2 ^ 64 ≡ entry) × (x 3 % 2 ^ 64 ≡ argument)
+            × (less (rounded (x 0 % 2 ^ 64) (less to_align to_load)) to_first ≡ locals)
+          → HasBegin site.image base (site.at.image.address (routine (codes "_run_thread"))) to_align to_load to_first
+          → RunsThread site.at (site.at.image.address (routine (codes "_run_thread"))) finish
+          → Lands site.image (x 30 % 2 ^ 64) × Lands site.image (base + 128)
+          → (top % 16 ≡ 0) × (x 0 % 2 ^ 64 / 16 * 16 ≡ region)
+          → ((from to : ℕ) → may_move from to ≡ true)
+          → ((a n : ℕ) → site.image.bytes a ≡ some n → ram a ≡ n)
+          → AreBytes ram
+          → (1 ≤ load 8 (site.at.image.address key) ram) × (site.at.image.address key + 8 < 2 ^ 47)
+          → Stays ram
+          → Runs (turning_chip may_move quiet) site.image (plain all all)
+            (λ last. (before : Cpu Registers)
+              × IsUntouched quiet.has_room may_move quiet (own_way may_move apart site) top (Knows freed) (base + 132) (when_open top x q ram) before
+              × IsGivenBack top x q before last)
+            (at flags (base + 0) (top + 224) x q ram)
+      holds_together flags x q ram to_align to_load to_first given words code lands at_start moves has_image are_bytes has_key stays =
+          let way = own_way may_move apart site in
+          let All : (argument' entry' locals' limit' : ℕ) → Type 0 = λ argument' entry' locals' limit'.
+            IsPlaced may_move apart site way base top region argument' entry' locals' limit'
+            × SparesStack may_move apart site way base top region argument' entry' locals' limit' Knows
+            × RunningThread.Stands may_move apart site way base top region argument' entry' locals' limit' (at flags (base + 0) (top + 224) x q ram)
+            × CallsDo may_move apart site way base top region argument' entry' locals' limit' Knows in
+          let stands : RunningThread.Stands may_move apart site way base top region argument entry locals limit (at flags (base + 0) (top + 224) x q ram) = record {
+            readable = all;
+            writable = all;
+            has = (refl, refl);
+            owns = record {
+              owns_stack = record { each = λ _ _ _. (refl, refl); is_user = omega only placed.is_region };
+              owns_frame = record { each = λ _ _ _. (refl, refl); is_user = omega only placed.is_top };
+              may_look = record { each = λ _ _ _. refl; is_low = omega only (entry_fits, placed.are_words) };
+            };
+            reads_image = λ _ _ _. refl;
+            has_image = has_image;
+            are_bytes = are_bytes;
+            reads_key = record { each = λ _ _ _. refl; is_low = omega only has_key };
+            has_key = has_key.0;
+          } in
+          let met : All argument entry locals limit = (placed, spares_stack, stands, calls_do) in
+          -- C hands the four over in x0 to x3.
+          let handed =
+            subst⁻¹ (λ (it : ℕ). All it (x 2 % 2 ^ 64) (less (rounded (x 0 % 2 ^ 64) (less to_align to_load)) to_first) (x 1 % 2 ^ 64)) given.2
+              (subst⁻¹ (λ (it : ℕ). All argument it (less (rounded (x 0 % 2 ^ 64) (less to_align to_load)) to_first) (x 1 % 2 ^ 64)) given.1
+                (subst⁻¹ (λ (it : ℕ). All argument entry it (x 1 % 2 ^ 64)) given.3
+                  (subst⁻¹ (λ (it : ℕ). All argument entry locals it) given.0 met))) in
+          from_c_runs_a_thread may_move apart site way base top region flags x q ram Knows to_align to_load to_first
+            words code handed.0 handed.1 lands at_start (moves _ _, moves _ _, moves _ _) handed.2 stays handed.3

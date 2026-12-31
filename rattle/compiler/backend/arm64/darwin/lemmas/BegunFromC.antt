@@ -239,7 +239,7 @@ mod _ (run : Target) (main : Symbol) where
   unfolding last_of_enter native.List.replicate code_bytes little_endian overwrite read_le set_bits word_at
   first_length _ _ _ _ = refl
 
-  whole_length : (reserve c_bytes : ℕ) → length (spawn_code reserve c_bytes run main).bytes ≡ 788
+  pub whole_length : (reserve c_bytes : ℕ) → length (spawn_code reserve c_bytes run main).bytes ≡ 788
   unfolding last_of_enter native.List.replicate code_bytes little_endian
   whole_length _ _ = refl
 

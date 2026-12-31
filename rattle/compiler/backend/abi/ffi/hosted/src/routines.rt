@@ -18,6 +18,10 @@
 ghost { from Rattle.assembler.specs.Assembler use Appends, Meets };
 ghost { from Rattle.assembler.specs.Labels use IsMade, SettlesWithin };
 ghost { use Rattle.hosted.specs.Entry as spec };
+ghost { use Rattle.hosted.specs.Own as own };
+ghost { from Rattle.base.specs.Item use item_id };
+ghost { from Rattle.object.types use contents-Contents as Kinds, symbol-Runtime as Runtimes, symbol-Symbol as Symbols };
+ghost { from RattleLemmas.Quantifiers use Any };
 
 use crate::boundary::{Boundary, LIBC, LIBC_BESIDE, SPAWNING};
 use crate::enter;
@@ -93,9 +97,13 @@ pub fn runtime_beside_c(
     foreign_stack: u64,
 ) -> Vec<Object>
     requires { reserve ≤ 65536 }
+    ensures {
+        Any (λ object. own.HasThreadRoutines main.symbol object.definitions × own.AsksC main.symbol object.definitions) result
+    }
+    ensures passes_on { own.PassesOn main.symbol standalone.now result }
 {
     let routines = runtime::macos_arm64::foreign_routines(reserve, foreign_stack, main.symbol());
-    let mut own = enter::definitions(routines.reserve as i32);
+    let mut own = enter::definitions_beside_c(routines.reserve as i32);
     own.push(define(entry(), run_main(main.symbol())));
     own.push(define(routine("_run_thread"), run_thread()));
     own.push(define(adapters::enter(), routines.enter.clone()));
@@ -271,7 +279,9 @@ fn replacement(symbol: Symbol, is_library: bool, reserve: i32) -> Option<Code> {
     }
 }
 
-fn system_call(name: &str) -> Symbol {
+fn system_call(name: &str) -> Symbol
+    ensures { result ≡ Symbols.Runtime (Runtimes.SystemCall (item_id [ name.now ])) }
+{
     Symbol::Runtime(Runtime::SystemCall(ItemId::root(name)))
 }
 
@@ -557,7 +567,9 @@ pub fn call_libc(asm: &mut Assembler, name: &str)
     }
 }
 
-pub fn define(declaration: Declaration, code: Code) -> Definition {
+pub fn define(declaration: Declaration, code: Code) -> Definition
+    ensures { result ≡ record { declaration = declaration; contents = Kinds.Code code } }
+{
     Definition::new(declaration, Contents::Code(code))
 }
 

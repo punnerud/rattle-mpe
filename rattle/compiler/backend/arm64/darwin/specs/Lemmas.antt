@@ -131,6 +131,11 @@ pub mod RunningThread
 pub mod AskingC
 pub mod UnmappedHere
 pub mod SizedHere
+pub mod EndedInstance
+pub mod RunningInstance
+pub mod TiedCalls
+pub mod ThreadsHere
+pub mod ThreadsListed
 pub mod BegunFromC
 pub mod CEntry
 pub mod NewThread

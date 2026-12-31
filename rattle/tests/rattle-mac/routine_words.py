@@ -66,6 +66,8 @@ Routed table_words empty_table_words
 SpawnInline pieces
 SpawnInstance stub_words
 JoinedInstance back_words leaving_words clean_words sizing_words
+EndedInstance zero_words
+RunningInstance sparing_words
 ShortCode wake_front unmap_front wait_front map_front
 Transferring front_words empty_front_words
 """)

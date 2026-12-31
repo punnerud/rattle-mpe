@@ -55,17 +55,16 @@ mod _ {quiet : Quiet} (thread : Thread quiet) (frame : Frame) (known : Known) wh
     pub reads_it : AllPass readable (range (spare + long - 56) 8)
     pub names_it : load 8 (spare + long - 56) ram ≡ other
 
-  -- What is known of the settings and of a spare pair.
+  -- What is known of the settings and of a spare pair, once the key has 0. What may be read is what the thread has then: its rights to
+  -- its own stack alone say nothing about either.
   pub record HasSpares (reserve stack : ℕ) : Type 0 where
     pub has_locals : (0 < locals_size linked) × (reserve < 2 ^ 31)
-    pub reads_settings : {readable writable : ℕ → Bool} → thread.Rights readable writable
-        → AllPass readable (range (settings_address linked + 16) 8)
+    pub reads_settings : {now : Cpu Registers} (keeps : Keeps thread known forgotten now)
+        → AllPass keeps.stands.readable (range (settings_address linked + 16) 8)
     pub has_stack : (ram : ℕ → ℕ) → known.Knows forgotten ram → load 8 (settings_address linked + 16) ram ≡ stack
-    pub is_spare : {readable writable : ℕ → Bool} → thread.Rights readable writable
-        → (ram : ℕ → ℕ)
-        → known.Knows forgotten ram
-        → ¬ (load 8 (record_at + 16) ram ≡ 0)
-        → IsSpare (load 8 (record_at + 16) ram) (borrowed_size stack (locals_size linked + reserve + 16)) readable ram
+    pub is_spare : {now : Cpu Registers} (keeps : Keeps thread known forgotten now)
+        → ¬ (field thread known 16 now ≡ 0)
+        → IsSpare (field thread known 16 now) (borrowed_size stack (locals_size linked + reserve + 16)) keeps.stands.readable now.bytes
 
   mod _ (placed : IsPlaced thread frame) (room : 8 ≤ frame.size) {reserve stack : ℕ} (has : HasSpares reserve stack) where
     abbrev size : ℕ
@@ -101,11 +100,11 @@ mod _ {quiet : Quiet} (thread : Thread quiet) (frame : Frame) (known : Known) wh
             each = λ a above below. (owns.each a above (omega only (below, room))).0;
             is_low = omega only (room, placed.is_low);
           } in
-          let spare = has.is_spare stands.owns now.bytes keeps.knows is_some in
+          let spare = has.is_spare keeps is_some in
           let run : Performs (part thread frame placed stands.readable (Sized now back)) (SaysBorrowedSize (pos reserve)) (core_of arm64_chip now) =
             regroups
             ◁ takes_address
-            ◁ loads (settings_address linked + 16) (omega only (has.reads_settings stands.owns).is_low) (has.reads_settings stands.owns)
+            ◁ loads (settings_address linked + 16) (omega only (has.reads_settings keeps).is_low) (has.reads_settings keeps)
               (has.has_stack now.bytes keeps.knows)
             ◁ finds_region_size reserve region has.has_locals refl
               λ s has_size (kept_bytes, kept_most, kept_saved).

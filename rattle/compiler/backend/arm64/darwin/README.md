@@ -76,9 +76,9 @@ libSystem. It stands where upstream has the model of Linux.
 | `lemmas/Stepping.antt`, `Entered.antt`, `CalledFromC.antt`, `EnteredCode.antt`, `Within.antt`, `EnteredWhole.antt` | `enter_gives_back`: `_enter`, the way in from C, gives C its SP and registers back, if `_lend`, `_take_back` and the code that C asked for come back | proved, on those premises |
 | `lemmas/Framed.antt` | `frame_gives_back`: the frame of the ways in from C gives C its SP and registers back, if what runs in between leaves it alone and comes back with its address in X22 | proved, on those premises |
 | `lemmas/EndedFromC.antt` | `from_c_gives_back`: the same of `from_c`, by which a thread's locals are dropped, if `_end_thread_here` comes back with SP and the frame as they were. `end_keeps`: it does where it may not write the frame | proved, on those premises |
-| `lemmas/EndingThread.antt` | `thread_is_ended`: `_end_thread_here`, run from hosted's own instructions for it, comes back with SP and the frame as they were, if each routine that it calls does, `pthread_setspecific` answers 0, and the premises on memory, the key and the thread's record hold. `from_c_ends_a_thread`: `from_c_gives_back` with that in place of its premise. Nothing instantiates either yet | proved, on those premises |
+| `lemmas/EndingThread.antt` | `thread_is_ended`: `_end_thread_here`, run from hosted's own instructions for it, comes back with SP and the frame as they were, if each routine that it calls does, `pthread_setspecific` answers 0, and the premises on memory, the key and the thread's record hold. `from_c_ends_a_thread`: `from_c_gives_back` with that in place of its premise. `EndedInstance.antt` shows that its premises hold together | proved, on those premises |
 | `lemmas/BegunFromC.antt` | `begin_gives_back`: the same of the second part of `pushed_spawn`, by which a new thread begins, if `_run_thread` comes back with SP and the frame as they were. `run_keeps`: it does where it may not write the frame and calls no C | proved, on those premises |
-| `lemmas/RunningThread.antt` | `thread_is_run`: `_run_thread`, run from hosted's own instructions for it, comes back with SP and the frame as they were, if each routine that it calls does and the closure leaves no call open. `from_c_runs_a_thread`: `begin_gives_back` with that in place of its premise. `spawns_a_thread_that_joins` uses `thread_is_run`, and `holds_together` meets its premises with stand-in words; nothing instantiates `from_c_runs_a_thread` | proved, on those premises |
+| `lemmas/RunningThread.antt` | `thread_is_run`: `_run_thread`, run from hosted's own instructions for it, comes back with SP and the frame as they were, if each routine that it calls does and the closure leaves no call open. `from_c_runs_a_thread`: `begin_gives_back` with that in place of its premise. `spawns_a_thread_that_joins` uses `thread_is_run`, and `JoinedInstance.antt` meets its premises with stand-in words. `RunningInstance.antt` shows that the premises of `from_c_runs_a_thread` hold together | proved, on those premises |
 | `lemmas/OnOurStack.antt` | The rules that both of these use: a routine that writes one stretch of its stack and calls others from there | proved, on premises about each call |
 | `lemmas/SpawnAsks.antt`, `SpawnFails.antt` | `spawns`: the words of `spawn` of a program that C may call, for the thread that calls it, from the routine's entry back to its caller | proved |
 | `lemmas/NewThread.antt` | `spawns_a_thread_that_runs`: that, and what the new thread does from where libSystem starts it to its end. `SpawnInstance.antt` shows that its premises hold together | proved |
@@ -90,6 +90,11 @@ libSystem. It stands where upstream has the model of Linux.
 | `lemmas/AskingC.antt` | `ending_calls_do`, `running_calls_do`: what `_end_thread_here` and `_run_thread` ask of those routines, from what C itself does (`CEnds`, `CRuns`). `ending_rests_on_c` and `running_frees` put `frees` in too (`FreesHere`) | proved, on premises about C and the closure |
 | `lemmas/UnmappedHere.antt` | `unmaps_here`: `UnmapPages`, run from its words on any thread, comes back with SP and our registers as they were, if C's `munmap` does what its caller needs. `has_unmap` finds the words in a linked program | proved, on that premise about C |
 | `lemmas/SizedHere.antt` | `sizes_here`: `_borrowed_size`, from hosted's own instructions, answers the length of a spare pair. `frees`: all that a thread asks of both routines to free its memory (`FreesDo`) | proved, on premises about `munmap` and memory |
+| `lemmas/EndedInstance.antt` | `holds_together`: the premises of `from_c_ends_a_thread` hold together, with two words that answer 0 for what C does (`CDoes`, `CUnmaps`), and a pair of spare stacks in memory (`HasSpares`). No image with all the words is built | proved |
+| `lemmas/RunningInstance.antt` | `holds_together`: the same for `from_c_runs_a_thread`, with six words for a closure that leaves a pair of spare stacks in the record | proved |
+| `lemmas/TiedCalls.antt` | `ends_tied`, `runs_tied`: in a linked program that has the items, the call of `from_c` goes to the code that hosted proved `EndsThread` of, and the call in the new thread's words to that of `RunsThread`. So it is for our callers of C, `UnmapPages` and `_borrowed_size`, and each `BL` to C comes back to a place that isn't protected | proved, on the premise that the program has the items |
+| `lemmas/ThreadsHere.antt` | `runs_here`, `ends_here`: one linked program that has the routines for threads (`HasThreadCode`) runs a new thread by `from_c_runs_a_thread` and ends a thread of C's by `from_c_ends_a_thread`, each from C's call to C's return | proved, on premises about C, the closure, memory and the items |
+| `lemmas/ThreadsListed.antt` | `has_thread_code`: what hosted's `runtime_beside_c` is proved to make of the runtime that `named_object` returns gives `HasThreadCode` | proved, if the linker keeps the eleven routines that a thread needs and the image is shorter than 2 GiB |
 | `lemmas/Checked.antt` | `panics_is_outside`: a program that writes a message before it aborts is outside the theorem if it has no routine for `write`, because the check refuses it | proved |
 
 The routine of `SpawnCode.antt` (177 words, with its stubs inside) is not what the compiler writes today: 128 words
@@ -352,9 +357,9 @@ leaves by `exit`, so it never returns to C.
   (`abi/ffi/hosted/specs/Entry.antt`), and `thread_is_ended` follows that whichever way it goes: C ended a thread of
   ours, a call is still open before the destructors or after them, or the record is freed, with a pair of spare stacks or without.
   Its own words write only the 64 bytes below the way back. `from_c_ends_a_thread` puts it in `from_c_gives_back`, and `finds_it`
-  takes `EndsThread` from `hosted`'s contract for a linked program. It gives it wherever that code is loaded, and no lemma ties
-  that place to the address of `_end_thread_here` that `from_c_ends_a_thread` uses. Nothing instantiates `thread_is_ended` or
-  `from_c_ends_a_thread` yet, so no accepted example shows that their premises can all hold.
+  takes `EndsThread` from `hosted`'s contract for a linked program. It gives it wherever that code is loaded, and `ends_tied`
+  (`TiedCalls.antt`) says that this is the address of `_end_thread_here` that `from_c_ends_a_thread` uses. `EndedInstance.antt` gives
+  an example in which all its premises hold.
 - **Its premises are about the routines that it calls**, each where it's called (`CallsDo`): `_c_pthread_setspecific`, twice, and
   `_call_drop_locals`, which call C on C's stack, `_borrowed_size`, and `UnmapPages`, up to three times. Each comes back to the word after its call, with SP and
   R12 as they were, and leaves `from_c`'s frame and the way back alone. `pthread_setspecific` answers 0. Where it doesn't, the code goes
@@ -434,10 +439,28 @@ leaves by `exit`, so it never returns to C.
   `SaysBorrowedSize` (`abi/ffi/hosted/specs/Entry.antt`), which `hosted` proves of its code. `ending_rests_on_c` and `running_frees` (`AskingC.antt`) put this into both routines of a thread.
 - **Premises about memory there** (`HasSpares`, `CFrees`): the settings still have the default size of a stack that a spare pair was made
   with, each of the pair is `borrowed_size` long, it has 1 MiB below it and lies below 2^47, and the end of ours says where C's starts. A
-  record on a stack has 0 as its size. That `adapters` makes a pair so isn't proved here.
-- **The wrong variants of these**: 6, all refused. 2 change the code, in `variants.py`: the size is taken from another register, or rounded
-  to 8 KiB. 2 change what the size is said to be. The other 2 let `munmap` write the way back, or C's spare stack start without 1 MiB below it,
-  and show only that these premises are used.
+  record on a stack has 0 as its size. The settings and the pair may be read by the thread as it is once the key has 0 (`Keeps`). Its
+  rights to its own stack wouldn't do: with those alone it may read neither. That `adapters` makes a pair so isn't proved here.
+- **The premises of both hold together** (`EndedInstance.antt`, `RunningInstance.antt`): two words that answer 0 and go back stand for every
+  function of C that is called. The switch, `UnmapPages`, `_borrowed_size` and both routines are their own code. In both the record names a pair of
+  spare stacks, so the size is asked for and each of the pair is unmapped. In `_run_thread` the closure's six words store the pair's address in the
+  record, and memory still has it there at the end. The settings, the pair and the record are apart from the thread's stack (`some_places` has numbers for
+  that). **Not shown**: that one image holds all these words, or that C's library does what the two words do.
+- **Where the calls go** (`TiedCalls.antt`): the linker puts an item where its symbol is, so `ends_tied` and `runs_tied` give all that the two
+  lemmas and `ending_rests_on_c` and `running_frees` ask of the program's words, for one `Site`. **Two premises stay**: that the program's items are these
+  (`HasRoutine`), and that the entry of each of hosted's
+  routines isn't protected (`may_enter`).
+- **One program with both** (`ThreadsHere.antt`): `runs_here` and `ends_here` are about the same program, image and addresses. What C does is asked
+  where the linker sends our calls (`CAtRun`, `CAtEnd`). **Not shown**: that one image meets the premises of both lemmas
+  together.
+- **The compiler writes these routines** (`ThreadsListed.antt`): `runtime_beside_c` in `abi/ffi/hosted/src/routines.rt` ensures that one of its
+  objects has nine that a thread needs, each by its name, that its own `_spawn` is in the place of the standalone runtime's, and that the runtime's
+  `UnmapPages` stays (`specs/Own.antt` there). `has_thread_code` turns that into the program's items. The standalone runtime is what
+  `named_object` ensures (`IsMacRuntime`). **Two premises stay**: the linker keeps these eleven (`KeepsUsed`), and the image is shorter than 2 GiB.
+  `with_hosted_macos_runtime` in `codegen/src/program.rt` calls both functions, but has no contract that says so.
+- **The wrong variants of these**: 11, all refused. 5 in `variants.py` change what `runtime_beside_c` defines, and hosted refuses them. 2 more there
+  change the code: the size is taken from another register, or rounded to 8 KiB. 2 change what the size is said to be. The other 2 let `munmap`
+  write the way back, or C's spare stack start without 1 MiB below it, and show only that these premises are used.
 - **Not said**: with the encoder that doesn't push, what runs between the frame's two parts in the start and in a new thread. For
   these only the frame itself is proved, and no theorem finds its words in a linked program.
 

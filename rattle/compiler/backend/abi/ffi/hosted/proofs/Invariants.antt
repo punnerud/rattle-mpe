@@ -22,7 +22,7 @@ pub from Rattle.hosted.crate.invariants.Image {𝓁} use
 pub from Rattle.hosted.crate.invariants.Program {𝓁} use
     program-copy, program-impl-Program-read, program-impl-Program-sections_in_rest
 pub from Rattle.hosted.crate.invariants.Routines {𝓁} use
-    routines-close_frame, routines-convert, routines-open_frame
+    routines-close_frame, routines-convert, routines-open_frame, routines-runtime_beside_c
 pub from Rattle.hosted.crate.invariants.Symbols {𝓁} use
     symbols-addresses, symbols-impl-SymbolTable-add, symbols-merge
 pub from Rattle.hosted.crate.invariants.Table {𝓁} use

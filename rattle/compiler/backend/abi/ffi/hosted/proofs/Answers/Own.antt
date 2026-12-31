@@ -1,0 +1,391 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What `runtime_beside_c` defines, from what each `push` adds, and where the standalone runtime's definitions go.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Own {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.assembler.specs.Assembler use Fragment
+from Rattle.base.specs.Item use item_id
+use Rattle.goal_lemmas.specs.Loops as loops
+from Rattle.hosted.crate.contracts {𝓁} use boundary-LIBC_BESIDE-value
+from Rattle.hosted.crate.invariants.Routines {𝓁} use IsAmong, IsKeptIn
+use Rattle.hosted.crate.needs {𝓁} as goal
+from Rattle.hosted.specs.Entry use RunsThread, libc_routine, routine
+from Rattle.hosted.specs.Own use AsksC, GoesTo, HasFirst, HasThreadRoutines, Lists, ListsCaller, PassesOn, SpawnsHere, Writes
+from Rattle.object.specs.Code use Code
+from Rattle.object.specs.Object use Definition, Object, symbol_of
+from Rattle.object.specs.Types.Contents use Contents
+from Rattle.object.types use Spawn, SystemCall, UnmapPages, contents-Contents as Kinds, symbol-Symbol as Symbol, symbol-Symbol as Symbols
+from Rattle.runtime.specs.Darwin use c_function, calling_pushed, from_c, of_hosted, pushed_spawn
+from Rattle.runtime.specs.Lemmas.Lists use AllBefore, any_back, any_front, one_more
+from Rattle.runtime.specs.Written use code_in
+from Rattle.runtime.types use DropLocals
+from RattleIntegers.Integer use pos, ℤ
+from RattleLemmas.Lists use flat_map
+from RattleLemmas.Proofs.Quantifiers use All-append, All-head
+from RattleLemmas.Quantifiers use All, Any
+from RattleLemmas.Text use codes
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev contents_of : Definition → Contents
+contents_of it = it.contents
+
+-- A `push` lists what it pushes.
+last_listed : (old : List Definition) {symbol : Symbol} {code : Code} (it : Definition)
+    → symbol_of it ≡ symbol → it.contents ≡ Kinds.Code code → Lists (old ++ [ it ]) symbol code
+last_listed old it named holds = any_back _ old [ it ] (0, it, omega, refl, (named, holds))
+
+still_writes : {old : List Definition} {symbol : Symbol} {fragment : Fragment} (more : List Definition)
+    → Writes old symbol fragment → Writes (old ++ more) symbol fragment
+still_writes more had = record { code = had.code; is_listed = any_front _ _ more had.is_listed; meets = had.meets }
+
+-- What `push` says, with the lists by their own names.
+pushed : {A : Type 0} {old new : List A} (P : List A → Type 0) {it : A}
+    → new ≡ old ++ [ it ] → P (old ++ [ it ]) → P new
+pushed P is_new had = subst P (sym is_new) had
+
+still_first : {reserve : ℤ} {old : List Definition} (more : List Definition)
+    → HasFirst reserve old → HasFirst reserve (old ++ more)
+still_first more had = record { sizes = still_writes more had.sizes; ends = still_writes more had.ends }
+
+still_routines : {main : Symbol} {old : List Definition} (more : List Definition)
+    → HasThreadRoutines main old → HasThreadRoutines main (old ++ more)
+still_routines more had = record {
+  first = (had.first.0, had.first.1, still_first more had.first.2);
+  runs = still_writes more had.runs;
+  from_c = any_front _ _ more had.from_c;
+  drops_them = any_front _ _ more had.drops_them;
+}
+
+still_asks : {main : Symbol} {old : List Definition} (more : List Definition) → AsksC main old → AsksC main (old ++ more)
+still_asks more had k default inside = any_front _ _ more (had k default inside)
+
+pub enter-definitions_beside_c-returns : goal.enter-definitions_beside_c-returns-goal
+enter-definitions_beside_c-returns known =
+    let made : HasFirst known.args.reserve (known.vec!new.result ∷ known.vec!define.result ∷ known.vec!define-2.result
+          ∷ known.vec!define-3.result ∷ known.vec!define-4.result ∷ known.vec!define-5.result ∷ []) = record {
+      sizes = record {
+        code = known.vec!borrowed_size.result;
+        is_listed = (4, known.vec!define-4.result, omega, refl,
+          (ap symbol_of known.vec!define-4.ensures.value ∙ known.vec!routine-4.ensures.value,
+            ap contents_of known.vec!define-4.ensures.value));
+        meets = known.vec!borrowed_size.ensures.value;
+      };
+      ends = record {
+        code = known.vec!end_thread.result;
+        is_listed = (5, known.vec!define-5.result, omega, refl,
+          (ap symbol_of known.vec!define-5.ensures.value ∙ known.vec!end_thread_here.ensures.value,
+            ap contents_of known.vec!define-5.ensures.value));
+        meets = known.vec!end_thread.ensures.value;
+      };
+    } in
+    subst (HasFirst known.args.reserve) (sym known.vec!from_array.ensures.value) made
+
+pub routines-runtime_beside_c-loop-name-init : goal.routines-runtime_beside_c-loop-name-init-goal
+routines-runtime_beside_c-loop-name-init known =
+    let main = known.args.main.symbol in
+    let parts = known.foreign_routines-routines.ensures in
+    let reserve = known.foreign_routines-routines.result.reserve in
+    let first-1 = pushed (HasFirst (pos reserve)) known.push.ensures.value
+      (still_first _ known.definitions_beside_c-own.ensures.value) in
+    let first-2 = pushed (HasFirst (pos reserve)) known.push-2.ensures.value (still_first _ first-1) in
+    let first-3 = pushed (HasFirst (pos reserve)) known.push-3.ensures.value (still_first _ first-2) in
+    let first-4 = pushed (HasFirst (pos reserve)) known.push-4.ensures.value (still_first _ first-3) in
+    let first-5 = pushed (HasFirst (pos reserve)) known.push-5.ensures.value (still_first _ first-4) in
+    let first-6 = pushed (HasFirst (pos reserve)) known.push-6.ensures.value (still_first _ first-5) in
+    let first-7 = pushed (HasFirst (pos reserve)) known.push-7.ensures.value (still_first _ first-6) in
+    let Runs : List Definition → Type 0 = λ own. Writes own (routine (codes "_run_thread")) RunsThread in
+    let runs-2 : Runs known.borrow-push-2.new = pushed Runs known.push-2.ensures.value record {
+      code = known.run_thread.result;
+      is_listed = last_listed known.borrow-push.new known.define-2.result
+        (ap symbol_of known.define-2.ensures.value ∙ known.routine.ensures.value)
+        (ap contents_of known.define-2.ensures.value);
+      meets = known.run_thread.ensures.value;
+    } in
+    let runs-3 = pushed Runs known.push-3.ensures.value (still_writes _ runs-2) in
+    let runs-4 = pushed Runs known.push-4.ensures.value (still_writes _ runs-3) in
+    let runs-5 = pushed Runs known.push-5.ensures.value (still_writes _ runs-4) in
+    let runs-6 = pushed Runs known.push-6.ensures.value (still_writes _ runs-5) in
+    let runs-7 = pushed Runs known.push-7.ensures.value (still_writes _ runs-6) in
+    let FromC : List Definition → Type 0 = λ own.
+      Lists own (routine (codes "_end_thread")) (code_in (from_c (of_hosted (codes "_end_thread_here"))) main) in
+    let from_c-6 : FromC known.borrow-push-6.new = pushed FromC known.push-6.ensures.value
+      (last_listed known.borrow-push-5.new known.define-6.result
+        (ap symbol_of known.define-6.ensures.value ∙ known.routine-2.ensures.value)
+        (ap contents_of known.define-6.ensures.value
+          ∙ ap Kinds.Code (known.clone-4.ensures.value ∙ parts.ends_thread
+            ∙ ap (code_in (from_c (of_hosted (codes "_end_thread_here")))) known.symbol.ensures.value))) in
+    let from_c-7 = pushed FromC known.push-7.ensures.value (any_front _ _ _ from_c-6) in
+    let Drops : List Definition → Type 0 = λ own.
+      Lists own (routine (codes "_call_drop_locals")) (code_in (calling_pushed DropLocals) main) in
+    let drops-7 : Drops known.borrow-push-7.new = pushed Drops known.push-7.ensures.value
+      (last_listed known.borrow-push-6.new known.define-7.result
+        (ap symbol_of known.define-7.ensures.value ∙ known.routine-3.ensures.value)
+        (ap contents_of known.define-7.ensures.value
+          ∙ ap Kinds.Code (known.clone-5.ensures.value ∙ parts.drops
+            ∙ ap (code_in (calling_pushed DropLocals)) known.symbol.ensures.value))) in
+    (record {
+      first = (reserve, omega only (parts.value, known.requires), first-7);
+      runs = runs-7;
+      from_c = from_c-7;
+      drops_them = drops-7;
+    }, record { index = 0; fits = omega; rest_is = refl; holds = λ _ _ never. absurd (omega only never) })
+
+pub routines-runtime_beside_c-loop-name-preserved : goal.routines-runtime_beside_c-loop-name-preserved-goal
+routines-runtime_beside_c-loop-name-preserved known =
+    let (had, name-loop) = known.loop-name.invariant in
+    let main = known.args.main.symbol in
+    let name-steps : known.loop-name.name-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let name-inside = loops.counted_inside name-loop refl name-steps in
+    let name-item = loops.counted_item name-loop refl name-steps known.in-Some.field-0 in
+    let old = known.loop-name.own in
+    let last = known.define-8.result in
+    let listed : ListsCaller main (old ++ [ last ]) known.in-Some.field-0.now =
+      last_listed old last
+        (ap symbol_of known.define-8.ensures.value ∙ known.libc_routine.ensures.value)
+        (ap contents_of known.define-8.ensures.value
+          ∙ ap Kinds.Code (known.calling_c.ensures.value
+            ∙ ap (code_in (calling_pushed (c_function known.in-Some.field-0.now))) known.symbol-3.ensures.value)) in
+    pushed (λ own. HasThreadRoutines main own × loops.Counted known.into_iter.result known.borrow-next.new
+        λ name-index. AllBefore (λ name. ListsCaller main own name.now) known.into_iter.result name-index)
+      known.push-8.ensures.value
+      (still_routines [ last ] had,
+        loops.counted_step name-loop name-steps
+          (one_more (λ name. ListsCaller main (old ++ [ last ]) name.now) known.into_iter.result name-loop.index
+            known.in-Some.field-0 name-inside
+            (λ k default inside. any_front _ old [ last ] (name-loop.holds k default inside))
+            (subst (λ name. ListsCaller main (old ++ [ last ]) name.now) name-item listed)))
+
+-- The four that a thread asks are among the names of `LIBC_BESIDE`.
+asks_all : {main : Symbol} {own : List Definition} {count : ℕ}
+    → AllBefore (λ name. ListsCaller main own name.now) boundary-LIBC_BESIDE-value count
+    → 9 ≤ count
+    → AsksC main own
+asks_all holds every zero _ _ = holds 3 (record { now = [] }) (omega only every)
+asks_all holds every (suc zero) _ _ = holds 4 (record { now = [] }) (omega only every)
+asks_all holds every (suc (suc zero)) _ _ = holds 7 (record { now = [] }) (omega only every)
+asks_all holds every (suc (suc (suc zero))) _ _ = holds 8 (record { now = [] }) (omega only every)
+asks_all _ _ (suc (suc (suc (suc _)))) _ never = absurd (omega only never)
+
+-- ## What the standalone runtime has
+
+goes_on : {Spawned Spawned' : Type 0} (Kept Kept' : Definition → Type 0)
+    → (Spawned → Spawned')
+    → ((it : Definition) → Kept it → Kept' it)
+    → (it : Definition)
+    → GoesTo Spawned Kept it
+    → GoesTo Spawned' Kept' it
+goes_on _ _ spawned kept it had = (λ is. spawned (had.0 is), λ is. kept it (had.1 is))
+
+still_kept : {old : List Object} (more : List Object) (it : Definition) → IsKeptIn old it → IsKeptIn (old ++ more) it
+still_kept more _ had = any_front _ _ more had
+
+still_spawns : {main : Symbol} {old : List Definition} (more : List Definition) → SpawnsHere main old → SpawnsHere main (old ++ more)
+still_spawns more had = (had.0, had.1, any_front _ _ more had.2)
+
+still_among : {old : List Definition} (more : List Definition) (it : Definition) → IsAmong old it → IsAmong (old ++ more) it
+still_among more _ had = any_front _ _ more had
+
+all_joined : (P : Definition → Type 0) (batches : List (List Definition))
+    → All (λ batch. All P batch) batches → All P (flat_map (λ batch. batch) batches)
+all_joined _ [] _ = λ _ _ never. absurd (omega only never)
+all_joined P (first ∷ rest) each =
+    All-append P first (flat_map (λ batch. batch) rest) (All-head (λ batch. All P batch) first rest each)
+      (all_joined P rest (λ k default inside. each (suc k) default (omega only inside)))
+
+all_of_before : {A : Type 0} (P : A → Type 0) (items : List A) {count : ℕ} → length items ≤ count → AllBefore P items count → All P items
+all_of_before _ _ every before k default inside = before k default (omega only (every, inside))
+
+pub routines-runtime_beside_c-loop-object-init : goal.routines-runtime_beside_c-loop-object-init-goal
+routines-runtime_beside_c-loop-object-init known =
+    let (had, name-loop) = known.loop-name.invariant in
+    let name-steps : known.loop-name.name-iterator ≡ [] = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let every : 9 ≤ name-loop.index = loops.counted_ended name-loop known.into_iter.ensures.value name-steps in
+    let holds : AllBefore (λ name. ListsCaller known.args.main.symbol known.loop-name.own name.now)
+        boundary-LIBC_BESIDE-value name-loop.index =
+      subst (λ names. AllBefore (λ name. ListsCaller known.args.main.symbol known.loop-name.own name.now) names name-loop.index)
+        known.into_iter.ensures.value name-loop.holds in
+    (had, asks_all {main = known.args.main.symbol} {own = known.loop-name.own} holds every,
+      record { index = 0; fits = omega; rest_is = refl; holds = λ _ _ never. absurd (omega only never) })
+
+pub routines-runtime_beside_c-loop-batch-init : goal.routines-runtime_beside_c-loop-batch-init-goal
+routines-runtime_beside_c-loop-batch-init known =
+    let (had, asks, _) = known.loop-object.invariant in
+    (had, asks, λ it. it, record { index = 0; fits = omega; rest_is = refl; holds = λ _ _ never. absurd (omega only never) })
+
+pub routines-runtime_beside_c-loop-definition-init : goal.routines-runtime_beside_c-loop-definition-init-goal
+routines-runtime_beside_c-loop-definition-init known =
+    let (had, asks, _, _) = known.loop-batch.invariant in
+    (had, asks, λ it. it, λ _ it. it,
+      record { index = 0; fits = omega; rest_is = refl; holds = λ _ _ never. absurd (omega only never) })
+
+pub routines-runtime_beside_c-loop-definition-preserved :
+    goal.routines-runtime_beside_c-loop-definition-preserved-goal
+routines-runtime_beside_c-loop-definition-preserved known =
+    let (had, asks, spawned, kept, definition-loop) = known.loop-definition.invariant in
+    let main = known.args.main.symbol in
+    let old_own = known.loop-definition.own in
+    let old_kept = known.loop-definition.kept in
+    let it : Definition = known.in-Some-next-3.field-0.now in
+    let definition-steps : known.loop-definition.definition-iterator ≡ it ∷ known.borrow-next-4.new =
+      rw known.in-Some-next-3.is at known.next-4.ensures.value.lower in
+    let source = known.into_iter-4.result in
+    let inside = loops.counted_inside definition-loop refl definition-steps in
+    let item = loops.counted_item definition-loop refl definition-steps it in
+    let Goal : (own kept : List Definition) → Type 0 = λ own kept.
+      HasThreadRoutines main own × AsksC main own × (SpawnsHere main known.loop-batch.own → SpawnsHere main own)
+      × ((it : Definition) → IsAmong known.loop-batch.kept it → IsAmong kept it)
+      × loops.Counted source known.borrow-next-4.new λ index. AllBefore (GoesTo (SpawnsHere main own) (IsAmong kept)) source index in
+    let steps : (own kept : List Definition)
+        → (SpawnsHere main old_own → SpawnsHere main own)
+        → ((it : Definition) → IsAmong old_kept it → IsAmong kept it)
+        → GoesTo (SpawnsHere main own) (IsAmong kept) it
+        → loops.Counted source known.borrow-next-4.new λ index. AllBefore (GoesTo (SpawnsHere main own) (IsAmong kept)) source index =
+      λ own kept spawns keeps goes.
+        let Goes : Definition → Type 0 = GoesTo (SpawnsHere main own) (IsAmong kept) in
+        loops.counted_step definition-loop definition-steps
+          (one_more Goes source definition-loop.index it inside
+            (λ k default early. goes_on (IsAmong old_kept) (IsAmong kept) spawns keeps _ (definition-loop.holds k default early))
+            (subst Goes item goes)) in
+    let kept_name : known.clone-declaration.result.symbol ≡ symbol_of it =
+      ap (λ declaration. declaration.symbol) (known.clone-declaration.ensures.value ∙ known.declaration.ensures.value) in
+    let same : (own kept : List Definition) → known.if-eq.own ≡ own → known.if-eq.kept ≡ kept → Goal own kept
+        → Goal known.if-eq.own known.if-eq.kept =
+      λ own kept is_own is_kept goal. subst (λ own. Goal own known.if-eq.kept) (sym is_own) (subst (Goal own) (sym is_kept) goal) in
+    elim known.if-eq.branch [
+      | inl w ↦
+        let is_spawn : symbol_of it ≡ Symbols.Runtime Spawn =
+          grind (w.if-eq.is, known.eq.ensures.value, known.symbol-symbol.ensures.value) in
+        let last = w.define-then-eq.result in
+        let own = old_own ++ [ last ] in
+        let spawns : SpawnsHere main own =
+          (_, _, last_listed old_own last
+            (ap symbol_of w.define-then-eq.ensures.value ∙ kept_name ∙ is_spawn)
+            (ap contents_of w.define-then-eq.ensures.value
+              ∙ ap Kinds.Code (w.clone-then-eq.ensures.value ∙ known.foreign_routines-routines.ensures.spawns
+                ∙ ap (code_in (pushed_spawn _ _ (of_hosted (codes "_run_thread")))) known.symbol.ensures.value))) in
+        same own old_kept (w.own-is ∙ w.push-then-eq.ensures.value) w.kept-is
+          (still_routines [ last ] had, still_asks {main = main} [ last ] asks, λ _. spawns, kept,
+            steps own old_kept (λ _. spawns) (λ _ was. was)
+              (λ _. spawns, λ unmaps. absurd (cc only (is_spawn, unmaps))))
+      | inr w ↦ elim w.if-eq-else-eq.branch [
+          | inl v ↦
+            let is_exit : symbol_of it ≡ Symbols.Runtime (SystemCall (item_id [ codes "exit_group" ])) =
+              grind (v.if-eq-else-eq.is, w.eq-else-eq.ensures.value, known.symbol-symbol.ensures.value, w.system_call.ensures.value) in
+            let last = v.define-then-eq-2.result in
+            same (old_own ++ [ last ]) old_kept (w.own-is ∙ v.own-is ∙ v.push-then-eq-2.ensures.value) (w.kept-is ∙ v.kept-is)
+              (still_routines [ last ] had, still_asks {main = main} [ last ] asks, λ was. still_spawns [ last ] (spawned was), kept,
+                steps (old_own ++ [ last ]) old_kept (still_spawns [ last ]) (λ _ was. was)
+                  (λ is. absurd (cc only (is, is_exit)),
+                    λ is. absurd (cc only (is, is_exit))))
+          | inr v ↦
+            let last = v.clone-else-eq.result in
+            let isnt_spawn : symbol_of it ≡ Symbols.Runtime Spawn → ⊥ = λ is.
+              grind (is, w.if-eq.is, known.eq.ensures.value, known.symbol-symbol.ensures.value) in
+            same old_own (old_kept ++ [ last ]) (w.own-is ∙ v.own-is) (w.kept-is ∙ v.kept-is ∙ v.push-else-eq.ensures.value)
+              (had, asks, spawned, λ it was. still_among [ last ] it (kept it was),
+                steps old_own (old_kept ++ [ last ]) (λ was. was) (still_among [ last ])
+                  (λ is. absurd (isnt_spawn is),
+                    λ _. any_back _ old_kept [ last ] (0, last, omega, refl, v.clone-else-eq.ensures.value)))
+        ]
+    ]
+
+pub routines-runtime_beside_c-loop-batch-preserved : goal.routines-runtime_beside_c-loop-batch-preserved-goal
+routines-runtime_beside_c-loop-batch-preserved known =
+    let (_, _, spawned, batch-loop) = known.loop-batch.invariant in
+    let (had, asks, more_spawned, more_kept, definition-loop) = known.loop-definition.invariant in
+    let main = known.args.main.symbol in
+    let own = known.loop-definition.own in
+    let kept = known.loop-definition.kept in
+    let batch = known.in-Some-next-2.field-0.now in
+    let batch-steps : known.loop-batch.batch-iterator ≡ batch ∷ known.borrow-next-3.new =
+      rw known.in-Some-next-2.is at known.next-3.ensures.value.lower in
+    let inside = loops.counted_inside batch-loop refl batch-steps in
+    let item = loops.counted_item batch-loop refl batch-steps batch in
+    let definition-steps : known.loop-definition.definition-iterator ≡ [] =
+      (rw known.in-None-next.is at known.next-4.ensures.value.lower).0 in
+    let every = loops.counted_ended definition-loop refl definition-steps in
+    let Goes : Definition → Type 0 = GoesTo (SpawnsHere main own) (IsAmong kept) in
+    let whole : All Goes batch =
+      subst (All Goes) (known.into_iter-4.ensures.value ∙ known.definitions.ensures.value)
+        (all_of_before Goes known.into_iter-4.result every definition-loop.holds) in
+    (had, asks, λ was. more_spawned (spawned was),
+      loops.counted_step batch-loop batch-steps
+        (one_more (All Goes) known.into_iter-3.result batch-loop.index batch inside
+          (λ k default early i other within.
+            goes_on (IsAmong known.loop-batch.kept) (IsAmong kept) more_spawned more_kept _
+              (batch-loop.holds k default early i other within))
+          (subst (All Goes) item whole)))
+
+pub routines-runtime_beside_c-loop-object-preserved : goal.routines-runtime_beside_c-loop-object-preserved-goal
+routines-runtime_beside_c-loop-object-preserved known =
+    let (_, _, object-loop) = known.loop-object.invariant in
+    let (had, asks, spawned, batch-loop) = known.loop-batch.invariant in
+    let main = known.args.main.symbol in
+    let own = known.loop-batch.own in
+    let kept = known.loop-batch.kept in
+    let object = known.in-Some-next.field-0.now in
+    let made = known.new.result in
+    let objects = known.loop-object.objects ++ [ made ] in
+    let object-steps : known.loop-object.object-iterator ≡ object ∷ known.borrow-next-2.new =
+      rw known.in-Some-next.is at known.next-2.ensures.value.lower in
+    let inside = loops.counted_inside object-loop refl object-steps in
+    let item = loops.counted_item object-loop refl object-steps object in
+    let batch-steps : known.loop-batch.batch-iterator ≡ [] =
+      (rw known.in-None-next-2.is at known.next-3.ensures.value.lower).0 in
+    let every = loops.counted_ended batch-loop refl batch-steps in
+    let Among : Definition → Type 0 = GoesTo (SpawnsHere main own) (IsAmong kept) in
+    let Goes : List Object → Object → Type 0 = λ objects object.
+      All (GoesTo (SpawnsHere main own) (IsKeptIn objects)) object.definitions in
+    let all_batches : All Among object.definitions =
+      subst (All Among) (ap (flat_map (λ batch. batch)) (known.into_iter-3.ensures.value) ∙ known.batches.ensures.value)
+        (all_joined Among known.into_iter-3.result
+          (all_of_before (All Among) known.into_iter-3.result every batch-loop.holds)) in
+    let is_in_made : (it : Definition) → IsAmong kept it → IsKeptIn objects it = λ it was.
+      any_back _ known.loop-object.objects [ made ]
+        (0, made, omega, refl, subst (λ object. IsAmong object.definitions it) (sym known.new.ensures.value) was) in
+    (had, asks,
+      loops.counted_step object-loop object-steps
+        (subst (λ objects. AllBefore (Goes objects) known.into_iter-2.result (object-loop.index + 1)) (sym known.push-9.ensures.value)
+          (one_more (Goes objects) known.into_iter-2.result object-loop.index object inside
+            (λ k default early i other within.
+              goes_on (IsKeptIn known.loop-object.objects) (IsKeptIn objects) spawned (still_kept [ made ]) _
+                (object-loop.holds k default early i other within))
+            (subst (Goes objects) item λ i other within. goes_on (IsAmong kept) (IsKeptIn objects) (λ was. was) is_in_made _
+              (all_batches i other within)))))
+
+pub routines-runtime_beside_c-returns : goal.routines-runtime_beside_c-returns-goal
+routines-runtime_beside_c-returns known =
+    let (had, asks, _) = known.loop-object.invariant in
+    let main = known.args.main.symbol in
+    let P : Object → Type 0 = λ object. HasThreadRoutines main object.definitions × AsksC main object.definitions in
+    let made : P known.new-2.result = subst P (sym known.new-2.ensures.value) (had, asks) in
+    pushed (Any P) known.push-12.ensures.value
+      (any_back P known.loop-object.objects [ known.new-2.result ] (0, known.new-2.result, omega, refl, made))
+
+pub routines-runtime_beside_c-returns-clause-passes_on : goal.routines-runtime_beside_c-returns-clause-passes_on-goal
+routines-runtime_beside_c-returns-clause-passes_on known =
+    let (_, _, object-loop) = known.loop-object.invariant in
+    let main = known.args.main.symbol in
+    let last = known.new-2.result in
+    let object-steps : known.loop-object.object-iterator ≡ [] =
+      (rw known.in-None-next-3.is at known.next-2.ensures.value.lower).0 in
+    let every = loops.counted_ended object-loop refl object-steps in
+    let Goes : Object → Type 0 = λ object.
+      All (GoesTo (SpawnsHere main known.loop-object.own) (IsKeptIn known.loop-object.objects)) object.definitions in
+    let whole : All Goes known.args.standalone.now =
+      subst (All Goes) (known.into_iter-2.ensures.value)
+        (all_of_before Goes known.into_iter-2.result every object-loop.holds) in
+    pushed (PassesOn main known.args.standalone.now) known.push-12.ensures.value
+      λ k default inside i other within.
+        goes_on (IsKeptIn known.loop-object.objects) (IsKeptIn (known.loop-object.objects ++ [ last ]))
+          (λ was. any_back _ known.loop-object.objects [ last ]
+            (0, last, omega, refl, subst (λ object. SpawnsHere main object.definitions) (sym known.new-2.ensures.value) was))
+          (still_kept [ last ])
+          _
+          (whole k default inside i other within)

@@ -1,0 +1,328 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- **One program with both.** A linked program has the routines that hosted and the runtime write for threads (`HasThreadCode`). Then a
+-- thread of it runs from C's call to C's return (`runs_here`), and a thread of C that has called us is ended from C's call to C's
+-- return (`ends_here`), with C's registers as they were. Both are about the same image and the same addresses.
+--
+-- The premises are what C does where the linker sends our calls, what the closure does, memory, the key and the thread's record. Of the
+-- program's own words only one thing is asked besides: that the entry of none of hosted's routines is a protected place (`may_enter`).
+--
+-- The items come from what hosted and the runtime are proved to make (`ThreadsListed`). **Not shown**: that one image meets the premises of both.
+
+from Arm64.State use Registers
+from Prim.Native.Nat use bit_and, ℕ, ◌+◌, ◌%◌, ◌-◌, ◌/◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_darwin.specs.Chip use Quiet
+use Rattle.arm64_darwin.specs.Lemmas.AskingC
+from Rattle.arm64_darwin.specs.Lemmas.AskingC use
+    Answers, Any, Asks, ClearsKey, IsCaller, IsZero, NoneOpen, SetsKey, ending_rests_on_c, running_calls_do, running_frees
+use Rattle.arm64_darwin.specs.Lemmas.BegunFromC
+from Rattle.arm64_darwin.specs.Lemmas.BegunFromC use begins_at, less, rounded
+from Rattle.arm64_darwin.specs.Lemmas.CalledFromC use Way
+from Rattle.arm64_darwin.specs.Lemmas.EndedFromC use from_c_code
+use Rattle.arm64_darwin.specs.Lemmas.EndingThread
+from Rattle.arm64_darwin.specs.Lemmas.EndingThread use from_c_ends_a_thread
+from Rattle.arm64_darwin.specs.Lemmas.Framed use IsGivenBack, IsUntouched, when_open
+use Rattle.arm64_darwin.specs.Lemmas.OnOurStack
+from Rattle.arm64_darwin.specs.Lemmas.OnOurStack use ComesTo, Frame, Keeps, Known, Stage, Thread, begun, dropped, forgotten, freed, marked
+from Rattle.arm64_darwin.specs.Lemmas.Routed use HasRoutine
+use Rattle.arm64_darwin.specs.Lemmas.RunningThread
+from Rattle.arm64_darwin.specs.Lemmas.RunningThread use from_c_runs_a_thread
+from Rattle.arm64_darwin.specs.Lemmas.SizedHere use HasSpares
+from Rattle.arm64_darwin.specs.Lemmas.Stepping use Flags, at
+from Rattle.arm64_darwin.specs.Lemmas.SwitchedToC use CDoes, switch_code
+use Rattle.arm64_darwin.specs.Lemmas.TiedCalls
+from Rattle.arm64_darwin.specs.Lemmas.TiedCalls use
+    Asked, EndsTied, HasFreeing, HasWritten, RunsTied, Switches, end_here, ends_site, ends_tied, run_here, runs_site, runs_tied, says_size
+from Rattle.arm64_darwin.specs.Lemmas.UnmappedHere use CFrees, unmap_code
+from Rattle.arm64_darwin.specs.Lemmas.Within use WritesApart
+from Rattle.arm64_darwin.specs.Turning use turning_chip
+from Rattle.assembler.specs.Follows use AllPass, HasCode, Lands, OwnLands
+from Rattle.assembler.specs.Machine use load
+from Rattle.assembler.types use R10, R14, R15, Rdi
+from Rattle.base.specs.Text use Text
+from Rattle.hosted.specs.Entry use EndsThread, RunsThread, SaysBorrowedSize, drops, libc_routine, routine
+from Rattle.object.specs.Code use Code
+from Rattle.object.types use FirstLocal, LocalsAlign, Marker, Spawn, UnmapPages, symbol-Marker as Markers, symbol-Symbol as Symbol
+from Rattle.runtime.specs.Written use named_by
+from Rattle.runtime.types use macos_arm64-words-Target as Target
+from Rattle.runtime_theory.specs.Lemmas.Memory.Items use Mapped, items, linked_of
+from Rattle.runtime_theory.specs.Lemmas.Runs use Site
+from RattleFunction.Processor use Cpu, Image
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use range
+from RattleLemmas.Text use codes
+from std.Bool use Bool, true
+from std.Path use ◌≡◌
+
+-- What the program has: the items that `runtime_beside_c` and the runtime write.
+pub record HasThreadCode (mapped : Mapped) : Type 0 where
+  pub reserve : ℕ
+  -- C's functions, as our routines name them.
+  pub munmap : Symbol
+  pub drop_locals : Symbol
+  pub asked : Asked
+  -- The spawner's routine, whose second part begins a thread.
+  pub kept : ℕ
+  pub c_bytes : ℕ
+  pub run : Target
+  pub main : Symbol
+  pub is_run : named_by main run ≡ run_here
+  pub is_small : (linked_of mapped).end < (linked_of mapped).start + 2 ^ 31
+  pub spawns : HasRoutine (items mapped) (Symbol.Runtime Spawn) (BegunFromC.spawn_code kept c_bytes run main)
+  pub from_c : HasRoutine (items mapped) (routine (codes "_end_thread")) (from_c_code end_here)
+  -- Hosted's own.
+  pub ends : HasWritten mapped end_here EndsThread
+  pub runs : HasWritten mapped run_here RunsThread
+  pub sizes : HasWritten mapped says_size (SaysBorrowedSize (pos reserve))
+  -- The callers of C.
+  pub unmaps : HasRoutine (items mapped) (Symbol.Runtime UnmapPages) (unmap_code munmap)
+  pub drops_them : HasRoutine (items mapped) drops (switch_code drop_locals)
+  pub sets : HasRoutine (items mapped) (libc_routine (codes "pthread_setspecific")) (switch_code asked.sets)
+  pub says_self : HasRoutine (items mapped) (libc_routine (codes "pthread_self")) (switch_code asked.self)
+  pub says_high : HasRoutine (items mapped) (libc_routine (codes "pthread_get_stackaddr_np")) (switch_code asked.high)
+  pub says_size_ : HasRoutine (items mapped) (libc_routine (codes "pthread_get_stacksize_np")) (switch_code asked.size)
+
+mod _ (mapped : Mapped) (has : HasThreadCode mapped) (image : Image) (has_code : HasCode image (linked_of mapped))
+    (own : OwnLands image (linked_of mapped))
+    -- No entry of a routine that hosted adds is a protected place.
+    (may_enter : (name : Text) (code : Code) → HasRoutine (items mapped) (routine name) code
+      → Lands image ((linked_of mapped).address (routine name))) where
+  ended : EndsTied mapped image has_code own has.reserve has.munmap has.unmaps has.sizes has.ends has.asked.sets has.drop_locals
+  ended = ends_tied mapped image has_code own has.reserve has.munmap has.unmaps has.sizes has.ends has.asked.sets has.drop_locals
+      has.from_c has.sets has.drops_them
+
+  ran : RunsTied mapped image has_code own has.reserve has.munmap has.unmaps has.sizes has.runs has.asked
+  ran = runs_tied mapped image has_code own has.reserve has.munmap has.unmaps has.sizes has.runs has.asked has.run has.kept has.c_bytes
+      has.main has.is_run has.is_small has.spawns has.says_self has.says_high has.says_size_ has.sets
+
+  mod _ {quiet : Quiet} (may_move : (from to : ℕ) → Bool) (apart : WritesApart quiet) (way : Way (turning_chip may_move quiet) image)
+      (flags : Flags) (x q ram : ℕ → ℕ) (Knows : Stage → (ram : ℕ → ℕ) → Type 0) (top : ℕ) where
+    abbrev address : Symbol → ℕ
+    address = (linked_of mapped).address
+
+    -- ## The end
+
+    abbrev pub ends_at : Site
+    ends_at = ends_site mapped image has_code own has.reserve has.munmap has.unmaps has.sizes has.ends
+
+    -- `_end_thread`, which C calls with the thread's record.
+    abbrev pub ends_base : ℕ
+    ends_base = address (routine (codes "_end_thread"))
+
+    abbrev pub record_at : ℕ
+    record_at = x 0 % 2 ^ 64
+
+    abbrev ends : Thread quiet
+    ends = EndingThread.thread may_move apart ends_at way ends_base top
+
+    abbrev its_frame : Frame
+    its_frame = EndingThread.frame may_move apart ends_at way ends_base top
+
+    abbrev its_known : Known
+    its_known = EndingThread.known may_move apart ends_at way ends_base top record_at Knows
+
+    -- What C does, where the linker sends our calls, and what is known of the memory that is freed.
+    pub record CAtEnd : Type 0 where
+      pub sets : CDoes ends its_frame (address has.asked.sets) (Asks ends its_frame its_known begun (SetsKey record_at))
+          (Answers ends its_frame its_known marked IsZero)
+      pub clears : CDoes ends its_frame (address has.asked.sets) (Asks ends its_frame its_known dropped ClearsKey)
+          (Answers ends its_frame its_known forgotten IsZero)
+      pub drops_locals : CDoes ends its_frame (address has.drop_locals) (Asks ends its_frame its_known marked NoneOpen)
+          (Answers ends its_frame its_known dropped Any)
+      pub stack : ℕ
+      pub has_spares : HasSpares ends its_frame its_known has.reserve stack
+      pub frees : CFrees ends its_frame its_known (address has.munmap)
+
+    -- What `_end_thread_here` calls does what is asked of it, as C does.
+    pub ending_does : EndingThread.IsPlaced may_move apart ends_at way ends_base top
+        → EndingThread.IsOff may_move apart ends_at way ends_base top record_at 48
+        → EndingThread.SparesStack may_move apart ends_at way ends_base top record_at Knows
+        → CAtEnd
+        → EndingThread.CallsDo may_move apart ends_at way ends_base top record_at Knows
+    ending_does placed record_off spares c =
+        ending_rests_on_c may_move apart ends_at way ends_base top record_at Knows placed record_off spares
+          (record {
+            calls_setter = record {
+              to = address has.asked.sets;
+              words = ended.sets.words;
+              may_enter = may_enter _ _ has.sets;
+              may_come_back = ended.sets.may_come_back;
+            };
+            calls_drops = record {
+              to = address has.drop_locals;
+              words = ended.drops_them.words;
+              may_enter = may_enter _ _ has.drops_them;
+              may_come_back = ended.drops_them.may_come_back;
+            };
+            sets = c.sets;
+            clears = c.clears;
+            drops_locals = c.drops_locals;
+          })
+          (record {
+            reserve = has.reserve;
+            stack = c.stack;
+            to = address has.munmap;
+            end = ended.frees.size_end;
+            unmaps = ended.frees.unmaps;
+            may_unmap = ended.frees.may_unmap;
+            may_come_back = ended.frees.may_come_back;
+            says_size = ended.frees.says;
+            may_ask = may_enter _ _ has.sizes.is_listed;
+            has_spares = c.has_spares;
+            does = c.frees;
+          })
+
+    -- C calls `_end_thread` with a thread's record, and gets its registers and its stack back.
+    pub ends_here : EndingThread.IsPlaced may_move apart ends_at way ends_base top
+        → EndingThread.SparesStack may_move apart ends_at way ends_base top record_at Knows
+        → Lands image (x 30 % 2 ^ 64)
+        → (may_move (top + 224) top ≡ true) × (may_move top (top - 4080) ≡ true)
+          × (may_move (top - 4080) top ≡ true) × (may_move top (top + 224) ≡ true)
+        → (stands : EndingThread.Stands may_move apart ends_at way ends_base top (at flags (ends_base + 0) (top + 224) x q ram))
+        → Knows begun ram
+        → (bit_and record_at 1 ≡ 0
+          → AllPass stands.readable (range record_at 48)
+            × EndingThread.IsOff may_move apart ends_at way ends_base top record_at 48
+            × CAtEnd)
+        → way.Goes (λ last.
+            (before : Cpu Registers)
+            × IsUntouched quiet.has_room may_move quiet way top
+              (EndingThread.IsLeft may_move apart ends_at way ends_base top record_at Knows) (ends_base + 84) (when_open top x q ram) before
+            × IsGivenBack top x q before last)
+          (at flags (ends_base + 0) (top + 224) x q ram)
+    ends_here placed spares from_there may stands knows is_ours =
+        from_c_ends_a_thread may_move apart ends_at way ends_base top flags x q ram Knows ended.words ended.code placed spares
+          (from_there, ended.comes_back) may stands knows
+          λ unmarked.
+            let ours = is_ours unmarked in
+            record { reads_record = ours.0; record_off = ours.1; does = ending_does placed ours.1 spares ours.2 }
+
+    -- ## The run
+
+    abbrev pub runs_at : Site
+    runs_at = runs_site mapped image has_code own has.reserve has.munmap has.unmaps has.sizes has.runs
+
+    -- The second part of `_spawn`, which libSystem calls in a new thread.
+    abbrev pub runs_base : ℕ
+    runs_base = address (Symbol.Runtime Spawn) + begins_at
+
+    mod _ (region : ℕ) where
+      abbrev pub limit : ℕ
+      limit = x 1 % 2 ^ 64
+
+      abbrev pub entry : ℕ
+      entry = x 2 % 2 ^ 64
+
+      abbrev pub argument : ℕ
+      argument = x 3 % 2 ^ 64
+
+      abbrev pub locals : ℕ
+      locals = less (rounded (x 0 % 2 ^ 64) (less (address (Marker LocalsAlign)) (address (Marker Markers.LoadAddress))))
+          (address (Marker FirstLocal))
+
+      abbrev runs : Thread quiet
+      runs = RunningThread.thread may_move apart runs_at way runs_base top region argument entry locals limit
+
+      abbrev early : Frame
+      early = RunningThread.early may_move apart runs_at way runs_base top region argument entry locals limit
+
+      abbrev late : Frame
+      late = RunningThread.late may_move apart runs_at way runs_base top region argument entry locals limit
+
+      abbrev ending : Frame
+      ending = RunningThread.ending may_move apart runs_at way runs_base top region argument entry locals limit
+
+      abbrev runs_known : Known
+      runs_known = RunningThread.known may_move apart runs_at way runs_base top region argument entry locals limit Knows
+
+      -- What C does, and the closure.
+      pub record CAtRun : Type 0 where
+        pub self : ℕ
+        pub c_high : ℕ
+        pub c_size : ℕ
+        pub are_words : (c_size ≤ c_high) × (c_high < 2 ^ 64)
+        pub says_self : CDoes runs early (address has.asked.self) (AskingC.AsksOne may_move apart runs_at way runs_base top region argument entry locals limit Knows λ _. ◌≡◌ {A = ℕ} 0 0) (AskingC.Tells may_move apart runs_at way runs_base top region argument entry locals limit Knows self)
+        pub says_high : CDoes runs early (address has.asked.high) (AskingC.AsksOne may_move apart runs_at way runs_base top region argument entry locals limit Knows λ first. first ≡ self) (AskingC.Tells may_move apart runs_at way runs_base top region argument entry locals limit Knows c_high)
+        pub says_size : CDoes runs early (address has.asked.size) (AskingC.AsksOne may_move apart runs_at way runs_base top region argument entry locals limit Knows λ first. first ≡ self) (AskingC.Tells may_move apart runs_at way runs_base top region argument entry locals limit Knows c_size)
+        pub sets : CDoes runs late (address has.asked.sets) (Asks runs late runs_known begun (SetsKey (region - 127)))
+            (Answers runs late runs_known marked IsZero)
+        pub clears : CDoes runs ending (address has.asked.sets) (Asks runs ending runs_known dropped ClearsKey)
+            (Answers runs ending runs_known forgotten IsZero)
+        pub thunk : ℕ
+        pub is_low : thunk < 2 ^ 47
+        pub finds : (ram : ℕ → ℕ) → Knows marked ram → load 8 (entry - 8) ram ≡ thunk
+        pub closure : ComesTo runs (RunningThread.free may_move apart runs_at way runs_base top region argument entry locals limit) thunk
+            (λ now. Keeps runs runs_known marked now
+              × RunningThread.HasRecord may_move apart runs_at way runs_base top region argument entry locals limit Knows
+                (c_high - c_size) c_high now.bytes
+              × (OnOurStack.reg runs now Rdi ≡ argument) × (OnOurStack.reg runs now R10 ≡ entry)
+              × (OnOurStack.reg runs now R14 ≡ locals) × (OnOurStack.reg runs now R15 ≡ limit))
+            (λ _ last. Keeps runs runs_known dropped last × (OnOurStack.field runs runs_known 40 last ≡ 0))
+        pub stack : ℕ
+        pub has_spares : HasSpares runs ending runs_known has.reserve stack
+        pub frees : CFrees runs ending runs_known (address has.munmap)
+
+      mod _ (placed : RunningThread.IsPlaced may_move apart runs_at way runs_base top region argument entry locals limit)
+          (spares : RunningThread.SparesStack may_move apart runs_at way runs_base top region argument entry locals limit Knows) where
+        calls : {name to : Symbol} → Switches mapped image has_code own (address name) (address to) → Lands image (address name)
+            → IsCaller runs (address name)
+        calls {name} {to} there may_enter = record {
+          to = address to;
+          words = there.words;
+          may_enter = may_enter;
+          may_come_back = there.may_come_back;
+        }
+
+        pub running_does : CAtRun
+            → RunningThread.CallsDo may_move apart runs_at way runs_base top region argument entry locals limit Knows
+        unfolding calls
+        running_does c =
+            running_calls_do may_move apart runs_at way runs_base top region argument entry locals limit Knows placed spares
+              (record {
+                self = c.self;
+                c_high = c.c_high;
+                c_size = c.c_size;
+                are_words = c.are_words;
+                calls_self = calls {name = libc_routine (codes "pthread_self")} {to = has.asked.self} ran.asks_self (may_enter _ _ has.says_self);
+                calls_high = calls {name = libc_routine (codes "pthread_get_stackaddr_np")} {to = has.asked.high} ran.asks_high (may_enter _ _ has.says_high);
+                calls_size = calls {name = libc_routine (codes "pthread_get_stacksize_np")} {to = has.asked.size} ran.asks_size (may_enter _ _ has.says_size_);
+                calls_setter = calls {name = libc_routine (codes "pthread_setspecific")} {to = has.asked.sets} ran.sets (may_enter _ _ has.sets);
+                says_self = c.says_self;
+                says_high = c.says_high;
+                says_size = c.says_size;
+                sets = c.sets;
+                clears = c.clears;
+              })
+              c.thunk c.is_low c.finds c.closure
+              (running_frees may_move apart runs_at way runs_base top region argument entry locals limit Knows placed spares
+                (record {
+                  reserve = has.reserve;
+                  stack = c.stack;
+                  to = address has.munmap;
+                  end = ran.frees.size_end;
+                  unmaps = ran.frees.unmaps;
+                  may_unmap = ran.frees.may_unmap;
+                  may_come_back = ran.frees.may_come_back;
+                  says_size = ran.frees.says;
+                  may_ask = may_enter _ _ has.sizes.is_listed;
+                  has_spares = c.has_spares;
+                  does = c.frees;
+                }))
+
+        -- libSystem begins the thread, and gets its registers and its stack back.
+        pub runs_here : Lands image (x 30 % 2 ^ 64)
+            → (top % 16 ≡ 0) × (x 0 % 2 ^ 64 / 16 * 16 ≡ region)
+            → (may_move (top + 224) top ≡ true) × (may_move top top ≡ true) × (may_move top (top + 224) ≡ true)
+            → RunningThread.Stands may_move apart runs_at way runs_base top region argument entry locals limit
+              (at flags (runs_base + 0) (top + 224) x q ram)
+            → Knows begun ram
+            → CAtRun
+            → way.Goes (λ last.
+                (before : Cpu Registers)
+                × IsUntouched quiet.has_room may_move quiet way top (Knows freed) (runs_base + 132) (when_open top x q ram) before
+                × IsGivenBack top x q before last)
+              (at flags (runs_base + 0) (top + 224) x q ram)
+        runs_here from_there at_start may stands knows c =
+            from_c_runs_a_thread may_move apart runs_at way runs_base top region flags x q ram Knows (address (Marker LocalsAlign))
+              (address (Marker Markers.LoadAddress)) (address (Marker FirstLocal)) ran.words ran.code placed spares
+              (from_there, ran.comes_back) at_start may stands knows (running_does c)

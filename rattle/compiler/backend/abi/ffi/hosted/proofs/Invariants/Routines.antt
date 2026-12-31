@@ -9,6 +9,12 @@ from Rattle.assembler.specs.Labels use SettlesWithin
 from Rattle.assembler.types use Mem, Mov, Rsp
 use Rattle.goal_lemmas.specs.Loops as loops
 use Rattle.hosted.crate.given {𝓁} as goal
+from Rattle.hosted.specs.Own use AsksC, GoesTo, HasThreadRoutines, ListsCaller, SpawnsHere
+from Rattle.object.specs.Object use Definition, Object
+from Rattle.runtime.specs.Lemmas.Lists use AllBefore
+from RattleLemmas.Quantifiers use All, Any
+from std.List use List
+from std.Path use ◌≡◌
 from Rattle.hosted.specs.Entry use Stores, at, saved
 
 abbrev pub routines-close_frame : goal.routines-close_frame-given {0}
@@ -39,4 +45,40 @@ routines-open_frame = record {
         λ register-index.
           SettlesWithin now.asm-initial.old now.asm.old (60 * register-index)
           × Appends now.asm-initial.old now.asm.old (ForEach register-index λ index. Stores (at Rsp (saved index).1) (saved index).0);
+}
+
+abbrev pub IsAmong : List Definition → Definition → Type 0
+IsAmong kept it = Any (λ same. same ≡ it) kept
+
+abbrev pub IsKeptIn : List Object → Definition → Type 0
+IsKeptIn objects it = Any (λ object. IsAmong object.definitions it) objects
+
+abbrev pub routines-runtime_beside_c : goal.routines-runtime_beside_c-given {0}
+routines-runtime_beside_c = record {
+  loop-name = λ now.
+      HasThreadRoutines now.args.main.symbol now.own
+      × loops.Counted now.name-iterator-initial now.name-iterator
+        λ name-index. AllBefore (λ name. ListsCaller now.args.main.symbol now.own name.now) now.name-iterator-initial name-index;
+  loop-object = λ now.
+      let main = now.args.main.symbol in
+      HasThreadRoutines main now.own × AsksC main now.own
+      × loops.Counted now.object-iterator-initial now.object-iterator
+        λ object-index. AllBefore (λ object. All (GoesTo (SpawnsHere main now.own) (IsKeptIn now.objects)) object.definitions)
+          now.object-iterator-initial object-index;
+  loop-batch = λ now.
+      let main = now.args.main.symbol in
+      HasThreadRoutines main now.own × AsksC main now.own
+      × (SpawnsHere main now.own-initial → SpawnsHere main now.own)
+      × loops.Counted now.batch-iterator-initial now.batch-iterator
+        λ batch-index. AllBefore (λ batch. All (GoesTo (SpawnsHere main now.own) (IsAmong now.kept)) batch)
+          now.batch-iterator-initial batch-index;
+  loop-definition = λ now.
+      let main = now.args.main.symbol in
+      HasThreadRoutines main now.own × AsksC main now.own
+      × (SpawnsHere main now.own-initial → SpawnsHere main now.own)
+      × ((it : Definition) → IsAmong now.kept-initial it → IsAmong now.kept it)
+      × loops.Counted now.definition-iterator-initial now.definition-iterator
+        λ definition-index. AllBefore (GoesTo (SpawnsHere main now.own) (IsAmong now.kept)) now.definition-iterator-initial definition-index;
+  loop-name-2 = λ now. Unit;
+  loop-name-3 = λ now. Unit;
 }

@@ -1,0 +1,400 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- **The premises of `from_c_ends_a_thread` hold together** (`EndingThread.antt`), with what C does as the only thing that is made up: two
+-- words that answer 0 and go back stand for `pthread_setspecific`, for the destructors of the thread's locals and for `munmap`. The switch
+-- to C's stack, `UnmapPages`, `_borrowed_size`, `_end_thread_here` and `from_c` are their own code. The record names a pair of spare
+-- stacks, so the thread asks for their size and unmaps both, and nothing is met because it's never asked.
+--
+-- **Not shown.** That some image holds all these words at once: the statements about the image stay hypotheses. The two words aren't C's
+-- library, and no page is closed by them.
+
+from Arm64.Decode use decode, decode_more
+from Arm64.Richer use decode_richer
+from Arm64.State use Registers
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.arm64_darwin.specs.Chip use Quiet
+from Rattle.arm64_darwin.specs.Lemmas.AskingC use CEnds, FreesHere, IsCaller, ending_rests_on_c
+from Rattle.arm64_darwin.specs.Lemmas.CalledFromC use Way, and_then, flags_of
+from Rattle.arm64_darwin.specs.Lemmas.EndedFromC use HasFromC
+use Rattle.arm64_darwin.specs.Lemmas.EndingThread
+from Rattle.arm64_darwin.specs.Lemmas.EndingThread use
+    CallsDo, IsLeft, IsOff, IsOurs, IsPlaced, SparesStack, from_c_ends_a_thread
+from Rattle.arm64_darwin.specs.Lemmas.Framed use IsGivenBack, IsUntouched, when_open
+from Rattle.arm64_darwin.specs.Lemmas.OnOurStack use
+    Frame, Known, Stage, Stands, Thread, begun, dropped, forgotten, freed, halved, marked, sized, unpaired
+from Rattle.arm64_darwin.specs.Lemmas.SizedHere use HasSpares, IsSpare, borrowed_size
+from Rattle.arm64_darwin.specs.Lemmas.Sleeping use HasRoutine
+from Rattle.arm64_darwin.specs.Lemmas.Stepping use Flags, at, goes_to, set, sets
+from Rattle.arm64_darwin.specs.Lemmas.SwitchedToC use CDoes, HasSwitch
+from Rattle.arm64_darwin.specs.Lemmas.UnmappedHere use CFrees, CUnmaps, HasUnmap, Says
+from Rattle.arm64_darwin.specs.Lemmas.Within use WritesApart
+from Rattle.arm64_darwin.specs.Turning use turning_chip
+from Rattle.assembler.specs.Follows use AllPass, Lands, Runs, arrives
+from Rattle.assembler.specs.Lemmas.Bytes use load_cong
+from Rattle.assembler.specs.Machine use load
+from Rattle.hosted.specs.Entry use EndsThread, SaysBorrowedSize, drops, key, libc_routine, routine
+from Rattle.object.types use UnmapPages, symbol-Symbol as Symbol
+from Rattle.runtime_theory.specs.Lemmas.Bytes use AreBytes
+from Rattle.runtime_theory.specs.Lemmas.Runs use Site
+from Rattle.runtime_theory.specs.Sizes use locals_size, settings_address
+from RattleFunction.Processor use Cpu, plain
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use range
+from RattleLemmas.Text use codes
+from std.Bool use Bool, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## What stands for C
+
+-- Answer 0 and go back.
+abbrev pub zero_words : List ℕ
+zero_words = [ 0xD2800000, 0xD65F03C0 ]
+
+pub record IsZeroStub (site : Site) (c : ℕ) : Type 0 where
+  pub is_aligned : c % 4 ≡ 0
+  pub is_low : c + 8 < 2 ^ 47
+  pub words : HasRoutine site.image c zero_words
+
+abbrev pub all : (address : ℕ) → Bool
+all _ = true
+
+mod _ {quiet : Quiet} (may_move : (from to : ℕ) → Bool) (apart : WritesApart quiet) (site : Site) where
+  pub own_step : {Then : Cpu Registers → Type 0} {reads writes : (address : ℕ) → Bool} {now : Cpu Registers}
+      → (reads ≡ all) × (writes ≡ all)
+      → Runs (turning_chip may_move quiet) site.image (plain reads writes)
+        (λ last. (reads ≡ all) × (writes ≡ all) → Runs (turning_chip may_move quiet) site.image (plain all all) Then last) now
+      → Runs (turning_chip may_move quiet) site.image (plain all all) Then now
+  own_step {Then} {reads} {writes} {now} (same_reads, same_writes) runs =
+      let Ends : Cpu Registers → Type 0 = λ last.
+        (reads ≡ all) × (writes ≡ all) → Runs (turning_chip may_move quiet) site.image (plain all all) Then last in
+      and_then (λ _ rest. rest (same_reads, same_writes))
+        (subst (λ r. Runs (turning_chip may_move quiet) site.image (plain r all) Ends now) same_reads
+          (subst (λ w. Runs (turning_chip may_move quiet) site.image (plain reads w) Ends now) same_writes runs))
+
+  -- The processor's own steps, with all of memory's rights all along.
+  abbrev pub own_way : Way (turning_chip may_move quiet) site.image
+  own_way = record {
+    Goes = Runs (turning_chip may_move quiet) site.image (plain all all);
+    Has = λ _ reads writes. (reads ≡ all) × (writes ≡ all);
+    is_done = arrives;
+    then_own = own_step;
+    then_on = and_then;
+  }
+
+  mod _ {c : ℕ} (stub : IsZeroStub site c) where
+    abbrev after : (back : ℕ) → Cpu Registers → Cpu Registers
+    after back now = at (flags_of now) back now.registers.sp (set 0 0 now.registers.x) now.registers.q now.bytes
+
+    answers : {Goal : Cpu Registers → Type 0} (back : ℕ) (now : Cpu Registers)
+        → now.registers.pc ≡ c
+        → now.registers.x 30 % 2 ^ 64 ≡ back
+        → Lands site.image back
+        → Goal (after back now)
+        → own_way.Goes Goal now
+    unfolding decode decode_more decode_richer
+    answers {Goal} back now there is_back lands done =
+        let is_low : c < 2 ^ 47 = omega only stub.is_low in
+        let x = now.registers.x in
+        let first_word : c + 4 * 0 ≡ now.registers.pc = omega only there in
+        subst (λ (pc : ℕ). own_way.Goes Goal (at (flags_of now) pc now.registers.sp x now.registers.q now.bytes)) first_word
+          (sets quiet.has_room may_move quiet Goal (flags_of now) c stub.is_aligned is_low {value = 0} 0 0 (stub.words 0 omega refl) omega
+            refl refl refl tt tt tt refl refl
+          (goes_to quiet.has_room may_move quiet Goal (flags_of now) c stub.is_aligned is_low {to = back} {x' = set 0 0 x}
+            {q' = now.registers.q} {ram' = now.bytes} 1 (stub.words 1 omega refl) refl refl refl tt
+            (subst⁻¹ (Lands site.image) is_back lands) tt
+            (ap (λ to. at (flags_of now) to now.registers.sp (set 0 0 x) now.registers.q now.bytes) is_back)
+          (arrives done)))
+
+    mod _ (Rights : (readable writable : (a : ℕ) → Bool) → Type 0) (frame : Frame) where
+      abbrev thread : Thread quiet
+      thread = record { may_move = may_move; apart = apart; site = site; way = own_way; Rights = Rights }
+
+      abbrev still : (back : ℕ) (now : Cpu Registers) → Stands thread now → Stands thread (after back now)
+      still _ _ stands = record {
+        readable = stands.readable;
+        writable = stands.writable;
+        has = stands.has;
+        owns = stands.owns;
+        reads_image = stands.reads_image;
+        has_image = stands.has_image;
+        are_bytes = stands.are_bytes;
+        reads_key = stands.reads_key;
+        has_key = stands.has_key;
+      }
+
+      -- The two words are a function of C that answers 0, wherever 0 is a good answer.
+      pub answers_c : {Asks : (readable : ℕ → Bool) (ram : ℕ → ℕ) (first second : ℕ) → Type 0}
+          {Answers : (readable : ℕ → Bool) (ram : ℕ → ℕ) (result : ℕ) → Type 0}
+          → ((readable : ℕ → Bool) (ram : ℕ → ℕ) (first second : ℕ) → Asks readable ram first second → Answers readable ram 0)
+          → CDoes thread frame c Asks Answers
+      answers_c good = record {
+        comes_back = λ back now there _ is_back lands stands asked.
+          answers back now there is_back lands (record {
+            is_there = refl;
+            has_sp = refl;
+            keeps_19 = refl;
+            keeps_saved = λ _ _ _. refl;
+            keeps_ours = λ _ _. refl;
+            stands = still back now stands;
+            answers = good _ _ _ _ asked;
+          });
+      }
+
+      -- And `munmap`.
+      pub unmaps_none : {Index : Type 0} {Before After : Says thread frame {Index = Index}}
+          → ((index : Index) (readable : ℕ → Bool) (ram : ℕ → ℕ) (start size : ℕ)
+              → Before index readable ram start size → After index readable ram start size)
+          → CUnmaps thread frame c Before After
+      unmaps_none good = record {
+        comes_back = λ back now index start size there _ is_back lands stands _ _ before.
+          answers back now there is_back lands (record {
+            is_there = refl;
+            has_sp = refl;
+            keeps_own = λ r above below. ap (λ (v : ℕ). v % 2 ^ 64) (kept now.registers.x r above);
+            keeps_way = λ _ _ _. refl;
+            keeps_ours = λ _ _. refl;
+            stands = still back now stands;
+            answers = good index _ _ start size before;
+          });
+      }
+        where
+          kept : (x : ℕ → ℕ) (r : ℕ) → 19 ≤ r → set 0 0 x r ≡ x r
+          kept _ r above = grind_qf only above
+
+  -- ## What is in memory
+
+  -- The words that a thread's end goes by: those of its record, the default size of a stack, and the end of our spare stack.
+  mod _ (record_at settings spare long other whole stack : ℕ) where
+    pub record Holds (ram : ℕ → ℕ) : Type 0 where
+      pub has_spare : load 8 (record_at + 16) ram ≡ spare
+      pub has_whole : load 8 (record_at + 24) ram ≡ whole
+      pub has_stack : load 8 (settings + 16) ram ≡ stack
+      pub names_other : load 8 (spare + long - 56) ram ≡ other
+
+    -- `First` is what is known before the destructors or the closure have run.
+    abbrev pub knows_at : (First : (ram : ℕ → ℕ) → Type 0) → Stage → (ram : ℕ → ℕ) → Type 0
+    knows_at First begun ram = First ram
+    knows_at First marked ram = First ram
+    knows_at _ dropped ram = Holds ram
+    knows_at _ forgotten ram = Holds ram
+    knows_at _ (sized size low) ram = Holds ram × (size ≡ long) × (low ≡ other)
+    knows_at _ (halved size low) ram = Holds ram × (size ≡ long) × (low ≡ other)
+    knows_at _ unpaired ram = Holds ram
+    knows_at _ freed ram = Holds ram
+
+    -- A pair is there: neither address is 0, each has 1 MiB below it, and the record is a mapping of its own.
+    pub record ArePlaces : Type 0 where
+      pub spare_fits : (1048576 ≤ spare) × (64 ≤ long) × (spare + long < 2 ^ 47)
+      pub other_fits : (1048576 ≤ other) × (other + long < 2 ^ 47)
+      pub record_fits : (record_at + whole < 2 ^ 47) × (record_at + 48 < 2 ^ 47)
+      pub settings_fit : settings + 24 < 2 ^ 47
+
+    -- For a thread and a frame whose words are off those four.
+    mod _ {c : ℕ} (stub : IsZeroStub site c) (Rights : (readable writable : (a : ℕ) → Bool) → Type 0) (frame : Frame) (places : ArePlaces)
+        (First : (ram : ℕ → ℕ) → Type 0) where
+      abbrev its_thread : Thread quiet
+      its_thread = thread stub Rights frame
+
+      abbrev its_known : Known
+      its_known = record { record_at = record_at; Knows = knows_at First }
+
+      either_holds : (ram : ℕ → ℕ) → (Holds ram × (load 8 (record_at + 16) ram ≡ 0)) ⊎ Holds ram → Holds ram
+      either_holds _ may = elim may [ | inl has ↦ has.0 | inr has ↦ has ]
+
+      pub unmaps_all : CFrees its_thread frame its_known c
+      unmaps_all = record {
+        unmaps_ours = unmaps_none stub Rights frame λ _ _ _ _ _ before. before.0;
+        unmaps_other = unmaps_none stub Rights frame λ _ _ _ _ _ before. (before.0.0, before.0.1.0);
+        unmaps_record = unmaps_none stub Rights frame λ _ _ ram _ _ before. either_holds ram before.0;
+        other_is_low = λ long' other' _ knows. omega only (knows.1, knows.2, places.other_fits);
+        record_is_low = λ ram may. inr (omega only ((either_holds ram may).has_whole, places.record_fits));
+        is_on_a_stack = λ ram may _. either_holds ram may;
+      }
+
+      pub has_spares : {reserve : ℕ}
+          → (0 < locals_size site.at.image) × (reserve < 2 ^ 31)
+          → settings ≡ settings_address site.at.image
+          → long ≡ borrowed_size stack (locals_size site.at.image + reserve + 16)
+          → Rattle.arm64_darwin.specs.Lemmas.OnOurStack.IsOff its_thread frame (spare + long - 56) 8
+          → HasSpares its_thread frame its_known reserve stack
+      has_spares {reserve} has_locals is_settings is_long off = record {
+        has_locals = has_locals;
+        reads_settings = λ keeps. subst⁻¹ (λ r. AllPass r (range (settings_address site.at.image + 16) 8)) keeps.stands.has.0
+          (record { each = λ _ _ _. refl; is_low = omega only (places.settings_fit, is_settings) });
+        has_stack = λ ram has. subst (λ (s : ℕ). load 8 (s + 16) ram ≡ stack) is_settings has.has_stack;
+        is_spare = λ {now} keeps _.
+          let readable = keeps.stands.readable in
+          let ram = now.bytes in
+          subst⁻¹ (λ (spare' : ℕ). IsSpare its_thread frame its_known spare' (borrowed_size stack (locals_size site.at.image + reserve + 16)) readable ram)
+            keeps.knows.has_spare
+            (subst (λ (long' : ℕ). IsSpare its_thread frame its_known spare long' readable ram) is_long
+              (record {
+                other = other;
+                knows = (keeps.knows, refl, refl);
+                fits = (places.spare_fits.0, places.spare_fits.1, places.spare_fits.2, places.other_fits.0);
+                is_off = off;
+                reads_it = subst⁻¹ (λ r. AllPass r (range (spare + long - 56) 8)) keeps.stands.has.0
+                  (record { each = λ _ _ _. refl; is_low = omega only places.spare_fits });
+                names_it = keeps.knows.names_other;
+              }));
+      }
+
+  -- Such places are there, for a pair of up to 2^40 bytes each and a stack that ends at 2^34.
+  pub some_places : (long stack : ℕ) → (64 ≤ long) × (long < 2 ^ 40)
+      → ArePlaces (2 ^ 33) (2 ^ 32) (2 ^ 40) long (2 ^ 42) 16384 stack
+        × ((2 ^ 33 + 48 ≤ 2 ^ 34 - 296) × (2 ^ 32 + 24 ≤ 2 ^ 34 - 296) × (2 ^ 34 + 224 ≤ 2 ^ 40 + long - 56))
+  some_places long _ fits =
+      (record {
+        spare_fits = (omega, fits.0, omega only fits);
+        other_fits = (omega, omega only fits);
+        record_fits = (omega, omega);
+        settings_fit = omega;
+      }, (omega, omega, omega only fits))
+
+  -- ## All the premises at once
+
+  mod _ {c : ℕ} (stub : IsZeroStub site c)
+      (base top record_at spare other whole stack reserve : ℕ)
+      (placed : IsPlaced may_move apart site own_way base top)
+      (has_locals : (0 < locals_size site.at.image) × (reserve < 2 ^ 31))
+      (places : ArePlaces record_at (settings_address site.at.image) spare
+        (borrowed_size stack (locals_size site.at.image + reserve + 16)) other whole stack)
+      -- The stack of the thread is none of the four places.
+      (record_off : IsOff may_move apart site own_way base top record_at 48)
+      (settings_off : IsOff may_move apart site own_way base top (settings_address site.at.image + 16) 8)
+      (end_off : IsOff may_move apart site own_way base top (spare + borrowed_size stack (locals_size site.at.image + reserve + 16) - 56) 8)
+      -- Our two callers of C, and where their calls go.
+      (sets : HasSwitch site.image (site.at.image.address (libc_routine (codes "pthread_setspecific"))) c)
+      (may_set : Lands site.image (site.at.image.address (libc_routine (codes "pthread_setspecific"))))
+      (set_lands : Lands site.image (site.at.image.address (libc_routine (codes "pthread_setspecific")) + 68))
+      (drops_them : HasSwitch site.image (site.at.image.address drops) c)
+      (may_drop : Lands site.image (site.at.image.address drops))
+      (drop_lands : Lands site.image (site.at.image.address drops + 68))
+      -- `UnmapPages` and `_borrowed_size`.
+      (unmaps : HasUnmap site.image (site.at.image.address (Symbol.Runtime UnmapPages)) c)
+      (may_unmap : Lands site.image (site.at.image.address (Symbol.Runtime UnmapPages)))
+      (unmap_lands : Lands site.image (site.at.image.address (Symbol.Runtime UnmapPages) + 120))
+      {size_end : ℕ}
+      (says_size : SaysBorrowedSize (pos reserve) site.at (site.at.image.address (routine (codes "_borrowed_size"))) size_end)
+      (may_ask : Lands site.image (site.at.image.address (routine (codes "_borrowed_size")))) where
+    abbrev long : ℕ
+    long = borrowed_size stack (locals_size site.at.image + reserve + 16)
+
+    abbrev Has : (ram : ℕ → ℕ) → Type 0
+    Has = Holds record_at (settings_address site.at.image) spare long other whole stack
+
+    abbrev pub Knows : Stage → (ram : ℕ → ℕ) → Type 0
+    Knows = knows_at record_at (settings_address site.at.image) spare long other whole stack Has
+
+    abbrev IsOut : (at size : ℕ) → Type 0
+    IsOut = IsOff may_move apart site own_way base top
+
+    pub still_has : (old new : ℕ → ℕ) → ((a : ℕ) → IsOut a 1 → new a ≡ old a) → Has old → Has new
+    still_has old new same has =
+        let word : (at : ℕ) → IsOut at 8 → load 8 at new ≡ load 8 at old = λ at off.
+          load_cong 8 at at old new λ i few. ap (λ b. b % 256) (same (at + i) (elim off [
+            | inl below ↦ inl (omega only (below, few))
+            | inr above ↦ inr (omega only above)
+          ])) in
+        let part : (offset : ℕ) → offset + 8 ≤ 48 → IsOut (record_at + offset) 8 = λ offset within. elim record_off [
+            | inl below ↦ inl (omega only (below, within))
+            | inr above ↦ inr (omega only above)
+          ] in
+        record {
+          has_spare = word (record_at + 16) (part 16 omega) ∙ has.has_spare;
+          has_whole = word (record_at + 24) (part 24 omega) ∙ has.has_whole;
+          has_stack = word (settings_address site.at.image + 16) settings_off ∙ has.has_stack;
+          names_other = word (spare + long - 56) end_off ∙ has.names_other;
+        }
+
+    pub spares_stack : SparesStack may_move apart site own_way base top record_at Knows
+    spares_stack begun old new same has = still_has old new same has
+    spares_stack marked old new same has = still_has old new same has
+    spares_stack dropped old new same has = still_has old new same has
+    spares_stack forgotten old new same has = still_has old new same has
+    spares_stack (sized _ _) old new same has = (still_has old new same has.0, has.1, has.2)
+    spares_stack (halved _ _) old new same has = (still_has old new same has.0, has.1, has.2)
+    spares_stack unpaired old new same has = still_has old new same has
+    spares_stack freed old new same has = still_has old new same has
+
+    abbrev Rights : (readable writable : (a : ℕ) → Bool) → Type 0
+    Rights = EndingThread.OwnsStack may_move apart site own_way base top
+
+    abbrev its_frame : Frame
+    its_frame = EndingThread.frame may_move apart site own_way base top
+
+    pub c_ends : CEnds may_move apart site own_way base top record_at Knows
+    c_ends = record {
+      calls_setter = record { to = c; words = sets; may_enter = may_set; may_come_back = set_lands };
+      calls_drops = record { to = c; words = drops_them; may_enter = may_drop; may_come_back = drop_lands };
+      sets = answers_c stub Rights its_frame λ _ _ _ _ asked. (asked.0, refl);
+      clears = answers_c stub Rights its_frame λ _ _ _ _ asked. (asked.0, refl);
+      drops_locals = answers_c stub Rights its_frame λ _ _ _ _ asked. (asked.0, refl);
+    }
+
+    pub frees_pair : FreesHere (EndingThread.thread may_move apart site own_way base top) its_frame
+        (EndingThread.known may_move apart site own_way base top record_at Knows)
+    frees_pair = record {
+      reserve = reserve;
+      stack = stack;
+      to = c;
+      end = size_end;
+      unmaps = unmaps;
+      may_unmap = may_unmap;
+      may_come_back = unmap_lands;
+      says_size = says_size;
+      may_ask = may_ask;
+      has_spares = has_spares record_at (settings_address site.at.image) spare long other whole stack stub Rights its_frame places Has
+          has_locals refl refl (elim end_off [
+            | inl below ↦ inl (omega only below)
+            | inr above ↦ inr (omega only (above, placed.is_top))
+          ]);
+      does = unmaps_all record_at (settings_address site.at.image) spare long other whole stack stub Rights its_frame places Has;
+    }
+
+    -- Every routine that `_end_thread_here` calls does what is asked of it.
+    pub calls_do : CallsDo may_move apart site own_way base top record_at Knows
+    calls_do = ending_rests_on_c may_move apart site own_way base top record_at Knows placed record_off spares_stack c_ends frees_pair
+
+    -- That every premise is met: C calls `from_c` for this record, and the processor comes back to C.
+    pub holds_together : {finish : ℕ} (flags : Flags) (x q ram : ℕ → ℕ)
+        → x 0 % 2 ^ 64 ≡ record_at
+        → HasFromC site.image base (site.at.image.address (routine (codes "_end_thread_here")))
+        → EndsThread site.at (site.at.image.address (routine (codes "_end_thread_here"))) finish
+        → Lands site.image (x 30 % 2 ^ 64) × Lands site.image (base + 80)
+        → ((from to : ℕ) → may_move from to ≡ true)
+        → ((a n : ℕ) → site.image.bytes a ≡ some n → ram a ≡ n)
+        → AreBytes ram
+        → (1 ≤ load 8 (site.at.image.address key) ram) × (site.at.image.address key + 8 < 2 ^ 47)
+        → Has ram
+        → Runs (turning_chip may_move quiet) site.image (plain all all)
+          (λ last. (before : Cpu Registers)
+            × IsUntouched quiet.has_room may_move quiet own_way top (IsLeft may_move apart site own_way base top record_at Knows)
+              (base + 84) (when_open top x q ram) before
+            × IsGivenBack top x q before last)
+          (at flags (base + 0) (top + 224) x q ram)
+    holds_together flags x q ram is_record words code lands moves has_image are_bytes has_key has =
+        let stands : EndingThread.Stands may_move apart site own_way base top (at flags (base + 0) (top + 224) x q ram) = record {
+          readable = all;
+          writable = all;
+          has = (refl, refl);
+          owns = record { each = λ _ _ _. (refl, refl); is_user = omega only placed.is_top };
+          reads_image = λ _ _ _. refl;
+          has_image = has_image;
+          are_bytes = are_bytes;
+          reads_key = record { each = λ _ _ _. refl; is_low = omega only has_key };
+          has_key = has_key.0;
+        } in
+        let ours : IsOurs may_move apart site own_way base top record_at Knows stands = record {
+          reads_record = record { each = λ _ _ _. refl; is_low = omega only places.record_fits };
+          record_off = record_off;
+          does = calls_do;
+        } in
+        let same = sym is_record in
+        from_c_ends_a_thread may_move apart site own_way base top flags x q ram Knows words code placed
+          (subst (λ r. SparesStack may_move apart site own_way base top r Knows) same spares_stack) lands
+          (moves _ _, moves _ _, moves _ _, moves _ _) stands has
+          λ _. subst (λ r. IsOurs may_move apart site own_way base top r Knows stands) same ours

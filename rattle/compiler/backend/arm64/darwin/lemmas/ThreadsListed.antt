@@ -1,0 +1,138 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a program has for threads (`HasThreadCode`), from what `runtime_beside_c` in hosted is proved to make of the standalone runtime:
+-- nine routines of its own (`HasThreadRoutines`, `AsksC`), `_spawn` in the place of the runtime's, and the runtime's own `UnmapPages`
+-- (`PassesOn`). The standalone runtime is what `named_object` is proved to return (`IsMacRuntime`).
+--
+-- **Premises that stay**: the linker keeps these eleven (`KeepsUsed`), and the image is shorter than 2 GiB.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.arm64_darwin.specs.Lemmas.Routed use HasRoutine
+from Rattle.arm64_darwin.specs.Lemmas.ThreadsHere use HasThreadCode
+from Rattle.arm64_darwin.specs.Lemmas.TiedCalls use HasWritten, end_here, run_here, says_size
+from Rattle.assembler.specs.Assembler use Fragment
+from Rattle.assembler.specs.Encoding use code_bytes
+from Rattle.hosted.specs.Entry use drops, libc_routine, routine
+from Rattle.hosted.specs.Own use AsksC, GoesTo, HasThreadRoutines, Lists, PassesOn, SpawnsHere, Writes
+from Rattle.object.specs.Code use Code, little_endian
+from Rattle.object.specs.Object use Definition, Object, symbol_of
+from Rattle.object.types use Spawn, UnmapPages, symbol-Symbol as Symbol
+use Rattle.runtime.specs.Darwin as macos
+from Rattle.runtime.specs.Darwin use c_function, of_hosted
+from Rattle.runtime.specs.Made use IsMacRuntime
+from Rattle.runtime.specs.Routines use Hole
+from Rattle.runtime.specs.Written use code_in, named_by
+from Rattle.runtime.types use DropLocals
+from Rattle.runtime_theory.specs.Lemmas.Memory.Items use Mapped, items, linked_of
+from Rattle.runtime_theory.specs.Lemmas.Memory.Lists use IsIn, index_is_in
+from RattleBehavior.Budget use RuntimeConfig
+from RattleLemmas.Quantifiers use All, Any
+from RattleLemmas.Text use codes
+from native.List use get_or, replicate
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- The routines that a thread needs.
+abbrev pub used : List Symbol
+used = [
+  says_size,
+  end_here,
+  run_here,
+  routine (codes "_end_thread"),
+  drops,
+  libc_routine (codes "pthread_get_stackaddr_np"),
+  libc_routine (codes "pthread_get_stacksize_np"),
+  libc_routine (codes "pthread_self"),
+  libc_routine (codes "pthread_setspecific"),
+  Symbol.Runtime Spawn,
+  Symbol.Runtime UnmapPages,
+]
+
+is_member : {A : Type 0} {P : A → Type 0} (items : List A) (found : Any P items) → IsIn items found.1
+is_member items (index, it, inside, is_it, _) = subst (IsIn items) is_it (index_is_in items index it inside)
+
+mod _ (mapped : Mapped) (made : List Object) where
+  -- What these objects define by these names is in the program.
+  abbrev pub KeepsUsed : Type 0
+  KeepsUsed =
+      All (λ symbol.
+        (object : Object) → IsIn made object
+        → (it : Definition) → IsIn object.definitions it
+        → symbol_of it ≡ symbol
+        → IsIn (items mapped) it) used
+
+  mod _ (keeps : KeepsUsed) (object : Object) (is_made : IsIn made object) where
+    -- `at` is the place of its name among those.
+    is_there : (at : ℕ) {code : Code} → at < 11
+        → Lists object.definitions (get_or used at says_size) code
+        → HasRoutine (items mapped) (get_or used at says_size) code
+    is_there at few found =
+        let (_, it, _, _, (named, holds)) = found in
+        (it, keeps at says_size few object is_made it (is_member object.definitions found) named, named, holds)
+
+    is_written : (at : ℕ) {fragment : Fragment} → at < 11
+        → Writes object.definitions (get_or used at says_size) fragment
+        → HasWritten mapped (get_or used at says_size) fragment
+    is_written at few had = record { code = had.code; is_listed = is_there at few had.is_listed; meets = had.meets }
+
+  -- `main` is the program's, and `entry` what the standalone runtime is to call.
+  pub has_thread_code :
+      {ids : List ℕ} {holes : List Hole} {wanted : ℕ → Bool} {entry : Symbol} {defaults : RuntimeConfig} {reserve : ℕ}
+      (main : Symbol) (standalone : List Object)
+      → KeepsUsed
+      → (linked_of mapped).end < (linked_of mapped).start + 2 ^ 31
+      → Any (λ object. HasThreadRoutines main object.definitions × AsksC main object.definitions) made
+      → PassesOn main standalone made
+      → Any (IsMacRuntime ids holes wanted entry defaults reserve) standalone
+      → HasThreadCode mapped
+  unfolding code_bytes replicate little_endian
+  has_thread_code {entry} main standalone keeps is_small own passes_on runtime =
+      let (_, object, _, _, (had, asks)) = own in
+      let is_made = is_member made own in
+      let (at_runtime, its_object, in_standalone, is_object, is_runtime) = runtime in
+      let goes : All (GoesTo (Any (λ own. SpawnsHere main own.definitions) made)
+          λ it. Any (λ kept. Any (λ same. same ≡ it) kept.definitions) made) its_object.definitions =
+        subst (λ object. All (GoesTo (Any (λ own. SpawnsHere main own.definitions) made)
+            λ it. Any (λ kept. Any (λ same. same ≡ it) kept.definitions) made) object.definitions) is_object
+          (passes_on at_runtime its_object in_standalone) in
+      let spawner : Any (λ own. SpawnsHere main own.definitions) made =
+        let (at, it, inside, is_it, is_spawn) = is_runtime.spawn in
+        (goes at it inside).0 (ap symbol_of is_it ∙ is_spawn.has_symbol) in
+      let (_, spawning, _, _, (kept, c_bytes, spawns)) = spawner in
+      let (at, unmap, inside, is_it, is_unmap) = is_runtime.unmap in
+      let unmapper : Any (λ kept. Any (λ same. same ≡ unmap) kept.definitions) made =
+        subst (λ it. Any (λ kept. Any (λ same. same ≡ it) kept.definitions) made) is_it
+          ((goes at unmap inside).1 (ap symbol_of is_it ∙ is_unmap.has_symbol)) in
+      let (_, unmapping, _, _, (at_same, same, same_inside, is_same, same_is)) = unmapper in
+      let unmaps : Lists unmapping.definitions (Symbol.Runtime UnmapPages) (code_in macos.unmaps_pages entry) =
+        (at_same, same, same_inside, is_same,
+          (ap symbol_of same_is ∙ is_unmap.has_symbol, ap (λ it. it.contents) same_is ∙ is_unmap.is_code)) in
+      record {
+        reserve = had.first.0;
+        munmap = named_by entry (c_function (codes "munmap"));
+        drop_locals = named_by main DropLocals;
+        asked = record {
+          self = named_by main (c_function (codes "pthread_self"));
+          high = named_by main (c_function (codes "pthread_get_stackaddr_np"));
+          size = named_by main (c_function (codes "pthread_get_stacksize_np"));
+          sets = named_by main (c_function (codes "pthread_setspecific"));
+        };
+        kept = kept;
+        c_bytes = c_bytes;
+        run = of_hosted (codes "_run_thread");
+        main = main;
+        is_run = refl;
+        is_small = is_small;
+        spawns = is_there keeps spawning (is_member made spawner) 9 omega spawns;
+        from_c = is_there keeps object is_made 3 omega had.from_c;
+        ends = is_written keeps object is_made 1 omega had.first.2.ends;
+        runs = is_written keeps object is_made 2 omega had.runs;
+        sizes = is_written keeps object is_made 0 omega had.first.2.sizes;
+        unmaps = is_there keeps unmapping (is_member made unmapper) 10 omega unmaps;
+        drops_them = is_there keeps object is_made 4 omega had.drops_them;
+        sets = is_there keeps object is_made 8 omega (asks 3 (codes "") omega);
+        says_self = is_there keeps object is_made 7 omega (asks 2 (codes "") omega);
+        says_high = is_there keeps object is_made 5 omega (asks 0 (codes "") omega);
+        says_size_ = is_there keeps object is_made 6 omega (asks 1 (codes "") omega);
+      }
