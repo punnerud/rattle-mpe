@@ -10,7 +10,7 @@
 #      against Linux's.
 #      Their whole_length and peek_length, new in that commit, must pass too: on Linux with theirs and on macos-15.
 #   4. Linux: what the compiler writes for the other targets is byte for byte the same with the patch as without.
-#      empty_read must also FAIL with alone.patch, which is the change without our mend of `preadv` on a folder.
+#      empty_read must also FAIL with alone.patch, which is the change without the line that keeps a far offset from Darwin.
 #   5. Ours: the shim's C tests on macos-15. They must fail with main's shim.
 # Reused: their libantt_facade.dylib and antt from the run of their CI for that commit, if they are there; otherwise (the
 # run has not got so far, or its three days of keeping have passed) the Mac job builds both itself, which takes longer.

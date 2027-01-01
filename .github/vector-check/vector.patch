@@ -1,5 +1,5 @@
 diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
-index da684c3aa088ff7e71f1b3078dd5c74c9746effc..f37cce451d459c2dad0718787751164d1a9952b6 100644
+index da684c3aa..23f46ff4e 100644
 --- a/rattle/compiler/backend/arm64/src/runtime.rt
 +++ b/rattle/compiler/backend/arm64/src/runtime.rt
 @@ -1341,8 +1341,8 @@ fn cap_buffers(b: &mut CodeBuf, list: u32, count: u32) {
@@ -13,7 +13,7 @@ index da684c3aa088ff7e71f1b3078dd5c74c9746effc..f37cce451d459c2dad0718787751164d
  fn compare_socket_type(b: &mut CodeBuf) {
      // X0 to X2 at 0, the type at 24 and its size at 32.
      b.emit(sub_imm(SP, SP, 48));
-@@ -1363,44 +1363,62 @@ fn compare_socket_type(b: &mut CodeBuf) {
+@@ -1363,44 +1363,63 @@ fn compare_socket_type(b: &mut CodeBuf) {
      b.emit(add_imm(SP, SP, 48));
  }
  
@@ -85,6 +85,7 @@ index da684c3aa088ff7e71f1b3078dd5c74c9746effc..f37cce451d459c2dad0718787751164d
 +    b.emit(stp_off(XZR, XZR, SP, 0));
 +    b.emit(mov_sp(X1, SP));
 +    b.emit(movz(X2, 1, 0));
++    b.emit(asr_imm(X3, X3, 63)); // Only its sign counts: Darwin looks at a file's limit even for no bytes.
 +    b.call_import(slot);
 +    check_posix_error(b);
 +    b.emit(cmn_imm(X0, 21)); // -21 (-EISDIR)
@@ -96,7 +97,7 @@ index da684c3aa088ff7e71f1b3078dd5c74c9746effc..f37cce451d459c2dad0718787751164d
  }
  
  /// Linux's current_exe reads this link. Darwin has no procfs, so ask the
-@@ -1484,11 +1502,11 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+@@ -1484,11 +1503,11 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
              b.emit(mov_sp(FP, SP));
              cap_count(&mut b, X2);
              if slot == IMP_READ {
@@ -110,7 +111,7 @@ index da684c3aa088ff7e71f1b3078dd5c74c9746effc..f37cce451d459c2dad0718787751164d
                  b.emit(movz(X0, 0, 0));
                  b.b(done);
                  b.bind(read);
-@@ -1500,29 +1518,18 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+@@ -1500,29 +1519,18 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
              b.emit(RET);
          }
          CallKind::Vectored(slot) => {
@@ -144,7 +145,7 @@ index da684c3aa088ff7e71f1b3078dd5c74c9746effc..f37cce451d459c2dad0718787751164d
              b.bind(done);
              b.emit(mov_sp(SP, FP));
              b.emit(ldp_post(FP, LR, SP, 2));
-@@ -2727,27 +2734,25 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+@@ -2727,27 +2735,25 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
              // With an offset of -1, Linux uses the file's own position. Darwin has none of the flags.
              let refused = b.new_label();
              let at_position = b.new_label();
@@ -177,7 +178,7 @@ index da684c3aa088ff7e71f1b3078dd5c74c9746effc..f37cce451d459c2dad0718787751164d
              b.emit(movn(X0, 94, 0)); // -95 (-EOPNOTSUPP)
              b.bind(done);
 diff --git a/rattle/docs/macos.md b/rattle/docs/macos.md
-index 34997e1eb11799c6906cb4457867237cf752c729..09d104ce8f949f4ac9f51717b685cc2bfe081220 100644
+index 34997e1eb..09d104ce8 100644
 --- a/rattle/docs/macos.md
 +++ b/rattle/docs/macos.md
 @@ -93,7 +93,7 @@ If you call the compiler yourself, **pass the target explicitly**. The host in `
@@ -190,7 +191,7 @@ index 34997e1eb11799c6906cb4457867237cf752c729..09d104ce8f949f4ac9f51717b685cc2b
  
  ## If it fails
 diff --git a/rattle/tests/programs/linux/empty_message/src/main.rt b/rattle/tests/programs/linux/empty_message/src/main.rt
-index 40cb2f4d87b5763e52fce9a0838bcc694c9540c4..691843f176123a1ff972a3c1bf2b6f31a5f9dab6 100644
+index 40cb2f4d8..691843f17 100644
 --- a/rattle/tests/programs/linux/empty_message/src/main.rt
 +++ b/rattle/tests/programs/linux/empty_message/src/main.rt
 @@ -54,6 +54,13 @@ fn main() -> io::Result<()> {
@@ -208,7 +209,7 @@ index 40cb2f4d87b5763e52fce9a0838bcc694c9540c4..691843f176123a1ff972a3c1bf2b6f31
      near.send(b"")?;
      let answer = io::receive_message(socket, &mut none, &mut [], 0);
 diff --git a/rattle/tests/programs/linux/empty_read/src/main.rt b/rattle/tests/programs/linux/empty_read/src/main.rt
-index e2bbe85717423b8466c7979aebec8e23d272896f..3f13b3a41e5621a925a4697fc778980a0f481da4 100644
+index e2bbe8571..604606054 100644
 --- a/rattle/tests/programs/linux/empty_read/src/main.rt
 +++ b/rattle/tests/programs/linux/empty_read/src/main.rt
 @@ -1,11 +1,12 @@
@@ -226,7 +227,7 @@ index e2bbe85717423b8466c7979aebec8e23d272896f..3f13b3a41e5621a925a4697fc778980a
  use std::io::{self, IoSlice, IoSliceMut};
  use std::os::fd::AsRawFd;
  use std::os::linux;
-@@ -18,6 +19,9 @@ const CLOSED: u32 = 900;
+@@ -18,10 +19,16 @@ const CLOSED: u32 = 900;
  /// EBADF.
  const BAD_DESCRIPTOR: u16 = 9;
  
@@ -236,7 +237,14 @@ index e2bbe85717423b8466c7979aebec8e23d272896f..3f13b3a41e5621a925a4697fc778980a
  /// The offset that stands for the file's own position.
  const AT_POSITION: usize = usize::MAX;
  
-@@ -40,6 +44,29 @@ fn main() -> io::Result<()> {
+ fn main() -> io::Result<()> {
++    let scratch = std::env::var("TEST_TMPDIR").unwrap();
++    std::env::set_current_dir(scratch.as_str())?;
++
+     let (near, far) = UnixDatagram::pair()?;
+     far.set_read_timeout(Some(Duration::from_secs(2)))?;
+     let socket = far.as_raw_fd() as u32;
+@@ -40,6 +47,29 @@ fn main() -> io::Result<()> {
      assert!(far.recv(&mut byte)? == 1);
      assert!(byte == *b"b");
  
@@ -266,7 +274,7 @@ index e2bbe85717423b8466c7979aebec8e23d272896f..3f13b3a41e5621a925a4697fc778980a
      // With room, a datagram is taken as before.
      near.send(b"c")?;
      assert!(linux::read(socket, &mut byte) == 1);
-@@ -50,6 +77,20 @@ fn main() -> io::Result<()> {
+@@ -50,6 +80,26 @@ fn main() -> io::Result<()> {
      assert!(matches!(io::read_vectored(socket, &mut none), Ok(0)));
      assert!(matches!(io::write_vectored(socket, &nothing), Ok(0)));
  
@@ -274,6 +282,12 @@ index e2bbe85717423b8466c7979aebec8e23d272896f..3f13b3a41e5621a925a4697fc778980a
 +    let directory = folder.as_raw_fd() as u32;
 +    assert!(matches!(io::read_vectored_at(directory, &mut none, 0), Ok(0)));
 +    assert!(matches!(io::read_vectored_with(directory, &mut none, 0, 0), Ok(0)));
++
++    // Nor does a file's limit count, however far the offset is.
++    let file = File::create("target")?;
++    let target = file.as_raw_fd() as u32;
++    assert!(matches!(io::write_vectored_at(target, &nothing, usize::MAX >> 1), Ok(0)));
++    assert!(matches!(io::write_vectored_with(target, &nothing, usize::MAX >> 1, 0), Ok(0)));
 +
 +    // A socket has no position, and a file open for reading can't be written.
 +    let answer = io::read_vectored_at(socket, &mut none, 0);
