@@ -1,0 +1,216 @@
+diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
+index e4e36e7e4..838e32b4d 100644
+--- a/rattle/compiler/backend/arm64/src/runtime.rt
++++ b/rattle/compiler/backend/arm64/src/runtime.rt
+@@ -2504,6 +2504,7 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+             // The two headers agree up to the control message's size, which is a u64 on Linux and a u32 on
+             // Darwin, with the flags after it. A control message itself has another form, so none is sent.
+             let refused = b.new_label();
++            let has_list = b.new_label();
+             let done = b.new_label();
+             b.emit(sub_imm(SP, SP, 208));
+             b.emit(stp_off(FP, LR, SP, 24));
+@@ -2521,6 +2522,14 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+             b.emit(stp_off(X3, X4, SP, 16));
+             b.emit(add_imm(X1, SP, 128));
+             cap_buffers(&mut b, X5, X6);
++            // Linux sends a list of no buffers, and Darwin says EMSGSIZE. So it gets one empty buffer, in the 16
++            // bytes below the saved FP. Nothing has moved SP here: only a list that has buffers is copied.
++            b.cbnz(X6, has_list);
++            b.emit(str_uoff(Width::B64, XZR, SP, 22));
++            b.emit(str_uoff(Width::B64, XZR, SP, 23));
++            b.emit(add_imm(X5, SP, 176));
++            b.emit(movz(X6, 1, 0));
++            b.bind(has_list);
+             b.emit(stp_off(X5, X6, X1, 2));
+             b.call_import(IMP_SENDMSG);
+             check_posix_error(&mut b);
+@@ -2535,6 +2544,13 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+         }
+         CallKind::Recvmsg => {
+             let refused = b.new_label();
++            let look = b.new_label();
++            let no_room = b.new_label();
++            let one_empty = b.new_label();
++            let own_buffer = b.new_label();
++            let as_given = b.new_label();
++            let not_cut = b.new_label();
++            let answered = b.new_label();
+             let done = b.new_label();
+             enter(&mut b);
+             b.emit(mov_reg(X19, X1));
+@@ -2544,11 +2560,70 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+             map_message_flags(&mut b, X2);
+             // The header has another list only during the call, since Linux leaves the program's there.
+             b.emit(ldp_off(X21, X22, X19, 2));
++            // Where the buffers hold no bytes, Darwin's recvmsg of a datagram socket answers 0 at once, where
++            // Linux waits for a datagram (or says EAGAIN) and takes it. And Darwin says EMSGSIZE for a list of no
++            // buffers, which Linux takes.
++            b.emit(cmp_imm(X22, MOST_BUFFERS));
++            b.b_cond(Cond::Hi, as_given); // Darwin refuses it.
++            b.emit(mov_reg(X9, X21));
++            b.emit(mov_reg(X10, X22));
++            b.bind(look);
++            b.cbz(X10, no_room);
++            b.emit(ldr_uoff(Width::B64, X11, X9, 1));
++            b.cbnz(X11, as_given);
++            b.emit(add_imm(X9, X9, 16));
++            b.emit(sub_imm(X10, X10, 1));
++            b.b(look);
++            b.bind(no_room);
++            // The socket's type at 0, its size at 8, then the descriptor and the flags.
++            b.emit(sub_imm(SP, SP, 32));
++            b.emit(stp_off(X0, X2, SP, 2));
++            b.emit(str_uoff(Width::B64, XZR, SP, 0));
++            b.emit(movz(X9, 4, 0));
++            b.emit(str_uoff(Width::B64, X9, SP, 1));
++            b.emit(movz(X1, 0xffff, 0)); // SOL_SOCKET
++            b.emit(movz(X2, 0x1008, 0)); // SO_TYPE
++            b.emit(mov_sp(X3, SP));
++            b.emit(add_imm(X4, SP, 8));
++            b.call_import(IMP_GETSOCKOPT); // It leaves the type 0 for what is not a socket.
++            b.emit(ldr_uoff(Width::B64, X9, SP, 0));
++            b.emit(ldp_off(X0, X2, SP, 2));
++            b.emit(add_imm(SP, SP, 32));
++            b.emit(mov_reg(X1, X19));
++            b.emit(movz(X4, 1, 0));
++            b.emit(cmp_imm(X9, 1)); // SOCK_STREAM
++            b.b_cond(Cond::Hi, own_buffer); // a datagram socket: a byte of room, which is not counted
++            b.cbz(X22, one_empty);
++            b.b(as_given);
++            b.bind(one_empty);
++            b.emit(movz(X4, 0, 0));
++            // One buffer of our own, of X4 bytes: the list at 0, and its byte at 16.
++            b.bind(own_buffer);
++            b.emit(sub_imm(SP, SP, 32));
++            b.emit(add_imm(X3, SP, 16));
++            b.emit(stp_off(X3, X4, SP, 0));
++            b.emit(mov_sp(X3, SP));
++            b.emit(movz(X4, 1, 0));
++            b.emit(stp_off(X3, X4, X19, 2));
++            b.call_import(IMP_RECVMSG);
++            b.emit(add_imm(SP, SP, 32));
++            // The byte is more than the caller's room: answer 0, and say that the datagram was cut.
++            b.emit(cmp_imm(X0, 0));
++            b.b_cond(Cond::Le, not_cut);
++            b.emit(ldr_uoff(Width::B32, X9, X19, 11));
++            b.emit(movz(X10, 0x10, 0)); // Darwin's MSG_TRUNC
++            b.emit(orr_reg(X9, X9, X10));
++            b.emit(str_uoff(Width::B32, X9, X19, 11));
++            b.emit(movz(X0, 0, 0));
++            b.bind(not_cut);
++            b.b(answered);
++            b.bind(as_given);
+             b.emit(mov_reg(X3, X21));
+             b.emit(mov_reg(X4, X22));
+             cap_buffers(&mut b, X3, X4);
+             b.emit(stp_off(X3, X4, X19, 2));
+             b.call_import(IMP_RECVMSG);
++            b.bind(answered);
+             b.emit(stp_off(X21, X22, X19, 2));
+             check_posix_error(&mut b);
+             b.emit(cmp_imm(X0, 0));
+diff --git a/rattle/tests/programs/linux/empty_message/BUILD.bazel b/rattle/tests/programs/linux/empty_message/BUILD.bazel
+new file mode 100644
+index 000000000..202d9552d
+--- /dev/null
++++ b/rattle/tests/programs/linux/empty_message/BUILD.bazel
+@@ -0,0 +1,11 @@
++# Copyright 2026 Rattle Foundation contributors
++# SPDX-License-Identifier: Apache-2.0
++
++load("//tests:defs.bzl", "program_test")
++
++# The interpreter has no sockets.
++program_test(
++    name = "empty_message",
++    interpret = False,
++    deps = ["//library/std"],
++)
+diff --git a/rattle/tests/programs/linux/empty_message/proofs/Lib.antt b/rattle/tests/programs/linux/empty_message/proofs/Lib.antt
+new file mode 100644
+index 000000000..44f6ba380
+--- /dev/null
++++ b/rattle/tests/programs/linux/empty_message/proofs/Lib.antt
+@@ -0,0 +1,4 @@
++-- Copyright 2026 Rattle Foundation contributors
++-- SPDX-License-Identifier: Apache-2.0
++
++pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+diff --git a/rattle/tests/programs/linux/empty_message/src/main.rt b/rattle/tests/programs/linux/empty_message/src/main.rt
+new file mode 100644
+index 000000000..40cb2f4d8
+--- /dev/null
++++ b/rattle/tests/programs/linux/empty_message/src/main.rt
+@@ -0,0 +1,71 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! `sendmsg` and `recvmsg` with no bytes to move, as on Linux: a list of no buffers sends an empty datagram, and a
++//! receive with no room waits for a datagram and takes it.
++
++#![dialect(Rust)]
++
++use std::io::{self, IoSliceMut, Read, Write};
++use std::os::fd::AsRawFd;
++use std::os::unix::net::{UnixDatagram, UnixStream};
++use std::time::Duration;
++
++const NO_WAIT: u32 = 0x40;
++
++const CUT: usize = 0x20;
++
++/// EAGAIN.
++const NOTHING_THERE: u16 = 11;
++
++fn main() -> io::Result<()> {
++    let (near, far) = UnixDatagram::pair()?;
++    far.set_read_timeout(Some(Duration::from_millis(300)))?;
++    let socket = far.as_raw_fd() as u32;
++
++    // Nothing there: both wait until the timeout.
++    let mut none: [IoSliceMut<'_>; 0] = [];
++    let answer = io::receive_message(socket, &mut none, &mut [], 0);
++    assert!(matches!(answer, Err(error) if error.0 == NOTHING_THERE));
++    let mut empty: [u8; 0] = [];
++    let mut list = [IoSliceMut::new(&mut empty)];
++    let answer = io::receive_message(socket, &mut list, &mut [], 0);
++    assert!(matches!(answer, Err(error) if error.0 == NOTHING_THERE));
++
++    // No buffers send a datagram of no bytes.
++    assert!(matches!(io::send_message(near.as_raw_fd() as u32, &[], &[], 0), Ok(0)));
++    let mut byte = [7; 1];
++    assert!(far.recv(&mut byte)? == 0);
++
++    // No buffers take a datagram, and say that it was cut.
++    near.send(b"x")?;
++    let answer = io::receive_message(socket, &mut none, &mut [], 0);
++    assert!(matches!(answer, Ok(it) if it.count == 0 && it.flags == CUT));
++    let answer = io::receive_message(socket, &mut none, &mut [], NO_WAIT);
++    assert!(matches!(answer, Err(error) if error.0 == NOTHING_THERE));
++
++    // So do buffers of no bytes, and the byte of the datagram is written nowhere.
++    near.send(b"y")?;
++    let mut first: [u8; 0] = [];
++    let mut second: [u8; 0] = [];
++    let mut two = [IoSliceMut::new(&mut first), IoSliceMut::new(&mut second)];
++    let answer = io::receive_message(socket, &mut two, &mut [], 0);
++    assert!(matches!(answer, Ok(it) if it.count == 0 && it.flags == CUT));
++    let answer = io::receive_message(socket, &mut none, &mut [], NO_WAIT);
++    assert!(matches!(answer, Err(error) if error.0 == NOTHING_THERE));
++
++    // A datagram of no bytes is not cut.
++    near.send(b"")?;
++    let answer = io::receive_message(socket, &mut none, &mut [], 0);
++    assert!(matches!(answer, Ok(it) if it.count == 0 && it.flags == 0));
++
++    // A stream with bytes there keeps them.
++    let (mut writer, mut reader) = UnixStream::pair()?;
++    writer.write_all(b"abc")?;
++    let answer = io::receive_message(reader.as_raw_fd() as u32, &mut none, &mut [], NO_WAIT);
++    assert!(matches!(answer, Ok(it) if it.count == 0 && it.flags == 0));
++    assert!(matches!(io::send_message(writer.as_raw_fd() as u32, &[], &[], 0), Ok(0)));
++    let mut rest = [0; 8];
++    assert!(reader.read(&mut rest)? == 3);
++    Ok(())
++}
