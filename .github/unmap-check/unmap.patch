@@ -1,22 +1,39 @@
 diff --git a/FORK-CHANGES.yaml b/FORK-CHANGES.yaml
-index 0a3204518..251936554 100644
+index 0a3204518..02d571a57 100644
 --- a/FORK-CHANGES.yaml
 +++ b/FORK-CHANGES.yaml
-@@ -25,6 +25,12 @@ files:
+@@ -25,14 +25,27 @@ files:
    - {"path": "rattle/examples/zlib/benchmark/README.md", "change": "edited", "why": "Document the warm-up for large files (#90)"}
    - {"path": "rattle/examples/zlib/benchmark/codecs.js", "change": "edited", "why": "Read /proc/cpuinfo only when the rattle-assembly builds are asked for, so a saved report can be read on another machine"}
    - {"path": "rattle/examples/zlib/benchmark/time-batch.js", "change": "edited", "why": "Warm up even when every partner file is at least 12 MiB (#90)"}
-+  - {"path": "rattle/library/heap/proofs/Calling/Vacant.antt", "change": "edited", "why": "What a call of `host::released` gives, for the proof of `mapping::release`"}
-+  - {"path": "rattle/library/heap/proofs/Lib.antt", "change": "edited", "why": "Export the answer for `host::released`"}
-+  - {"path": "rattle/library/heap/proofs/Mapping.antt", "change": "edited", "why": "`mapping::release` calls `host::released`"}
-+  - {"path": "rattle/library/heap/src/alloc.rt", "change": "edited", "why": "`DECLINING` comes from `host`, since on macOS a mapping of a large block has to be whole 16 KiB pages"}
++  - {"path": "rattle/library/heap/src/alloc.rt", "change": "edited", "why": "`DECLINING` comes from `host`, since on macOS a mapping of a large block has to be whole 16 KiB pages; the guard of `map_aligned` subtracts the most that a mapping is longer by on any target"}
 +  - {"path": "rattle/library/heap/src/lib.rt", "change": "edited", "why": "`mod host;`, for what depends on the target"}
-+  - {"path": "rattle/library/heap/src/mapping.rt", "change": "edited", "why": "`release` unmaps `host::released` of the size, which on macOS is whole 16 KiB pages"}
++  - {"path": "rattle/library/heap/specs/State.antt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/heap/proofs/Alloc/Answers.antt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/heap/proofs/Calling/Vacant.antt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/heap/proofs/Laws/Shapes.antt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/heap/proofs/Lib.antt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/heap/proofs/Local/Ends.antt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/heap/proofs/Local/Lifespan.antt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/heap/proofs/Vacant/Mapping.antt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/heap/src/vacant.rt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/third_party/mimalloc/heap/src/local.rt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/third_party/mimalloc/heap/src/local/ending.rt", "change": "edited", "why": "A mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
    - {"path": "rattle/library/std/src/net/dns/settings.rt", "change": "edited", "why": "Read a nameserver's zone as its scope id instead of skipping the line (#148, #105)"}
    - {"path": "rattle/library/std/src/os/unix.rt", "change": "edited", "why": "`pub mod process;` for `ExitStatusExt` (#237)"}
    - {"path": "rattle/library/third_party/rust/std/src/process.rt", "change": "edited", "why": "The modules `child`, `command`, `spawn` and `status`, and their `pub use`, for `Command`, `Stdio`, `Output`, `Child` and `ExitStatus` (#237)"}
+   - {"path": "rattle/library/std/tests/system/dns/messages.rt", "change": "edited", "why": "Test a nameserver with a zone (#148)"}
+   - {"path": "rattle/library/std/tests/system/dns/messages.txt", "change": "edited", "why": "Expected output for that test (#148)"}
+   - {"path": "rattle/library/heap/src/size.rt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233)"}
+-  - {"path": "rattle/library/heap/specs/Sizes.antt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233)"}
+-  - {"path": "rattle/library/heap/specs/Lib.antt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233)"}
++  - {"path": "rattle/library/heap/specs/Sizes.antt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233); a mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
++  - {"path": "rattle/library/heap/specs/Lib.antt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233); a mapping is a whole number of pages of its target (`host::whole`), so that all of it can be unmapped on macOS"}
+   - {"path": "rattle/library/heap/proofs/Size.antt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233)"}
+   - {"path": "rattle/library/heap/proofs/Calling/Specs.antt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233)"}
+   - {"path": "rattle/library/heap/proofs/Calling/LocalCalls.antt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233)"}
 diff --git a/rattle/bootstrap/macos/README.md b/rattle/bootstrap/macos/README.md
-index 96419ad29..dc8218d8f 100644
+index 96419ad29..c6d9286d9 100644
 --- a/rattle/bootstrap/macos/README.md
 +++ b/rattle/bootstrap/macos/README.md
 @@ -206,7 +206,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
@@ -24,7 +41,7 @@ index 96419ad29..dc8218d8f 100644
  | `poll` events | IN 1, PRI 2, OUT 4, ERR 8, HUP 0x10, NVAL 0x20 | the same | none needed. WRNORM, RDBAND, WRBAND and RDHUP differ, and `std` uses none of them |
  | Most bytes in one call | 0x7FFFF000, and a call that asks for more moves up to that many | 0x7FFFFFFF, and a call that asks for more gives EINVAL, also if a list of buffers has more in all | `cap_count` and `cap_buffers` cut at Linux's number. `tests/large_counts` on a Mac |
 -| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable |
-+| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` unmaps only the pages of 16 KiB that lie whole in the range. A page that is only partly in the range stays mapped, also once all of its parts have been unmapped one at a time. So does the last page of a mapping that is unmapped with its own size, if that size, rounded up to 4 KiB, isn't a multiple of 16 KiB. The heap's large blocks are whole units of 512 KiB here, and it rounds the size of its other mappings up to 16 KiB when it gives them back (`released` in `library/heap/src/host.arm64-macos.rt`), so what it unmaps goes in full. Test `tests/unmap_parts` on a Mac |
++| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` unmaps only the pages of 16 KiB that lie whole in the range. A page that is only partly in the range stays mapped, also once all of its parts have been unmapped one at a time. So does the last page of a mapping that is unmapped with its own size, if that size, rounded up to 4 KiB, isn't a multiple of 16 KiB. The sizes of the heap's mappings, rounded up so, all are (`whole` in `library/heap/src/host.arm64-macos.rt` rounds up the small ones), so what the heap unmaps goes in full. Test `tests/unmap_parts` on a Mac |
  | `uname`, `getrlimit`, `prlimit64`, `statfs` | | | Not reachable. Darwin's `utsname` has 5 fields of 256 bytes, 1,280 in all, and Linux's 390 |
  | Structures | `stat` 144 bytes, `dirent64`, `sockaddr_in6` 28 bytes | `stat` 144 bytes of another order, `dirent` with a 64-bit inode, `sockaddr_in6` with a length byte | `emit_translate_stat_buf`, `Getdents64`, `map_sockaddr`. `timespec` (16 bytes) and `pollfd` (8) are the same. Darwin gives a Unix path address the length that it was bound with, and `shorten_unix` ends it after the path's first zero, as Linux does, if the room shows that zero. Test `tests/programs/linux/unix_address` |
  
@@ -183,11 +200,42 @@ index e4e36e7e4..a5a6bcef0 100644
  
      b.emit(ldp_off(BASE_REG, LIMIT_REG, SP, 4));
      b.emit(ldp_off(X19, TLS_REG, SP, 2));
+diff --git a/rattle/library/heap/proofs/Alloc/Answers.antt b/rattle/library/heap/proofs/Alloc/Answers.antt
+index 9454707f9..48aa2de5a 100644
+--- a/rattle/library/heap/proofs/Alloc/Answers.antt
++++ b/rattle/library/heap/proofs/Alloc/Answers.antt
+@@ -89,3 +89,11 @@ alloc-usual_align = record {
+     | inr more ↦ subst Claim (sym more.value-is) (it.requires, mod_self it.args.align)
+   ];
+ }
++
++pub host-whole : needs.host-whole-needs
++host-whole = record {
++  returns = λ it. grind;
++  overflow_sub-result = λ it. grind;
++  overflow_add-result = λ it. grind;
++  overflow_mul-result = λ it. grind;
++}
 diff --git a/rattle/library/heap/proofs/Calling/Vacant.antt b/rattle/library/heap/proofs/Calling/Vacant.antt
-index ab7d9c511..9a8944bc6 100644
+index ab7d9c511..194abf89d 100644
 --- a/rattle/library/heap/proofs/Calling/Vacant.antt
 +++ b/rattle/library/heap/proofs/Calling/Vacant.antt
-@@ -12,7 +12,8 @@ use Rattle.heap.crate.contracts {𝓁} as private_contracts
+@@ -2,17 +2,20 @@
+ -- SPDX-License-Identifier: Apache-2.0
+ 
+ -- The same three, for `vacant.rt` and what only it needs of `mapping.rt`.
+-from RattleGenerated.Prelude use ThisTarget
++from RattleGenerated.Prelude use Lift, ThisTarget
+ mod Vacant {𝓁} ⦃this_target : ThisTarget⦄ where
+-from Prim.Native.Nat use ℕ
++from Prim.Native.Nat use ℕ, ◌≤◌
+ from Rattle.core.specs.Lemmas.Steps.Fallible {𝓁} use asking_fallibly
+-from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use and_scalar, nth_number, nth_pointer, only_starred
++from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
++    and_scalar, nth_number, nth_pointer, only_starred, with_plain
++use Rattle.core.specs.Lemmas.Written
+ use Rattle.heap.contracts {𝓁} as contracts
+ use Rattle.heap.crate.contracts {𝓁} as private_contracts
  use Rattle.heap.crate.goals {𝓁} as goals
  from Rattle.heap.crate.proofs.Calling.Bodies {𝓁} use
      Body, Call, Here, Lists, Spec, a_pointer, a_size, any_in, any_out, arguments_read, before,
@@ -197,109 +245,451 @@ index ab7d9c511..9a8944bc6 100644
  use Rattle.heap.crate.src
  use Rattle.heap.specs as specs
  from RattleAssertions.Assertion {𝓁} use Resources
-@@ -30,8 +31,9 @@ from RattleSpecs.Proofs.SepQuantifiers use give
- from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
+@@ -31,7 +34,7 @@ from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
  from RattleStatements.Goal {𝓁} use Budget
  from RattleStatements.Use {𝓁} use calls_function
-+from std.Logic use Lift
  from std.List use List, [], ◌∷◌
 -from std.Path use refl
-+from std.Path use ap, refl, ◌∙◌, ◌≡◌
++from std.Path use refl, subst, ◌≡◌
  
  mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
    abbrev pub mapping_fresh : (size : ℕ) → Spec
-@@ -40,6 +42,17 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
-         [ (usize_type, a_usize size) ]
-         ftrue λ result. specs.unless_failed result (specs.new_mapping result size)
+@@ -46,6 +49,18 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+         [ (raw_pointer_type, ptr start), (usize_type, a_usize size) ]
+         (specs.mapping start size) λ _. ftrue
  
-+  -- The call gives back its argument.
-+  abbrev pub host_released : (size : ℕ) → Spec
-+  host_released size = record {
-+    arguments = [ (usize_type, a_usize size) ];
++  abbrev pub host_whole : (size : ℕ) → Spec
++  host_whole size = record {
++    arguments = [
++      (usize_type, a_usize size),
++    ];
 +    pre = ftrue;
 +    result = usize_type;
-+    Out = Unit {0};
-+    value = λ _. a_usize size;
++    Out = Unit;
++    value = λ _. a_usize (specs.whole_size size);
 +    post = λ _. ftrue;
 +  }
 +
-   abbrev pub mapping_release : (start : Pointer) (size : ℕ) → Spec
-   mapping_release start size =
-       giving nothing_much
-@@ -107,6 +120,20 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+   abbrev pub vacant_take : (wanted : ℕ) → Spec
+   vacant_take wanted =
+       giving a_pointer
+@@ -120,6 +135,21 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                  λ _. asking_fallibly refl B.wanted ⦃free = here.allocates⦄ tt)
-           (any_out here.basics a_pointer)
+           (any_out here.basics nothing_much)
  
-+    pub to_host_released :
-+        Lists uses (calls_function contracts.host-released-contract)
-+        → (size : ℕ)
-+        → Call B τ t (callee contracts.host-released-contract) (host_released size)
-+    to_host_released listed size =
-+        calling here contracts.host-released-contract (record {}) listed
-+          (passing tt (host_released size)) (tt, refl) refl (one_down here)
-+          (only_starred (and_scalar here.basics _ (a_usize size)
-+                  itself)
-+                λ _. asking_fallibly refl B.wanted ⦃free = here.allocates⦄ tt)
-+          λ _ typed.
-+            plain_out here.basics a_size (λ result. Lift {0, 𝓁} (result ≡ size))
-+              typed λ x is holds. giving_out (host_released size) tt (is ∙ ap a_usize holds.lower)
++    pub to_host_whole :
++        Lists uses (calls_function contracts.host-whole-contract)
++        → (size : ℕ) → size ≤ 4194304
++        → Call B τ t (callee contracts.host-whole-contract) (host_whole size)
++    to_host_whole listed size small =
++        calling here contracts.host-whole-contract (record {}) listed
++          (passing tt (host_whole size)) (tt, refl) refl (one_down here)
++          (and_scalar here.basics _ (a_usize size) itself
++            ⨾ with_plain λ _. Written.asking_fallibly refl B.wanted ⦃free = here.allocates⦄ small)
++          λ v typed.
++            plain_out here.basics a_size
++              (λ result. Lift {0, 𝓁} (result ≡ specs.whole_size size)) typed
++              λ x is holds.
++                giving_out (host_whole size) tt (subst (λ n. v ≡ a_usize n) holds.lower is)
 +
-     pub to_mapping_release :
-         Lists uses (calls_function contracts.mapping-release-contract)
-         → (start : Pointer) (size : ℕ)
+     pub to_vacant_take :
+         Lists uses (calls_function contracts.vacant-take-contract)
+         → (wanted : ℕ) → specs.HasSegments → specs.FitsSegment wanted
+diff --git a/rattle/library/heap/proofs/Laws/Shapes.antt b/rattle/library/heap/proofs/Laws/Shapes.antt
+index 38e80b352..1372ee492 100644
+--- a/rattle/library/heap/proofs/Laws/Shapes.antt
++++ b/rattle/library/heap/proofs/Laws/Shapes.antt
+@@ -201,7 +201,8 @@ mod _ ⦃D : Declarations⦄ where
+         × (segment_size % (struct_shape segment_layouts).align ≡ 0)
+         × IsSoundIn local_order local_fields local_layouts
+         × (leb heads_shape.size size_limit ≡ true)
+-        × (4096 % (shape_in local_order local_layouts).align ≡ 0)
++        × ((4096 % (shape_in local_order local_layouts).align ≡ 0)
++          × (leb (shape_in local_order local_layouts).size 4194304 ≡ true))
+         × IsSound recent_fields recent_layouts
+         × (leb (array_shape pointer 65).size size_limit ≡ true)
+         × (leb (array_shape usize 65).size size_limit ≡ true)
+@@ -222,14 +223,14 @@ checks D bits32 most e =
+     let four : 4 ≡ min 4 D.target.int_max_align = omega in
+     subst (Checks ⦃D = record D { target = record D.target { pointer_size = bits32 } }⦄)
+       (λ i. (sym e i, four i))
+-      (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl,
+-        refl, refl)
++      (refl, refl, refl, refl, refl, refl, refl, refl, refl, (refl, refl), refl, refl, refl, refl,
++        refl, refl, refl)
+ checks D bits64 most e =
+     let eight : 8 ≡ min 8 D.target.int_max_align = omega in
+     subst (Checks ⦃D = record D { target = record D.target { pointer_size = bits64 } }⦄)
+       (λ i. (sym e i, eight i))
+-      (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl,
+-        refl, refl)
++      (refl, refl, refl, refl, refl, refl, refl, refl, refl, (refl, refl), refl, refl, refl, refl,
++        refl, refl, refl)
+ 
+ one_more : {A B : Type 0} (f : A → Option B) (x : A) {y : B} (xs : List A) {ys : List B}
+     → f x ≡ some y
+@@ -368,7 +369,7 @@ mod _ ⦃D : Declarations⦄ where
+       → 3 ≤ D.limits.max_type_depth
+       → word_bytes D.target ≤ D.target.int_max_align
+       → D.target.pointer_align ≡ word_bytes D.target
+-      → 4096 % type_align LocalType ≡ 0
++      → (4096 % type_align LocalType ≡ 0) × type_size LocalType ≤ 4194304
+   local_aligned declared has_recent has_lent has_run deep most e =
+       let good : Checks alignments = checks D D.target.pointer_size most e in
+       let spare = D.limits.max_type_depth - 3 in
+@@ -416,4 +417,6 @@ mod _ ⦃D : Declarations⦄ where
+                             one_more f LentType (after 9) lent_laid
+                               (one_more f RunType (after 10) run_laid refl))))))))))
+             good.7 in
+-      subst (λ (l : Layout). 4096 % l.align ≡ 0) (sym (layout_is LocalType _ found)) good.9
++      subst (λ (l : Layout). (4096 % l.align ≡ 0) × l.size ≤ 4194304)
++        (sym (layout_is LocalType _ found))
++        (good.9.0, (native.Bool.leb-eq-true_iff _ _).0 good.9.1)
 diff --git a/rattle/library/heap/proofs/Lib.antt b/rattle/library/heap/proofs/Lib.antt
-index a92ed6ec8..3e062cdc5 100644
+index a92ed6ec8..90b85e92b 100644
 --- a/rattle/library/heap/proofs/Lib.antt
 +++ b/rattle/library/heap/proofs/Lib.antt
-@@ -46,7 +46,8 @@ pub from Rattle.heap.crate.proofs.Vacant.Sharing {𝓁} use
- pub from Rattle.heap.crate.proofs.Vacant.Mapping {𝓁} use
-     vacant-give_up-by_hand, vacant-map-by_hand, vacant-map_aligned-by_hand, vacant-settle-by_hand
- pub from Rattle.heap.crate.proofs.Mapping {𝓁} use
--    mapping-fresh-by_hand, mapping-map-by_hand, mapping-release-by_hand, mapping-unmap-by_hand
-+    host-released, mapping-fresh-by_hand, mapping-map-by_hand, mapping-release-by_hand,
-+    mapping-unmap-by_hand
- pub from Rattle.heap.crate.proofs.Queue {𝓁} use
-     queue-is_alone-by_hand, queue-push-by_hand, queue-remove-by_hand
- pub from Rattle.heap.crate.proofs.Lent.Tally {𝓁} use
-diff --git a/rattle/library/heap/proofs/Mapping.antt b/rattle/library/heap/proofs/Mapping.antt
-index 1ea0edcab..125e2b77f 100644
---- a/rattle/library/heap/proofs/Mapping.antt
-+++ b/rattle/library/heap/proofs/Mapping.antt
-@@ -7,11 +7,12 @@ mod Mapping {𝓁} ⦃this_target : ThisTarget⦄ where
- from Prim.Native.Nat use ℕ
- from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use naming_latest_pointer, typing_latest
- use Rattle.heap.crate.goals {𝓁} as goals
-+use Rattle.heap.crate.needs {𝓁} as needs
- from Rattle.heap.crate.proofs.Calling.Bodies {𝓁} use
-     atomic_host, call, host, leave, may_map, may_unmap
- from Rattle.heap.crate.proofs.Calling.Entries {𝓁} use in_mapping_map, in_mapping_unmap
- from Rattle.heap.crate.proofs.Calling.Vacant {𝓁} use
--    in_mapping_fresh, in_mapping_release, to_mapping_fresh, to_mapping_release
-+    in_mapping_fresh, in_mapping_release, to_host_released, to_mapping_fresh, to_mapping_release
- from Rattle.heap.crate.proofs.Laws.Basics {𝓁} use cond_in, cond_out, made_in
- from Rattle.heap.crate.proofs.Laws.Unused {𝓁} use as_used
- from Rattle.heap.specs.Basics use unless_failed
-@@ -115,6 +116,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
-                 ⨾ or_nothing (eqb p.address 0) (new_mapping p size))
-         ])
- 
-+  pub host-released : needs.host-released-needs
-+  host-released = record { returns = λ it. grind }
-+
-   pub mapping-release-by_hand : goals.mapping-release
-   unfolding raw_bytes
-   mapping-release-by_hand = in_mapping_release λ B t here τ start size. do
-@@ -123,6 +127,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
-     bytes ← obtain "bytes" itself
-     _ ← obtain "bytes" itself
-     past_copies refl
-+    _ ← call (to_host_released here refl size) [] "_" refl itself
+@@ -22,7 +22,7 @@ pub mod Alloc
+ pub from Rattle.heap.crate.proofs.Alloc.Answers {𝓁} use
+     alloc-declining, alloc-gets_new_zeros, alloc-header_of, alloc-is_medium, alloc-is_small,
+     alloc-outgrows, alloc-kept-end_slot, alloc-kept-first_slot, alloc-kept-kept_like,
+-    alloc-kept-slots_below, alloc-lent-room_for, alloc-padding, alloc-usual_align
++    alloc-kept-slots_below, alloc-lent-room_for, alloc-padding, alloc-usual_align, host-whole
+ pub from Rattle.heap.crate.proofs.Size {𝓁} use
+     size-bin_of, size-block_size, size-is_natural, size-spaced_bin_of
+ pub from Rattle.heap.crate.proofs.Segment.Lookups {𝓁} use
+diff --git a/rattle/library/heap/proofs/Local/Ends.antt b/rattle/library/heap/proofs/Local/Ends.antt
+index c7e302e5d..8f967626c 100644
+--- a/rattle/library/heap/proofs/Local/Ends.antt
++++ b/rattle/library/heap/proofs/Local/Ends.antt
+@@ -4,7 +4,7 @@
+ -- `local::new`, and `local/ending.rt`.
+ from RattleGenerated.Prelude use ThisTarget
+ mod Ends {𝓁} ⦃this_target : ThisTarget⦄ where
+-from Rattle.heap.crate.proofs.Calling.Vacant {𝓁} use to_mapping_release
++from Rattle.heap.crate.proofs.Calling.Vacant {𝓁} use to_host_whole, to_mapping_release
+ from Rattle.heap.crate.proofs.Laws.Basics {𝓁} use cond_out
+ from Rattle.heap.crate.proofs.Page.Laws {𝓁} use blocks_lend_share, blocks_page, null
+ from Rattle.heap.crate.proofs.Laws.Fields {𝓁} use masked_page, page_index
+@@ -62,10 +62,10 @@ from RattleOwnership.Meaning {𝓁} use mean
+ from RattleOwnership.Place {𝓁} use raw_bytes
+ from RattleOwnership.Setting {𝓁} use
+     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+-from RattleOwnership.Values use IsPlace, a_usize
++from RattleOwnership.Values use IsPlace, a_usize, type_size
+ from RattleSep.Obtaining use learn
+ from RattleSep.Places.Alignments use multiple_of_multiple
+-from RattleSep.Places.Laws {𝓁} use points_place, raw_room, room_place
++from RattleSep.Places.Laws {𝓁} use points_place, raw_room, raw_split, room_place
+ from RattleSep.Places.Typing use place_non_null
+ from RattleSep.Script {𝓁} use refute, ◌▸◌
+ from RattleSep.Statements.Accesses {𝓁} use loading, storing
+@@ -121,8 +121,16 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+       aligned = (atomic_host here refl).aligned;
+       wide = (atomic_host here refl).wide;
+     }
+-    spare ← call (to_shared_spare_heap here refl) [] "spare" refl itself
+     laid ← sizing refl
++    let shape =
++        local_aligned (declares here _ mir.local-Local refl)
++          (declares here _ mir.recent-Recent refl)
++          (declares here _ mir.lent-Lent refl) (declares here _ mir.run-Run refl)
++          (is_deep here 3 refl) (atomic_host here refl).aligns_words (atomic_host here refl).aligned
++    rounded ← call (to_host_whole here refl (type_size LocalType) shape.1) [] "size" refl itself
 +    past_copies refl
-     let instance allowed = may_unmap here start size
++    spare ← call (to_shared_spare_heap here refl) [] "spare" refl itself
++    past_copies refl
+     p ← call (to_mapping_map here refl spare local_mapped) [ "spare" ] "pages" refl itself
+     past_copies refl
+     assigning refl
+@@ -135,7 +143,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+     assigning refl
+     is_numbered ← branching refl λ _. do
+       past_copies refl
+-      _ ← sizing refl
+       _ ←
+           call (to_mapping_release here refl p local_mapped) [ "pages" ] "_" refl
+             (made_out p _ (grind only not_null))
+@@ -147,7 +154,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+     (block, is, on_a_page, in_space) ← obtain "pages" (made_out p _ grind)
+     have [ "pages" ] [ "pages", "bytes" ]
+         (along (λ q. allocation pages q local_mapped ∗ raw_bytes q local_mapped) is)
+-    rewriting 1 refl (ap ptr is)
++    rewriting 2 refl (ap ptr is)
+     update [] [ "token" ] (ghost emp new_atom)
+     atom ← obtain "token" itself
+     update [] [ "cells" ] (new_cells emp)
+@@ -161,15 +168,16 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+     }
+     let it : IsMapped H = (on_a_page, in_space)
+     let wide = atomic_host here refl
+-    let divides =
+-        local_aligned (declares here _ mir.local-Local refl) (declares here _ mir.recent-Recent refl)
+-          (declares here _ mir.lent-Lent refl) (declares here _ mir.run-Run refl)
+-          (is_deep here 3 refl) wide.aligns_words wide.aligned
++    let whole_record :
++        local_mapped ≡ type_size LocalType + (local_mapped - type_size LocalType) = omega
++    have [ "bytes" ] [ "bytes", "tail" ] (
++        along (raw_bytes (local_at H)) whole_record
++        ⨾ raw_split _ (type_size LocalType) (local_mapped - type_size LocalType))
+     let is_place : IsPlace LocalType (local_at H) = record {
+       valid_target = S.valid_target;
+       has_layout = laid;
+       aligned =
+-          multiple_of_multiple p.address _ 4096 divides
++          multiple_of_multiple p.address _ 4096 shape.0
+             (multiple_of_multiple p.address 4096 _ (any_host here refl).aligns_pages on_a_page);
+       not_null = grind only not_null;
+       in_space = omega;
+@@ -192,7 +200,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+     past_copies refl
+     assigning refl
+     storing "local" refl itself
+-    update [ "local", "pages", "log", "token", "cells" ] [ "local", "recent", "run" ] (
++    update [ "local", "pages", "log", "token", "cells", "tail" ] [ "local", "recent", "run" ] (
+         state_begins (declares here _ mir.local-Local refl) H (pointer_is_atomic ⦃A = pointers⦄)
+           (declares here _ mir.queue-Link refl) (declares here _ mir.lent-Lent refl) it)
+     have [ "local", "recent", "run" ] [ "local" ] (
+@@ -399,6 +407,13 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+     spare ← call (to_shared_spare_heap here refl) [] "spare" refl itself
+     past_copies refl
+     _ ← sizing refl
++    let shape =
++        local_aligned (declares here _ mir.local-Local refl)
++          (declares here _ mir.recent-Recent refl)
++          (declares here _ mir.lent-Lent refl) (declares here _ mir.run-Run refl)
++          (is_deep here 3 refl) (atomic_host here refl).aligns_words (atomic_host here refl).aligned
++    rounded ← call (to_host_whole here refl (type_size LocalType) shape.1) [] "size" refl itself
++    past_copies refl
      _ ←
-         performing [ "bytes", "pages" ] "_" refl
+         call (to_mapping_unmap here refl spare (local_at H) local_mapped)
+           [ "spare", "back", "unfilled", "filled", "recent" ] "_" refl (mono itself (applied _))
+diff --git a/rattle/library/heap/proofs/Local/Lifespan.antt b/rattle/library/heap/proofs/Local/Lifespan.antt
+index 1842442d8..0e9b898db 100644
+--- a/rattle/library/heap/proofs/Local/Lifespan.antt
++++ b/rattle/library/heap/proofs/Local/Lifespan.antt
+@@ -37,26 +37,27 @@ from RattleOwnership.Alive {𝓁} use alive, atom_alive, dead
+ from RattleOwnership.Formula {𝓁} use falive, ftrue
+ from RattleOwnership.Meaning {𝓁} use mean
+ from RattleOwnership.Model use nil
+-from RattleOwnership.Place {𝓁} use points, remainder, room
++from RattleOwnership.Place {𝓁} use points, raw_bytes, remainder, room
+ from RattleOwnership.Setting {𝓁} use
+     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+ from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+ from RattleOwnership.Tokens use entire
+-from RattleOwnership.Values use IsVariant, a_usize, raw_pointer_type
++from RattleOwnership.Values use IsVariant, a_usize, raw_pointer_type, type_size
+ from RattleSep.Obtaining use learn
+ from RattleSep.Place {𝓁} use each_field, each_type
+ from RattleSep.Places.Fields {𝓁} use points_fields, rooms_room
+-from RattleSep.Places.Laws {𝓁} use points_place, points_room, room_raw
++from RattleSep.Places.Laws {𝓁} use points_place, points_room, raw_join, room_raw
+ from RattleSep.Places.Typing use array_variants, declared_variants, the_variant
+ from RattleSep.Script {𝓁} use ◌▸◌
+ from RattleSep.Statements.Pointers {𝓁} use copies, repeated
+ from RattleSep.Statements.Scalars use usize_type
+ from RattleSpecs.Proofs.SepAssertion {𝓁} use
+-    add_emp, alone, assoc, assoc', assuming, first, itself, mono, same, second, ◌⨾◌
++    add_emp, along, alone, assoc, assoc', assuming, first, itself, mono, same, second, ◌⨾◌
+ from RattleSpecs.Proofs.SepObtaining use obtain
+ from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
+ from RattleSpecs.Proofs.SepScript {𝓁} use
+     begin, by, entailed, exact, finish, from, have, update, ◌>>=◌, ◌>>◌
++from RattleTriples.Locations use offset_by
+ from RattleTriples.Memory {𝓁} use allocation
+ from RattleTypes.Rules.Words {𝓁} use IsAtomic
+ from native.Decide use ℕ_discrete
+@@ -166,12 +167,14 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+             ∗ mean (new_log H.id)
+             ∗ atom_alive H.atom entire
+             ∗ mean (cells_from H.passes 0)
++            ∗ raw_bytes (offset_by (local_at H) (type_size LocalType))
++                (local_mapped - type_size LocalType)
+           ⇛ mean (state H running)
+             ∗ points RecentType whole (local_field H 5) no_recent
+             ∗ points RunType whole (local_field H 9) no_run
+     unfolding state_without local_backing
+     state_begins H is_atomic has_link has_lent it = by do
+-      begin [ "local", "pages", "log", "alive", "cells" ]
++      begin [ "local", "pages", "log", "alive", "cells", "tail" ]
+       positive ← obtain "log" itself
+       is_place ← learn [ "local" ] (points_place _ _ _ _)
+       have [ "local" ] [ "heads", "unfilled", "filled", "top", "id", "recent", "countdown", "plain",
+@@ -188,7 +191,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+           ▸ stack_begins delayed_block (token H.atom 0) (local_field H 3) null is_atomic refl)
+       have [ "unfilled" ] [ "unfilled" ] (empty_queue _ ⨾ alone)
+       have [ "filled" ] [ "filled" ] (empty_queue _ ⨾ alone)
+-      have [ "pages", "padding", "no padding", "lender" ] [ "backing" ] (give it)
++      have [ "pages", "padding", "no padding", "lender", "tail" ] [ "backing" ] (give it)
+       have [ "backing", "countdown", "plain", "lent" ] [ "backing" ] (
+           mono itself (
+             mono (choosing _ 0 itself)
+@@ -228,7 +231,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+             mono (for_each λ _. points_room _ _ _)
+               (mono (for_each λ _. points_room _ _ _) (lent_room (local_field H 8)))))
+       it ← obtain "backing" itself
+-      have [ "backing" ] [ "pages", "padding", "no padding", "lender" ] itself
++      have [ "backing" ] [ "pages", "padding", "no padding", "lender", "tail" ] itself
+       let count = z.1.passes.0
+       let none_full : length (c.pages full) ≡ 0 = ap length (no_pages z.1 full omega)
+       update [ "spare", "alive" ] [ "dead" ] (stack_ends H c.issued c.spare omega z.1.passes.1)
+@@ -237,7 +240,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+           queues_room 98 (first_page H) (λ q. map page_at (c.pages q))
+             (remainder Heads whole (local_field H 0) 0)
+           ⨾ rooms_room (local_field H 0) heads_variant)
+-      let kept = [ "heads", "top", "id", "countdown", "plain", "lent", "padding", "pages" ]
++      let kept = [
++          "heads", "top", "id", "countdown", "plain", "lent", "padding", "pages", "tail" ]
+       have kept [ "back" ] (
+           assuming _
+             (mean (segments (local_field H 1) [])
+@@ -255,5 +259,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+                     (mono (first _ ⨾ queue_room _ []) (mono (first _ ⨾ queue_room _ []) itself))
+                   ⨾ rooms_room (local_at H) local_variant
+                   ⨾ room_raw _ _)
++              let whole_record :
++                  type_size LocalType + (local_mapped - type_size LocalType) ≡ local_mapped = omega
++              have [ "bytes", "tail" ] [ "bytes" ] (
++                  raw_join _ (type_size LocalType) (local_mapped - type_size LocalType)
++                  ⨾ along (raw_bytes (local_at H)) whole_record)
+               exact [ "pages", "bytes" ] (choosing _ (H.block, refl, it.0, it.1) itself)))
+       finish [ "unfilled", "filled", "back" ] (choosing _ (c.unfilled, c.filled) itself)
+diff --git a/rattle/library/heap/proofs/Vacant/Mapping.antt b/rattle/library/heap/proofs/Vacant/Mapping.antt
+index 64ed988c0..2de2ba3df 100644
+--- a/rattle/library/heap/proofs/Vacant/Mapping.antt
++++ b/rattle/library/heap/proofs/Vacant/Mapping.antt
+@@ -11,8 +11,8 @@ use Rattle.heap.crate.goals {𝓁} as goals
+ from Rattle.heap.crate.proofs.Calling.Bodies {𝓁} use atomic_host, call, leave
+ from Rattle.heap.crate.proofs.Calling.Calls {𝓁} use to_segment_of, to_shared_spare_segment
+ from Rattle.heap.crate.proofs.Calling.Vacant {𝓁} use
+-    in_vacant_give_up, in_vacant_map, in_vacant_map_aligned, in_vacant_settle, to_mapping_fresh,
+-    to_mapping_release, to_vacant_map_aligned, to_vacant_settle
++    in_vacant_give_up, in_vacant_map, in_vacant_map_aligned, in_vacant_settle, to_host_whole,
++    to_mapping_fresh, to_mapping_release, to_vacant_map_aligned, to_vacant_settle
+ from Rattle.heap.crate.proofs.Laws.Basics {𝓁} use cond_in, cond_out, made_in
+ from Rattle.heap.crate.proofs.Laws.Division {𝓁} use usize_remainder
+ from Rattle.heap.crate.proofs.Laws.Unused {𝓁} use as_used
+@@ -20,7 +20,7 @@ from Rattle.heap.crate.proofs.Mapping {𝓁} use or_nothing, swaps
+ from Rattle.heap.crate.proofs.Segment.Mapping {𝓁} use cut_mapping, mend_mapping, vacant_out
+ from Rattle.heap.specs.Layout use IsSegment, Segment, SegmentType, header_of
+ from Rattle.heap.specs.Mapping {𝓁} use new_mapping
+-from Rattle.heap.specs.Sizes use extent, segment_size
++from Rattle.heap.specs.Sizes use extent, segment_size, whole_size
+ from Rattle.heap.specs.Stack use passing
+ from Rattle.heap.specs.Vacant use maybe_vacant, some_vacant
+ from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌, ◌⊢◌
+@@ -115,7 +115,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+       leave _ [ "first" ] refl aligned refl
+           (cond_out false ftrue (some_vacant aligned) grind ⨾ made_in aligned _ grind)
+     past_copies refl
+-    filler ← call (to_mapping_fresh here refl extent) [] "filler" refl itself
++    rounded ← call (to_host_whole here refl extent (grind)) [] "extent" refl itself
++    past_copies refl
++    filler ← call (to_mapping_fresh here refl (whole_size extent)) [] "filler" refl itself
+     second ← call (to_vacant_map_aligned here refl wanted known fits) [] "second" refl itself
+     past_copies refl
+     assigning refl
+@@ -124,8 +126,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+       _ ← branching refl λ not_null. do
+         past_copies refl
+         _ ←
+-            call (to_mapping_release here refl filler extent) [ "filler" ] "_" refl
+-              (cond_out false ftrue (new_mapping filler extent) grind ⨾ as_used filler extent)
++            call (to_mapping_release here refl filler (whole_size extent)) [ "filler" ] "_" refl
++              (cond_out false ftrue (new_mapping filler (whole_size extent)) grind
++                ⨾ as_used filler (whole_size extent))
+         arriving tt [] refl itself itself tt
+       arriving tt [] refl itself itself tt
+     past_copies refl
+diff --git a/rattle/library/heap/specs/Lib.antt b/rattle/library/heap/specs/Lib.antt
+index 8bbad75e4..2e2ef9308 100644
+--- a/rattle/library/heap/specs/Lib.antt
++++ b/rattle/library/heap/specs/Lib.antt
+@@ -57,7 +57,7 @@ pub from Rattle.heap.specs.Segments use
+     parked, queued, segment, unmapped, unused, used_pages, with_status
+ pub from Rattle.heap.specs.Sizes use
+     FitsSegment, Holds, IsBinFor, IsBlockSize, IsNatural, IsSmallestBin,
+-    bin_size, full, max_size, segment_size
++    bin_size, full, max_size, segment_size, whole_size
+ pub use Rattle.heap.specs.Slots as slots
+ pub from Rattle.heap.specs.Stack use Block, entries, entry_above, pile, stack
+ pub from Rattle.heap.specs.State use
+diff --git a/rattle/library/heap/specs/Sizes.antt b/rattle/library/heap/specs/Sizes.antt
+index 78ec76130..5db5add6a 100644
+--- a/rattle/library/heap/specs/Sizes.antt
++++ b/rattle/library/heap/specs/Sizes.antt
+@@ -7,6 +7,13 @@ from native.Bool use eqb, ltb
+ from std.Bool use cond
+ from std.Path use ◌≡◌
+ 
++-- What `host::whole` rounds to. The proofs are about x86_64-linux, where nothing has to be rounded.
++abbrev pub page_grain : ℕ
++page_grain = 1
++
++abbrev pub whole_size : ℕ → ℕ
++whole_size n = (n + (page_grain - 1)) / page_grain * page_grain
++
+ abbrev pub segment_size : ℕ
+ segment_size = 2097152
+ 
+diff --git a/rattle/library/heap/specs/State.antt b/rattle/library/heap/specs/State.antt
+index 234823b7c..b62d8779b 100644
+--- a/rattle/library/heap/specs/State.antt
++++ b/rattle/library/heap/specs/State.antt
+@@ -4,7 +4,7 @@
+ -- What one heap owns, and what all heaps share.
+ from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+ from Rattle.heap.specs.Basics use
+-    IsIn, below, cells_from, each, has_pointer, has_size, if_null, token
++    IsIn, below, cells_from, each, has_pointer, has_size, if_null, token, unused_bytes
+ from Rattle.heap.specs.Counter use counter
+ from Rattle.heap.specs.Layout use HasLink, Page, header_of, page_at
+ from Rattle.heap.specs.Lent use lent, run
+@@ -16,7 +16,7 @@ from Rattle.heap.specs.Pages use
+ from Rattle.heap.specs.Queue use queue
+ from Rattle.heap.specs.Recent use recent
+ from Rattle.heap.specs.Segments use Entry, loose, page_in, segment, unstacked, used_pages
+-from Rattle.heap.specs.Sizes use FitsSegment, bin_size, full
++from Rattle.heap.specs.Sizes use FitsSegment, bin_size, full, whole_size
+ from Rattle.heap.specs.Stack use lent_stack, stack
+ from Rattle.heap.specs.Vacant use shared_spares, spare_segment
+ use Rattle.heap.types as types
+@@ -38,10 +38,11 @@ use RattleOwnership.Stage
+ from RattleOwnership.Values use
+     IsPlace, bool_of, field_pointer, pointer_of, raw_pointer_type, type_size
+ from RattleSpecs.Thread use fstage_keys
++from RattleTriples.Locations use offset_by
+ from RattleSpecs.Threads use fthread_cell
+ from native.Bool use eqb
+ from native.List use length
+-from std.Bool use cond, true
++from std.Bool use cond, false, true
+ from std.List use List, [], map, ◌++◌, ◌∷◌
+ from std.Logic use ◌⊎◌
+ from std.Option use none
+@@ -154,7 +155,7 @@ mod _ ⦃D : Declarations⦄ where
+       ⋆ each members λ e. segment e ⋆ unstacked e.segment
+ 
+   abbrev pub local_mapped : ℕ
+-  local_mapped = type_size LocalType
++  local_mapped = whole_size (type_size LocalType)
+ 
+   abbrev pub IsMapped : Local → Type 0
+   IsMapped H =
+@@ -166,7 +167,9 @@ mod _ ⦃D : Declarations⦄ where
+       fatom (has_allocation pages (local_at H) local_mapped)
+       ⋆ fatom (has_remainder LocalType whole (local_at H) 0)
+       ⋆ fatom (has_remainder (array_of raw_pointer_type 98) whole (local_field H 0) 0)
+-      ⋆ lent_stack delayed_block [ H.atom ] (local_field H 3))
++      ⋆ lent_stack delayed_block [ H.atom ] (local_field H 3)
++      ⋆ unused_bytes false (offset_by (local_at H) (type_size LocalType))
++          (local_mapped - type_size LocalType))
+ 
+   abbrev pub countdown {𝓁} : Local → Formula {𝓁}
+   countdown H =
 diff --git a/rattle/library/heap/src/alloc.rt b/rattle/library/heap/src/alloc.rt
-index baafe864f..e77fb0551 100644
+index baafe864f..d5e33c2fd 100644
 --- a/rattle/library/heap/src/alloc.rt
 +++ b/rattle/library/heap/src/alloc.rt
 @@ -14,6 +14,7 @@ pub use kept::{has as has_kept, release as release_kept};
@@ -310,42 +700,57 @@ index baafe864f..e77fb0551 100644
  use crate::size::{MAPPING_UNIT, MAX_SMALL, SEGMENT};
  
  /// These add up to the heap's largest block, since it aligns by taking more.
-@@ -76,9 +77,6 @@ unsafe impl Allocator for Heap {
+@@ -76,8 +77,8 @@ unsafe impl Allocator for Heap {
      }
  }
  
 -/// A mapping that is longer than whole units by this declines huge pages. New zeros may be touched here and there.
 -const DECLINING: usize = 4096;
--
++/// The most that a mapping is longer by than its block needs, beside whole units, on any target.
++const MOST_EXTRA: usize = 4096;
+ 
  /// A smaller block of a usual alignment isn't mapped with the size of a huge page, which would ask for one.
  const LEAST_DECLINING: usize = 3 * MAPPING_UNIT - DECLINING;
- 
+@@ -270,7 +271,7 @@ fn map_aligned(size: usize, align: usize, extra: usize) -> *mut u8
+     requires { specs.IsAlignment align × extra ≤ 4096 }
+     ensures* { specs.alloc.mapped result size align }
+ {
+-    let most = !0 - HEADER - SEGMENT - DECLINING;
++    let most = !0 - HEADER - SEGMENT - MOST_EXTRA;
+     if align > most || size > most - align {
+         return 0 as *mut u8;
+     }
 diff --git a/rattle/library/heap/src/host.aarch64-linux.rt b/rattle/library/heap/src/host.aarch64-linux.rt
 new file mode 100644
-index 000000000..8dd723532
+index 000000000..272a46ba5
 --- /dev/null
 +++ b/rattle/library/heap/src/host.aarch64-linux.rt
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,19 @@
 +// Copyright 2026 Rattle Foundation contributors
 +// SPDX-License-Identifier: Apache-2.0
 +
 +//! What depends on the target.
 +
-+/// A mapping that is longer than whole units by this declines huge pages. New zeros may be touched here and there.
 +pub const DECLINING: usize = 4096;
 +
-+/// How much `mapping::release` unmaps of a mapping of this size.
-+pub fn released(size: usize) -> usize
-+    ensures { result ≡ size }
++/// The host rounds a mapping up to its pages and unmaps all of them, so nothing has to be rounded here: a page
++/// of one byte says that.
++const PAGE: usize = 1;
++
++/// What to ask the host for when `size` bytes are needed: whole pages. The same number is what has to be unmapped.
++#[inline]
++pub fn whole(size: usize) -> usize
++    requires { size ≤ 4194304 }
++    ensures { result ≡ specs.whole_size size }
 +{
-+    size
++    (size + (PAGE - 1)) / PAGE * PAGE
 +}
 diff --git a/rattle/library/heap/src/host.arm64-macos.rt b/rattle/library/heap/src/host.arm64-macos.rt
 new file mode 100644
-index 000000000..2ac4b9cf2
+index 000000000..1eaf7aef3
 --- /dev/null
 +++ b/rattle/library/heap/src/host.arm64-macos.rt
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,20 @@
 +// Copyright 2026 Rattle Foundation contributors
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -355,17 +760,23 @@ index 000000000..2ac4b9cf2
 +/// only partly fills, so here every mapping of a large block is whole units.
 +pub const DECLINING: usize = 0;
 +
-+/// How much `mapping::release` unmaps of a mapping of this size: whole pages of 16 KiB. A mapping starts on one and is
-+/// released whole, so no other mapping's memory is in what this adds. A thread's record fills only part of its page.
-+pub fn released(size: usize) -> usize {
-+    (size + 16383) / 16384 * 16384
++/// macOS has pages of 16 KiB, and `unmap_pages` leaves one mapped that a mapping only partly fills.
++const PAGE: usize = 16384;
++
++/// What to ask the host for when `size` bytes are needed: whole pages. The same number is what has to be unmapped.
++#[inline]
++pub fn whole(size: usize) -> usize
++    requires { size ≤ 4194304 }
++    ensures { result ≡ specs.whole_size size }
++{
++    (size + (PAGE - 1)) / PAGE * PAGE
 +}
 diff --git a/rattle/library/heap/src/host.rt b/rattle/library/heap/src/host.rt
 new file mode 100644
-index 000000000..8dd723532
+index 000000000..0734f52c4
 --- /dev/null
 +++ b/rattle/library/heap/src/host.rt
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,20 @@
 +// Copyright 2026 Rattle Foundation contributors
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -374,31 +785,42 @@ index 000000000..8dd723532
 +/// A mapping that is longer than whole units by this declines huge pages. New zeros may be touched here and there.
 +pub const DECLINING: usize = 4096;
 +
-+/// How much `mapping::release` unmaps of a mapping of this size.
-+pub fn released(size: usize) -> usize
-+    ensures { result ≡ size }
++/// The host rounds a mapping up to its pages and unmaps all of them, so nothing has to be rounded here: a page
++/// of one byte says that.
++const PAGE: usize = 1;
++
++/// What to ask the host for when `size` bytes are needed: whole pages. The same number is what has to be unmapped.
++#[inline]
++pub fn whole(size: usize) -> usize
++    requires { size ≤ 4194304 }
++    ensures { result ≡ specs.whole_size size }
 +{
-+    size
++    (size + (PAGE - 1)) / PAGE * PAGE
 +}
 diff --git a/rattle/library/heap/src/host.windows.rt b/rattle/library/heap/src/host.windows.rt
 new file mode 100644
-index 000000000..8dd723532
+index 000000000..272a46ba5
 --- /dev/null
 +++ b/rattle/library/heap/src/host.windows.rt
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,19 @@
 +// Copyright 2026 Rattle Foundation contributors
 +// SPDX-License-Identifier: Apache-2.0
 +
 +//! What depends on the target.
 +
-+/// A mapping that is longer than whole units by this declines huge pages. New zeros may be touched here and there.
 +pub const DECLINING: usize = 4096;
 +
-+/// How much `mapping::release` unmaps of a mapping of this size.
-+pub fn released(size: usize) -> usize
-+    ensures { result ≡ size }
++/// The host rounds a mapping up to its pages and unmaps all of them, so nothing has to be rounded here: a page
++/// of one byte says that.
++const PAGE: usize = 1;
++
++/// What to ask the host for when `size` bytes are needed: whole pages. The same number is what has to be unmapped.
++#[inline]
++pub fn whole(size: usize) -> usize
++    requires { size ≤ 4194304 }
++    ensures { result ≡ specs.whole_size size }
 +{
-+    size
++    (size + (PAGE - 1)) / PAGE * PAGE
 +}
 diff --git a/rattle/library/heap/src/lib.rt b/rattle/library/heap/src/lib.rt
 index f9a2386f3..2effd3c4f 100644
@@ -412,24 +834,80 @@ index f9a2386f3..2effd3c4f 100644
  mod lent;
  mod local;
  mod mapping;
-diff --git a/rattle/library/heap/src/mapping.rt b/rattle/library/heap/src/mapping.rt
-index 78c41fef3..73e97f59b 100644
---- a/rattle/library/heap/src/mapping.rt
-+++ b/rattle/library/heap/src/mapping.rt
-@@ -3,6 +3,7 @@
- 
- //! Memory from the host.
+diff --git a/rattle/library/heap/src/vacant.rt b/rattle/library/heap/src/vacant.rt
+index 20eb8eaa8..7bd9dde77 100644
+--- a/rattle/library/heap/src/vacant.rt
++++ b/rattle/library/heap/src/vacant.rt
+@@ -7,6 +7,7 @@
+ //! So a program that builds and drops the same amount over and over stops asking the host, and one that drops
+ //! its data once gives the memory back. Those that go unused for a while are given up again.
  
 +use crate::host;
- use core::operations;
+ use crate::mapping;
+ use crate::queue::{self, Link};
+ use crate::segment::{self, Segment};
+@@ -231,10 +232,11 @@ fn map(wanted: usize) -> *mut Segment
+         }
  
- /// It starts as zeros. This is null if the host refuses.
-@@ -15,7 +16,7 @@ pub fn fresh(size: usize) -> *mut u8
- pub unsafe fn release(start: *mut u8, size: usize)
-     requires* { specs.mapping start size }
+         // The host may be offering a gap that is too small, so this fills it meanwhile.
+-        let filler = mapping::fresh(EXTENT);
++        let extent = host::whole(EXTENT);
++        let filler = mapping::fresh(extent);
+         let segment = map_aligned(wanted);
+         if operations::addr(filler) != 0 {
+-            mapping::release(filler, EXTENT);
++            mapping::release(filler, extent);
+         }
+         if operations::addr(segment) != 0 {
+             return segment;
+diff --git a/rattle/library/third_party/mimalloc/heap/src/local.rt b/rattle/library/third_party/mimalloc/heap/src/local.rt
+index 6c880095b..c59f95068 100644
+--- a/rattle/library/third_party/mimalloc/heap/src/local.rt
++++ b/rattle/library/third_party/mimalloc/heap/src/local.rt
+@@ -20,6 +20,7 @@ mod finding;
+ pub mod zeros;
+ 
+ use crate::abandoned;
++use crate::host;
+ use crate::lent::{self, Lent};
+ use crate::mapping;
+ use crate::page::{self, Page};
+@@ -83,14 +84,15 @@ pub fn new() -> *mut Local
+     ensures* { specs.unless_failed result (specs.some_local result) }
  {
--    unsafe { operations::unmap_pages(start, size) }
-+    unsafe { operations::unmap_pages(start, host::released(size)) }
- }
+     unsafe {
+-        let local = mapping::map(shared::spare_heap(), operations::size_of::<Local>()) as *mut Local;
++        let size = host::whole(operations::size_of::<Local>());
++        let local = mapping::map(shared::spare_heap(), size) as *mut Local;
+         if operations::addr(local) == 0 {
+             return local;
+         }
  
- /// For mappings of one size, with one spare that is kept for the next request.
+         let id = shared::new_id();
+         if id == 0 {
+-            mapping::release(local as *mut u8, operations::size_of::<Local>());
++            mapping::release(local as *mut u8, size);
+             return 0 as *mut Local;
+         }
+ 
+diff --git a/rattle/library/third_party/mimalloc/heap/src/local/ending.rt b/rattle/library/third_party/mimalloc/heap/src/local/ending.rt
+index 51bcc67b5..0b3c264f2 100644
+--- a/rattle/library/third_party/mimalloc/heap/src/local/ending.rt
++++ b/rattle/library/third_party/mimalloc/heap/src/local/ending.rt
+@@ -17,6 +17,7 @@
+ 
+ use super::{Local, free_delayed, free_page, free_recent, move_from_full};
+ use crate::abandoned;
++use crate::host;
+ use crate::lent;
+ use crate::mapping;
+ use crate::page::{self, Page};
+@@ -49,7 +50,7 @@ pub unsafe fn end(local: *mut Local)
+         mapping::unmap(
+             shared::spare_heap(),
+             local as *mut u8,
+-            operations::size_of::<Local>(),
++            host::whole(operations::size_of::<Local>()),
+         );
+     }
+ }

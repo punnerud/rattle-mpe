@@ -1,9 +1,9 @@
 #!/bin/bash
-# targets.sh COMPILER BASE_LIBRARY FIRST_LIBRARY BOTH_LIBRARY OUT: a hello world that uses the heap, for each target,
-# with the library of the base, of the first commit and of both. The first commit alone must fail for aarch64-linux and
-# Windows. For x86_64-linux both commits must give the bytes of the base, as `build` does by default and with -O3.
+# targets.sh COMPILER BASE_LIBRARY FIRST_LIBRARY HEAD_LIBRARY OUT: a hello world that uses the heap, for each target,
+# with the library of the base, of the first commit and of all commits. The first commit alone must fail for aarch64-linux and
+# Windows. For x86_64-linux the whole change must give the bytes of the base, as `build` does by default and with -O3.
 set -u
-rattle=$1 base=$2 first=$3 both=$4 out=$5
+rattle=$1 base=$2 first=$3 head=$4 out=$5
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"
 failed=0
@@ -19,7 +19,7 @@ build() {  # LIBRARY OUTPUT OPTION...
     "${crates[@]}" "app=$here/hello.rs,core,std" > "$output.log" 2>&1
 }
 for target in aarch64-linux x86_64-windows; do
-  for name in base first both; do
+  for name in base first head; do
     lib=${!name}
     if [ "$target" = x86_64-windows ]; then
       bash "$here/windows.sh" "$rattle" "$lib" "$here/hello.rs" "$out/$name-$target" > "$out/$name-$target.log" 2>&1
@@ -37,15 +37,15 @@ for target in aarch64-linux x86_64-windows; do
   done
 done
 for level in default -O3 --baseline; do
-  for name in base both; do
+  for name in base head; do
     options=(--target x86_64-linux)
     [ "$level" = default ] || options+=("$level")
     build "${!name}" "$out/$name$level" "${options[@]}" || bad "x86_64-linux, $name, $level"
     [ "$("$out/$name$level")" = "hello 3" ] || bad "x86_64-linux, $name, $level: output"
   done
-  if cmp -s "$out/base$level" "$out/both$level"; then same=identical; else same=different; fi
+  if cmp -s "$out/base$level" "$out/head$level"; then same=identical; else same=different; fi
   echo "x86_64-linux $level: $same"
-  # --baseline inlines nothing, so the call of `released` is in the bytes there.
+  # --baseline inlines nothing, so the call of `whole` may show in the bytes there.
   [ "$level" = --baseline ] || [ "$same" = identical ] || bad "x86_64-linux $level differs"
 done
 exit $failed
