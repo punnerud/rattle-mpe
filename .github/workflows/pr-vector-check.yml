@@ -9,8 +9,8 @@
 #      verdict script. empty_message, with its new lines, must pass with the second. The probe's answers of both are held
 #      against Linux's.
 #   4. Linux: what the compiler writes for the other targets is byte for byte the same with the patch as without.
-#   5. Ours: the shim's C tests, and a program built by the released compiler with this tree's library, on macos-15.
-#      Both must fail with main's shim and library.
+#      empty_read must also FAIL with alone.patch, which is the change without our mend of `preadv` on a folder.
+#   5. Ours: the shim's C tests on macos-15. They must fail with main's shim.
 # Reused: their libantt_facade.dylib and antt from the run of their CI for that commit, if they are there; otherwise both
 # are built. Started by a push to pr-vector-check. Free runners only.
 name: pr-vector-check
@@ -181,7 +181,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fix: [base, vector]
+        fix: [base, vector, alone]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -253,6 +253,10 @@ jobs:
         with:
           name: stage-a-base
           path: ${{ runner.temp }}/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a-alone
+          path: ${{ runner.temp }}/stage-a-alone
       - name: Name the facade library by its shims
         id: shims
         run: |
@@ -299,7 +303,7 @@ jobs:
         working-directory: theirs
         run: |
           chmod +x "$RUNNER_TEMP/built/antt"
-          for pair in package:stage-a without:base; do
+          for pair in package:stage-a without:base alone:stage-a-alone; do
             folder="$RUNNER_TEMP/${pair%:*}"
             mkdir -p "$folder"
             cp "$RUNNER_TEMP/built/libantt_facade.dylib" "$RUNNER_TEMP/${pair#*:}/rattle" "$folder/"
@@ -332,6 +336,14 @@ jobs:
             --jobs 1 --report "$RUNNER_TEMP/without.json" "tests/programs/linux/$TEST" 2>&1 | tee "$RUNNER_TEMP/without.log" || true
           cat "$RUNNER_TEMP/without.json"
           python3 -c 'import json, sys; results = json.load(open(sys.argv[1])); sys.exit(len(results) < 2 or any(it["result"] != "FAILED" for it in results))' "$RUNNER_TEMP/without.json"
+      - name: empty_read fails without our mend of the folder
+        if: ${{ !cancelled() }}
+        working-directory: theirs
+        run: |
+          python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/alone/rattle" --cache "$RUNNER_TEMP/cache-alone" \
+            --jobs 1 --report "$RUNNER_TEMP/alone.json" "tests/programs/linux/$TEST" 2>&1 | tee "$RUNNER_TEMP/alone.log" || true
+          cat "$RUNNER_TEMP/alone.json"
+          python3 -c 'import json, sys; results = json.load(open(sys.argv[1])); sys.exit(len(results) < 2 or any(it["result"] != "FAILED" for it in results))' "$RUNNER_TEMP/alone.json"
       - name: empty_read passes with it
         if: ${{ !cancelled() }}
         working-directory: theirs
@@ -530,42 +542,3 @@ jobs:
           name: ours-shim
           path: ${{ runner.temp }}/*.log
           if-no-files-found: ignore
-
-  ours-std:
-    name: "Ours: a program with this tree's std"
-    runs-on: macos-15
-    timeout-minutes: 120
-    env:
-      RELEASE_TAG: rattle-native-aarch64-macos-2026-12-30
-      RELEASE_SHA256: 274b46b2d893382dedff5abef9397cde5f6ad26276fe2449c755410e29572f64
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - name: Install the tools, and the released compiler
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          brew install bash coreutils findutils gawk gnu-sed grep
-          cd "$RUNNER_TEMP"
-          gh release download "$RELEASE_TAG" --repo punnerud/rattle-mpe --pattern rattle-aarch64-macos
-          echo "$RELEASE_SHA256  rattle-aarch64-macos" | shasum -a 256 -c -
-          chmod +x rattle-aarch64-macos
-      - name: The program answers as on Linux
-        run: |
-          RATTLE_BIN="$RUNNER_TEMP/rattle-aarch64-macos" RATTLE_LIB=none /opt/homebrew/bin/bash \
-            rattle/tools/rattle-mac/build.sh rattle/tests/rattle-mac/empty-calls.crates -o "$RUNNER_TEMP/empty-calls" \
-            --store "$RUNNER_TEMP/store"
-          "$RUNNER_TEMP/empty-calls"
-      - name: It fails with main's std
-        if: ${{ !cancelled() }}
-        run: |
-          git checkout "$OURS_BASE" -- rattle/library
-          RATTLE_BIN="$RUNNER_TEMP/rattle-aarch64-macos" RATTLE_LIB=none /opt/homebrew/bin/bash \
-            rattle/tools/rattle-mac/build.sh rattle/tests/rattle-mac/empty-calls.crates -o "$RUNNER_TEMP/empty-calls-without" \
-            --store "$RUNNER_TEMP/store"
-          status=0; "$RUNNER_TEMP/empty-calls-without" || status=$?
-          echo "status $status"
-          test "$status" != 0

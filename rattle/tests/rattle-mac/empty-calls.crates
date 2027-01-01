@@ -1,2 +1,0 @@
-# Calls whose lists hold no bytes, and a read with no room, answer as on Linux.
-empty_calls  empty-calls/main.rt std

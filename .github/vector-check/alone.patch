@@ -1,0 +1,281 @@
+diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
+index 55ed1d8f43e7b13ad5d40720ece2b7ba0997d7b2..6ab1b23167008fa8a73ac4477fd8aaba2cf891e2 100644
+--- a/rattle/compiler/backend/arm64/src/runtime.rt
++++ b/rattle/compiler/backend/arm64/src/runtime.rt
+@@ -1203,8 +1203,8 @@ fn cap_buffers(b: &mut CodeBuf, list: u32, count: u32) {
+     b.bind(done);
+ }
+ 
+-/// Compares the type of the socket X0 with SOCK_STREAM, so that `Cond::Hi` holds for a socket that keeps datagrams
+-/// apart, and not for a stream or for what is not a socket. X0 to X2 keep their values. FP and LR must be saved.
++/// Compares the type of the socket X0 with SOCK_STREAM, the least that a socket has, so that `Cond::Hs` holds for a
++/// socket and not for anything else. X0 to X2 keep their values. FP and LR must be saved.
+ fn compare_socket_type(b: &mut CodeBuf) {
+     // X0 to X2 at 0, the type at 24 and its size at 32.
+     b.emit(sub_imm(SP, SP, 48));
+@@ -1225,44 +1225,53 @@ fn compare_socket_type(b: &mut CodeBuf) {
+     b.emit(add_imm(SP, SP, 48));
+ }
+ 
+-/// Darwin's read with no room takes a datagram and drops it, and Linux's answers 0 and leaves it. This branches to
+-/// `nothing` for a datagram socket X0 whose list at X1, of X2 buffers, holds no bytes. It uses X9 to X11.
+-fn leave_if_no_room(b: &mut CodeBuf, nothing: usize) {
++/// On Linux, `readv` and `writev` of no bytes ask only whether the descriptor is open, and open for this. On Darwin they
++/// refuse a list of no buffers, and with empty ones they take or send a datagram, or take the error that is pending.
++/// Where the list at X1, of X2 buffers, holds no bytes, X0 becomes Linux's answer for `slot` and this branches to
++/// `done`. It uses X9 to X11. FP and LR must be saved.
++fn answer_no_bytes(b: &mut CodeBuf, slot: u32, done: usize) {
+     let look = b.new_label();
+     let empty = b.new_label();
+-    let read = b.new_label();
++    let refused = b.new_label();
++    let some = b.new_label();
+     b.emit(cmp_imm(X2, MOST_BUFFERS));
+-    b.b_cond(Cond::Hi, read); // Darwin refuses it.
++    b.b_cond(Cond::Hi, some); // Darwin refuses it.
+     b.emit(mov_reg(X9, X1));
+     b.emit(mov_reg(X10, X2));
+     b.bind(look);
+     b.cbz(X10, empty);
+     b.emit(ldr_uoff(Width::B64, X11, X9, 1));
+-    b.cbnz(X11, read);
++    b.cbnz(X11, some);
+     b.emit(add_imm(X9, X9, 16));
+     b.emit(sub_imm(X10, X10, 1));
+     b.b(look);
+     b.bind(empty);
+-    compare_socket_type(b);
+-    b.b_cond(Cond::Hi, nothing);
+-    b.bind(read);
+-}
+-
+-/// X0 becomes the answer for a list of no buffers on the descriptor X0: 0, or -9 (EBADF) if it isn't open, which
+-/// is all that F_GETFD can say. FP and LR must be saved.
+-fn answer_empty_list(b: &mut CodeBuf) {
+-    let open = b.new_label();
+-    let done = b.new_label();
+-    b.emit(movz(X1, 1, 0)); // F_GETFD
++    b.emit(movz(X1, 3, 0)); // F_GETFL
+     b.call_import(IMP_FCNTL);
+     b.emit(sxt(Width::B32, X9, X0));
++    b.emit(movz(X0, 0, 0));
+     b.emit(cmp_imm(X9, 0));
+-    b.b_cond(Cond::Ge, open);
++    b.b_cond(Cond::Lt, refused);
++    b.emit(movz(X10, 3, 0)); // O_ACCMODE
++    b.emit(and_reg(X9, X9, X10));
++    b.emit(cmp_imm(X9, if slot == IMP_READV { 1 } else { 0 })); // O_WRONLY or O_RDONLY
++    b.b_cond(Cond::Ne, done);
++    b.bind(refused);
+     b.emit(movn(X0, 8, 0)); // -9 (-EBADF)
+     b.b(done);
+-    b.bind(open);
+-    b.emit(movz(X0, 0, 0));
+-    b.bind(done);
++    b.bind(some);
++}
++
++/// Darwin refuses a list of no buffers, and Linux still looks at the descriptor and the offset. So a call with an
++/// offset gets one empty buffer of our own. Afterwards the caller takes SP from FP.
++fn give_empty_buffer(b: &mut CodeBuf) {
++    let some = b.new_label();
++    b.cbnz(X2, some);
++    b.emit(sub_imm(SP, SP, 16));
++    b.emit(stp_off(XZR, XZR, SP, 0));
++    b.emit(mov_sp(X1, SP));
++    b.emit(movz(X2, 1, 0));
++    b.bind(some);
+ }
+ 
+ /// Linux's current_exe reads this link. Darwin has no procfs, so ask the
+@@ -1346,11 +1355,11 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+             b.emit(mov_sp(FP, SP));
+             cap_count(&mut b, X2);
+             if slot == IMP_READ {
+-                // A read of no bytes from a datagram socket answers 0 without a call.
++                // Linux answers this for a socket. Darwin takes a datagram or the error that is pending.
+                 let read = b.new_label();
+                 b.cbnz(X2, read);
+                 compare_socket_type(&mut b);
+-                b.b_cond(Cond::Ls, read);
++                b.b_cond(Cond::Lo, read);
+                 b.emit(movz(X0, 0, 0));
+                 b.b(done);
+                 b.bind(read);
+@@ -1362,29 +1371,18 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+             b.emit(RET);
+         }
+         CallKind::Vectored(slot) => {
+-            // A list of no buffers moves no bytes on Linux, which still says EBADF. Darwin refuses the list.
+-            let empty = b.new_label();
+             let done = b.new_label();
+             b.emit(stp_pre(FP, LR, SP, -2));
+             b.emit(mov_sp(FP, SP));
+             b.emit(uxt(Width::B32, X2, X2));
+-            b.cbz(X2, empty);
+-            if slot == IMP_READV {
+-                let nothing = b.new_label();
+-                let read = b.new_label();
+-                leave_if_no_room(&mut b, nothing);
+-                b.b(read);
+-                b.bind(nothing);
+-                b.emit(movz(X0, 0, 0));
+-                b.b(done);
+-                b.bind(read);
++            if slot == IMP_READV || slot == IMP_WRITEV {
++                answer_no_bytes(&mut b, slot, done);
++            } else {
++                give_empty_buffer(&mut b);
+             }
+             cap_buffers(&mut b, X1, X2);
+             b.call_import(slot);
+             check_posix_error(&mut b);
+-            b.b(done);
+-            b.bind(empty);
+-            answer_empty_list(&mut b);
+             b.bind(done);
+             b.emit(mov_sp(SP, FP));
+             b.emit(ldp_post(FP, LR, SP, 2));
+@@ -2558,27 +2556,25 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+             // With an offset of -1, Linux uses the file's own position. Darwin has none of the flags.
+             let refused = b.new_label();
+             let at_position = b.new_label();
+-            let empty = b.new_label();
+             let done = b.new_label();
+             b.emit(stp_pre(FP, LR, SP, -2));
+             b.emit(mov_sp(FP, SP));
+             b.emit(uxt(Width::B32, X5, X5));
+             b.cbnz(X5, refused);
+             b.emit(uxt(Width::B32, X2, X2));
+-            b.cbz(X2, empty);
+-            cap_buffers(&mut b, X1, X2);
+             b.emit(cmn_imm(X3, 1));
+             b.b_cond(Cond::Eq, at_position);
++            give_empty_buffer(&mut b);
++            cap_buffers(&mut b, X1, X2);
+             b.call_import(positioned);
+             check_posix_error(&mut b);
+             b.b(done);
+             b.bind(at_position);
++            answer_no_bytes(&mut b, plain, done);
++            cap_buffers(&mut b, X1, X2);
+             b.call_import(plain);
+             check_posix_error(&mut b);
+             b.b(done);
+-            b.bind(empty);
+-            answer_empty_list(&mut b);
+-            b.b(done);
+             b.bind(refused);
+             b.emit(movn(X0, 94, 0)); // -95 (-EOPNOTSUPP)
+             b.bind(done);
+diff --git a/rattle/docs/macos.md b/rattle/docs/macos.md
+index 1bbbeb726b775fb5ee7144e601fbb267cea6e495..db7165ac91fb0a395ba0ac5401008aa3d5c2407f 100644
+--- a/rattle/docs/macos.md
++++ b/rattle/docs/macos.md
+@@ -93,7 +93,7 @@ If you call the compiler yourself, **pass the target explicitly**. The host in `
+ 
+ - **Projects.** The compiler builds a whole program from source. On a Mac, `check` builds the selected programs and checks any remaining libraries with a temporary program. To check only the libraries, run `cargo rattle check --lib`. Neither `check` nor `watch` runs the temporary program. The compiler still cannot build a library on its own. The [Mac tests](../../.github/workflows/rattle-macos-ci.yml) run a library example with `test --doc` and exercise [incremental builds](../bootstrap/macos/tests/arm64_incremental/run_tests.py), including recovery after a bad edit.
+ - **System calls.** The [runtime](../compiler/backend/arm64/src/runtime.rt) translates Linux calls to Darwin's `libSystem`. The [native tests](../bootstrap/macos/check_native.py) exercise file I/O, clocks, threads, sockets and child processes. There is no separate `os::macos` with contracts for these calls yet. Memory mapping is internal to the runtime. See [where the two systems differ](../bootstrap/macos/README.md#numbers-that-linux-and-darwin-give-differently) and [tests the port skips](../bootstrap/macos/exceptions.json), including those of Linux's own calls, such as `tee`.
+-- **Where Linux's answer stands in.** Where Rust's library chooses something for a Mac, Rattle does the same. Where it only passes the system's answer on, Linux's answer may stand in, and this page names it. Two cases. A receive with no room from a datagram socket, such as `socket.recv(&mut [])`, waits, as on Linux, where a program built by `rustc` gets 0 at once. A `read` with no room from a datagram socket that is read as a file leaves the datagram there, as on Linux, where a program built by `rustc` takes it.
++- **Where Linux's answer stands in.** Where Rust's library chooses something for a Mac, Rattle does the same. Where it only passes the system's answer on, Linux's answer may stand in, and this page names it. A receive with no room from a datagram socket, such as `socket.recv(&mut [])`, waits, as on Linux, where a program built by `rustc` gets 0 at once. A `read` with no room from a datagram socket that is read as a file leaves the datagram there, as on Linux, where a program built by `rustc` takes it. A `readv` or `writev` of no bytes takes and sends nothing, and a list of no buffers isn't refused, where a program built by `rustc` gets `EINVAL`.
+ - **Proofs.** `cargo-rattle prove` exits with status 1 on macOS. In a [source build](../bootstrap/macos/README.md#proof-boundary), an AnTT verdict for ARM64 covers MIR, the compiler's intermediate code. It stops before instruction selection, the Darwin runtime and the Mach-O writer. The [ARM64 model](../../arm64-model/README.md) covers a subset of the instructions. Matching compilers after a [self-hosted rebuild](../bootstrap/macos/README.md#rebuild-the-full-compiler-and-test-it) demonstrate reproducibility for that build. Neither result proves the executable correct.
+ 
+ ## If it fails
+diff --git a/rattle/tests/programs/linux/empty_message/src/main.rt b/rattle/tests/programs/linux/empty_message/src/main.rt
+index 40cb2f4d87b5763e52fce9a0838bcc694c9540c4..691843f176123a1ff972a3c1bf2b6f31a5f9dab6 100644
+--- a/rattle/tests/programs/linux/empty_message/src/main.rt
++++ b/rattle/tests/programs/linux/empty_message/src/main.rt
+@@ -54,6 +54,13 @@ fn main() -> io::Result<()> {
+     let answer = io::receive_message(socket, &mut none, &mut [], NO_WAIT);
+     assert!(matches!(answer, Err(error) if error.0 == NOTHING_THERE));
+ 
++    // A buffer with room after one of no bytes gets the datagram.
++    near.send(b"z")?;
++    let mut list = [IoSliceMut::new(&mut first), IoSliceMut::new(&mut byte)];
++    let answer = io::receive_message(socket, &mut list, &mut [], 0);
++    assert!(matches!(answer, Ok(it) if it.count == 1 && it.flags == 0));
++    assert!(byte == *b"z");
++
+     // A datagram of no bytes is not cut.
+     near.send(b"")?;
+     let answer = io::receive_message(socket, &mut none, &mut [], 0);
+diff --git a/rattle/tests/programs/linux/empty_read/src/main.rt b/rattle/tests/programs/linux/empty_read/src/main.rt
+index e2bbe85717423b8466c7979aebec8e23d272896f..3f13b3a41e5621a925a4697fc778980a0f481da4 100644
+--- a/rattle/tests/programs/linux/empty_read/src/main.rt
++++ b/rattle/tests/programs/linux/empty_read/src/main.rt
+@@ -1,11 +1,12 @@
+ // Copyright 2026 Rattle Foundation contributors
+ // SPDX-License-Identifier: Apache-2.0
+ 
+-//! A `read` or `readv` with no room leaves a datagram where it is, and a list of no buffers on a descriptor that is
+-//! not open says EBADF, both as on Linux.
++//! A `read` or `readv` with no room leaves a datagram where it is, a `writev` of no bytes sends none, and a list of no
++//! buffers still gives the descriptor's error, all as on Linux.
+ 
+ #![dialect(Rust)]
+ 
++use std::fs::File;
+ use std::io::{self, IoSlice, IoSliceMut};
+ use std::os::fd::AsRawFd;
+ use std::os::linux;
+@@ -18,6 +19,9 @@ const CLOSED: u32 = 900;
+ /// EBADF.
+ const BAD_DESCRIPTOR: u16 = 9;
+ 
++/// ESPIPE.
++const NO_POSITION: u16 = 29;
++
+ /// The offset that stands for the file's own position.
+ const AT_POSITION: usize = usize::MAX;
+ 
+@@ -40,6 +44,29 @@ fn main() -> io::Result<()> {
+     assert!(far.recv(&mut byte)? == 1);
+     assert!(byte == *b"b");
+ 
++    // At the file's own position, `preadv2` is `readv`.
++    near.send(b"d")?;
++    assert!(matches!(io::read_vectored_with(socket, &mut list, AT_POSITION, 0), Ok(0)));
++    assert!(far.recv(&mut byte)? == 1);
++    assert!(byte == *b"d");
++
++    // No datagram is sent for a list of no bytes, so the next to arrive is the one sent after.
++    let sender = near.as_raw_fd() as u32;
++    let empty = [IoSlice::new(b""), IoSlice::new(b"")];
++    assert!(matches!(io::write_vectored(sender, &empty), Ok(0)));
++    assert!(matches!(io::write_vectored_with(sender, &empty, AT_POSITION, 0), Ok(0)));
++    near.send(b"e")?;
++    assert!(far.recv(&mut byte)? == 1);
++    assert!(byte == *b"e");
++
++    // A stream isn't asked either, nor is a folder: a TCP socket that isn't connected would have an error to give.
++    let stream = linux::socket(2, 1, 0) as u32;
++    assert!(linux::read(stream, &mut []) == 0);
++    assert!(matches!(io::read_vectored(stream, &mut list), Ok(0)));
++    assert!(matches!(io::write_vectored(stream, &empty), Ok(0)));
++    let folder = File::open("/")?;
++    assert!(matches!(io::read_vectored(folder.as_raw_fd() as u32, &mut list), Ok(0)));
++
+     // With room, a datagram is taken as before.
+     near.send(b"c")?;
+     assert!(linux::read(socket, &mut byte) == 1);
+@@ -50,6 +77,20 @@ fn main() -> io::Result<()> {
+     assert!(matches!(io::read_vectored(socket, &mut none), Ok(0)));
+     assert!(matches!(io::write_vectored(socket, &nothing), Ok(0)));
+ 
++    // Darwin says EISDIR to a read of a folder also with no room, which a list of no buffers doesn't on Linux.
++    let directory = folder.as_raw_fd() as u32;
++    assert!(matches!(io::read_vectored_at(directory, &mut none, 0), Ok(0)));
++    assert!(matches!(io::read_vectored_with(directory, &mut none, 0, 0), Ok(0)));
++
++    // A socket has no position, and a file open for reading can't be written.
++    let answer = io::read_vectored_at(socket, &mut none, 0);
++    assert!(matches!(answer, Err(error) if error.0 == NO_POSITION));
++    let answer = io::write_vectored_at(socket, &nothing, 0);
++    assert!(matches!(answer, Err(error) if error.0 == NO_POSITION));
++    let file = File::open("/dev/null")?;
++    let answer = io::write_vectored(file.as_raw_fd() as u32, &nothing);
++    assert!(matches!(answer, Err(error) if error.0 == BAD_DESCRIPTOR));
++
+     assert!(linux::read(CLOSED, &mut []) == -9);
+     let answer = io::read_vectored(CLOSED, &mut none);
+     assert!(matches!(answer, Err(error) if error.0 == BAD_DESCRIPTOR));

@@ -1,5 +1,5 @@
 diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
-index 55ed1d8f43e7b13ad5d40720ece2b7ba0997d7b2..6ab1b23167008fa8a73ac4477fd8aaba2cf891e2 100644
+index 55ed1d8f43e7b13ad5d40720ece2b7ba0997d7b2..670782f77acb19c6e26e25775c8cca528af115bb 100644
 --- a/rattle/compiler/backend/arm64/src/runtime.rt
 +++ b/rattle/compiler/backend/arm64/src/runtime.rt
 @@ -1203,8 +1203,8 @@ fn cap_buffers(b: &mut CodeBuf, list: u32, count: u32) {
@@ -13,7 +13,7 @@ index 55ed1d8f43e7b13ad5d40720ece2b7ba0997d7b2..6ab1b23167008fa8a73ac4477fd8aaba
  fn compare_socket_type(b: &mut CodeBuf) {
      // X0 to X2 at 0, the type at 24 and its size at 32.
      b.emit(sub_imm(SP, SP, 48));
-@@ -1225,44 +1225,53 @@ fn compare_socket_type(b: &mut CodeBuf) {
+@@ -1225,44 +1225,62 @@ fn compare_socket_type(b: &mut CodeBuf) {
      b.emit(add_imm(SP, SP, 48));
  }
  
@@ -70,25 +70,33 @@ index 55ed1d8f43e7b13ad5d40720ece2b7ba0997d7b2..6ab1b23167008fa8a73ac4477fd8aaba
      b.emit(movn(X0, 8, 0)); // -9 (-EBADF)
      b.b(done);
 -    b.bind(open);
--    b.emit(movz(X0, 0, 0));
--    b.bind(done);
 +    b.bind(some);
 +}
 +
-+/// Darwin refuses a list of no buffers, and Linux still looks at the descriptor and the offset. So a call with an
-+/// offset gets one empty buffer of our own. Afterwards the caller takes SP from FP.
-+fn give_empty_buffer(b: &mut CodeBuf) {
++/// Darwin refuses a list of no buffers, and Linux still looks at the descriptor and the offset. So where X2 is 0, the
++/// call at `slot` gets one empty buffer of our own, and this branches to `done` with Darwin's answer. Only EISDIR
++/// becomes 0: Darwin says it to a read of a folder also with no room, and Linux doesn't for a list of no buffers.
++/// FP and LR must be saved, and the caller takes SP from FP.
++#[partial]
++fn answer_no_buffers_at(b: &mut CodeBuf, slot: u32, done: usize) {
 +    let some = b.new_label();
 +    b.cbnz(X2, some);
 +    b.emit(sub_imm(SP, SP, 16));
 +    b.emit(stp_off(XZR, XZR, SP, 0));
 +    b.emit(mov_sp(X1, SP));
 +    b.emit(movz(X2, 1, 0));
++    b.call_import(slot);
++    check_posix_error(b);
++    b.emit(cmn_imm(X0, 21)); // -21 (-EISDIR)
++    b.b_cond(Cond::Ne, done);
+     b.emit(movz(X0, 0, 0));
+-    b.bind(done);
++    b.b(done);
 +    b.bind(some);
  }
  
  /// Linux's current_exe reads this link. Darwin has no procfs, so ask the
-@@ -1346,11 +1355,11 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+@@ -1346,11 +1364,11 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
              b.emit(mov_sp(FP, SP));
              cap_count(&mut b, X2);
              if slot == IMP_READ {
@@ -102,7 +110,7 @@ index 55ed1d8f43e7b13ad5d40720ece2b7ba0997d7b2..6ab1b23167008fa8a73ac4477fd8aaba
                  b.emit(movz(X0, 0, 0));
                  b.b(done);
                  b.bind(read);
-@@ -1362,29 +1371,18 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+@@ -1362,29 +1380,18 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
              b.emit(RET);
          }
          CallKind::Vectored(slot) => {
@@ -125,7 +133,7 @@ index 55ed1d8f43e7b13ad5d40720ece2b7ba0997d7b2..6ab1b23167008fa8a73ac4477fd8aaba
 +            if slot == IMP_READV || slot == IMP_WRITEV {
 +                answer_no_bytes(&mut b, slot, done);
 +            } else {
-+                give_empty_buffer(&mut b);
++                answer_no_buffers_at(&mut b, slot, done);
              }
              cap_buffers(&mut b, X1, X2);
              b.call_import(slot);
@@ -136,7 +144,7 @@ index 55ed1d8f43e7b13ad5d40720ece2b7ba0997d7b2..6ab1b23167008fa8a73ac4477fd8aaba
              b.bind(done);
              b.emit(mov_sp(SP, FP));
              b.emit(ldp_post(FP, LR, SP, 2));
-@@ -2558,27 +2556,25 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+@@ -2558,27 +2565,25 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
              // With an offset of -1, Linux uses the file's own position. Darwin has none of the flags.
              let refused = b.new_label();
              let at_position = b.new_label();
@@ -151,7 +159,7 @@ index 55ed1d8f43e7b13ad5d40720ece2b7ba0997d7b2..6ab1b23167008fa8a73ac4477fd8aaba
 -            cap_buffers(&mut b, X1, X2);
              b.emit(cmn_imm(X3, 1));
              b.b_cond(Cond::Eq, at_position);
-+            give_empty_buffer(&mut b);
++            answer_no_buffers_at(&mut b, positioned, done);
 +            cap_buffers(&mut b, X1, X2);
              b.call_import(positioned);
              check_posix_error(&mut b);
@@ -200,7 +208,7 @@ index 40cb2f4d87b5763e52fce9a0838bcc694c9540c4..691843f176123a1ff972a3c1bf2b6f31
      near.send(b"")?;
      let answer = io::receive_message(socket, &mut none, &mut [], 0);
 diff --git a/rattle/tests/programs/linux/empty_read/src/main.rt b/rattle/tests/programs/linux/empty_read/src/main.rt
-index e2bbe85717423b8466c7979aebec8e23d272896f..66766195b0914b2e170e821b8ad22902f252e4dc 100644
+index e2bbe85717423b8466c7979aebec8e23d272896f..3f13b3a41e5621a925a4697fc778980a0f481da4 100644
 --- a/rattle/tests/programs/linux/empty_read/src/main.rt
 +++ b/rattle/tests/programs/linux/empty_read/src/main.rt
 @@ -1,11 +1,12 @@
@@ -258,10 +266,15 @@ index e2bbe85717423b8466c7979aebec8e23d272896f..66766195b0914b2e170e821b8ad22902
      // With room, a datagram is taken as before.
      near.send(b"c")?;
      assert!(linux::read(socket, &mut byte) == 1);
-@@ -50,6 +77,15 @@ fn main() -> io::Result<()> {
+@@ -50,6 +77,20 @@ fn main() -> io::Result<()> {
      assert!(matches!(io::read_vectored(socket, &mut none), Ok(0)));
      assert!(matches!(io::write_vectored(socket, &nothing), Ok(0)));
  
++    // Darwin says EISDIR to a read of a folder also with no room, which a list of no buffers doesn't on Linux.
++    let directory = folder.as_raw_fd() as u32;
++    assert!(matches!(io::read_vectored_at(directory, &mut none, 0), Ok(0)));
++    assert!(matches!(io::read_vectored_with(directory, &mut none, 0, 0), Ok(0)));
++
 +    // A socket has no position, and a file open for reading can't be written.
 +    let answer = io::read_vectored_at(socket, &mut none, 0);
 +    assert!(matches!(answer, Err(error) if error.0 == NO_POSITION));
