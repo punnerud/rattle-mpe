@@ -1,0 +1,48 @@
+// Copyright 2026 Rattle Foundation contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Grows a large zeroed block of the heap, which remaps its mapping, and looks at what is left of the old one.
+//! The exit code adds 10 if any of the old whole units is still mapped, 1 if the page after them is, and 2 if that
+//! page was not mapped before. The page after them holds the 4 KiB that declines huge pages, where the heap adds it.
+
+use core::operations::{addr, with_addr};
+use std::alloc::{Allocator, Global};
+
+const PAGE: usize = 16384;
+const SIZE: usize = 8388608;
+/// 17 units of 512 KiB: the block, its header and what is left of the last unit.
+const UNITS: usize = 8912896;
+
+unsafe extern "C" {
+    fn msync(start: *mut u8, size: usize, flags: i32) -> i32;
+}
+
+unsafe fn is_mapped(block: *mut u8, address: usize) -> bool {
+    unsafe { msync(with_addr(block, address), PAGE, 1) == 0 }
+}
+
+fn main() -> u8 {
+    let Ok(block) = Global.allocate_zeroed(SIZE, 1) else { return 30 };
+    unsafe {
+        let start = addr(block) - addr(block) % PAGE;
+        let mut code = 0;
+        if !is_mapped(block, start + UNITS) {
+            code = 2;
+        }
+        let Ok(grown) = Global.reallocate(block, SIZE, 2 * SIZE, 1) else { return 31 };
+        if addr(grown) == addr(block) {
+            return 32;
+        }
+        if is_mapped(grown, start + UNITS) {
+            code = code + 1;
+        }
+        let mut offset = 0;
+        while offset < UNITS {
+            if is_mapped(grown, start + offset) {
+                return code + 10;
+            }
+            offset = offset + PAGE;
+        }
+        code
+    }
+}

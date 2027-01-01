@@ -1,24 +1,22 @@
-# Tries the mend of unmap_pages on rattle-foundation/rattle's arm64 macOS backend before it is sent there. It is the
-# patch in .github/unmap-check/ on their commit e0829a52c: the two commits of rattle-foundation/rattle#1558, the second
-# of which is not pushed to them yet. first.patch is the first commit alone.
+# Tries the mend of remap_pages on rattle-foundation/rattle's arm64 macOS backend before it is sent there. It is the
+# patch in .github/remap-check/ on their commit e0829a52c. unmap.patch is rattle-foundation/rattle#1558 with its
+# second commit, used only to see what the two leave together.
 #   cross: the Mac compiler is built from the patched tree as their rattle-macos-ci does it.
 #   mac:   1. their check_native.py, with the new test, by their verdict script,
-#          2. the new test must FAIL with the compiler that their CI built without the patch,
-#          3. a page that lies whole in an unmapped range must be gone,
-#          4. what is still mapped after 2,000 large blocks, before, after, and without the change to the heap,
+#          2. the new test must FAIL with the compiler that their CI built without the patch, and passes with it,
+#          3. it must fail if the remapping releases nothing,
+#          4. what is left of the old mapping when the heap grows a large zeroed block: before, with the patch, and with
+#             the library of #1558 too,
 #          5. the tests nearby, by their verdict script.
-#          It also runs the new test with an unmap_pages that does nothing, and measures what 2,000 ended threads leave.
-#   targets: a hello world that uses the heap builds for aarch64-linux and Windows with the base and with both commits,
-#           fails to with the first alone, and for x86_64-linux comes out the same as with the base.
-#   proofs: on Linux, the theorems of the heap and of the ARM64 backend, without the patch and with it, and the heap's
-#           tests with it. The Linux compiler is the one that their CI built from the head of their #1527.
+#   proofs: on Linux, the theorem of the ARM64 backend, without the patch and with it. The Linux compiler is the one
+#           that their CI built from the head of their #1527.
 # Reused: their libantt_facade.dylib and antt, only while antt.shims is byte for byte what theirs was, and their stage A
-# for "before". Started by a push to pr-unmap-check. Free runners only.
-name: pr-unmap-check
+# for "before". Started by a push to pr-remap-check. Free runners only.
+name: pr-remap-check
 
 on:
   push:
-    branches: [pr-unmap-check]
+    branches: [pr-remap-check]
 
 permissions:
   contents: read
@@ -46,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: ours
-          sparse-checkout: .github/unmap-check
+          sparse-checkout: .github/remap-check
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -57,7 +55,7 @@ jobs:
           persist-credentials: false
       - name: Apply the patch
         working-directory: theirs
-        run: git apply --index ../ours/.github/unmap-check/unmap.patch && git diff --cached --stat
+        run: git apply --index ../ours/.github/remap-check/remap.patch && git diff --cached --stat
       - name: FORK-CHANGES lists every upstream edit
         working-directory: theirs
         run: |
@@ -84,40 +82,6 @@ jobs:
             ${{ runner.temp }}/out/rattle
             ${{ runner.temp }}/out/antt.shims
 
-  targets:
-    name: Other targets
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: ours
-          sparse-checkout: .github/unmap-check
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: rattle-foundation/rattle
-          ref: ${{ env.BASE }}
-          path: theirs
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: rattle-compiler
-          path: ${{ runner.temp }}/compiler
-          repository: rattle-foundation/rattle
-          run-id: 53076963367
-          github-token: ${{ github.token }}
-      - name: Build for each target
-        run: |
-          chmod +x "$RUNNER_TEMP/compiler/rattle"
-          for name in base first both; do
-            mkdir -p "$RUNNER_TEMP/$name/rattle"
-            cp -RL theirs/rattle/library "$RUNNER_TEMP/$name/rattle/library"
-          done
-          (cd "$RUNNER_TEMP/first" && git apply --include='rattle/library/*' "$GITHUB_WORKSPACE/ours/.github/unmap-check/first.patch")
-          (cd "$RUNNER_TEMP/both" && git apply --include='rattle/library/*' "$GITHUB_WORKSPACE/ours/.github/unmap-check/unmap.patch")
-          bash ours/.github/unmap-check/targets.sh "$RUNNER_TEMP/compiler/rattle" "$RUNNER_TEMP"/{base,first,both}/rattle/library "$RUNNER_TEMP/targets"
-
   mac:
     name: On a Mac
     needs: cross
@@ -130,7 +94,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: ours
-          sparse-checkout: .github/unmap-check
+          sparse-checkout: .github/remap-check
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -138,11 +102,15 @@ jobs:
           ref: ${{ env.BASE }}
           path: theirs
           persist-credentials: false
-      - name: Keep their library as it is, and apply the patch
+      - name: Keep their library as it is, make one with that of 1558, and apply the patch
         working-directory: theirs
         run: |
           cp -RL rattle/library "$RUNNER_TEMP/library-before"
-          git apply --index ../ours/.github/unmap-check/unmap.patch
+          mkdir -p "$RUNNER_TEMP/with1558/rattle"
+          cp -RL rattle/library "$RUNNER_TEMP/with1558/rattle/library"
+          (cd "$RUNNER_TEMP/with1558" && git apply --include='rattle/library/*' "$GITHUB_WORKSPACE/ours/.github/remap-check/unmap.patch")
+          grep -q 'DECLINING: usize = 0;' "$RUNNER_TEMP/with1558/rattle/library/heap/src/host.arm64-macos.rt"
+          git apply --index ../ours/.github/remap-check/remap.patch
           git diff --cached --stat
       - uses: actions/download-artifact@v4
         with:
@@ -212,78 +180,69 @@ jobs:
           SOURCE_ROOT: ${{ github.workspace }}/theirs
         run: |
           python3 -B .github/scripts/rattle_macos_verdict.py native "$RUNNER_TEMP/package/rattle" 2>&1 | tee "$RUNNER_TEMP/check-native.log"
-          grep -c "^unmap_parts .* OK" "$RUNNER_TEMP/check-native.log"
-      - name: The new test fails without the patch
+          grep -c "^remap_parts .* OK" "$RUNNER_TEMP/check-native.log"
+      - name: The new test fails without the patch and passes with it
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/try"
-          source="theirs/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt"
+          source="theirs/rattle/bootstrap/macos/tests/remap_parts/src/main.rt"
           for level in --baseline "-O3 --whole-program --no-fallback"; do
-            python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/without/rattle" "$RUNNER_TEMP/library-before" "$source" "$RUNNER_TEMP/try/before" $level
+            python3 -B ours/.github/remap-check/build.py "$RUNNER_TEMP/without/rattle" "$RUNNER_TEMP/library-before" "$source" "$RUNNER_TEMP/try/before" $level
             status=0; "$RUNNER_TEMP/try/before" || status=$?
             echo "without the patch, $level: $status" | tee -a "$RUNNER_TEMP/before.log"
             [ "$status" = 139 ] || [ "$status" = 138 ]
-            python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/package/rattle" theirs/rattle/library "$source" "$RUNNER_TEMP/try/after" $level
+            python3 -B ours/.github/remap-check/build.py "$RUNNER_TEMP/package/rattle" theirs/rattle/library "$source" "$RUNNER_TEMP/try/after" $level
             status=0; "$RUNNER_TEMP/try/after" || status=$?
             echo "with it, $level: $status" | tee -a "$RUNNER_TEMP/before.log"
             [ "$status" = 42 ]
           done
-      - name: A whole page in the range is gone
+      - name: The new test, built with --incremental
         if: ${{ !cancelled() }}
         run: |
-          python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/package/rattle" theirs/rattle/library ours/.github/unmap-check/gone.rt "$RUNNER_TEMP/try/gone" --baseline
-          status=0; "$RUNNER_TEMP/try/gone" || status=$?
-          echo "gone: $status"
-          [ "$status" = 139 ] || [ "$status" = 138 ]
-      - name: The new test fails with an unmap_pages that does nothing
+          python3 -B ours/.github/remap-check/build.py "$RUNNER_TEMP/package/rattle" theirs/rattle/library theirs/rattle/bootstrap/macos/tests/remap_parts/src/main.rt "$RUNNER_TEMP/try/incremental" --incremental
+          status=0; "$RUNNER_TEMP/try/incremental" || status=$?
+          echo "with it, --incremental: $status" | tee -a "$RUNNER_TEMP/before.log"
+          [ "$status" = 42 ]
+      - name: The new test fails if the remapping releases nothing
         if: ${{ !cancelled() }}
         run: |
-          # The test with its own unmap_pages, which does nothing, in place of the runtime's.
+          # The test with its own remap_pages, which maps and copies and gives nothing back.
           source="$RUNNER_TEMP/try/nothing.rt"
-          sed -e 's/store, unmap_pages, with_addr/store, with_addr/' \
-            theirs/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt > "$source"
-          printf '\nunsafe fn unmap_pages(_start: *mut u8, _size: usize) {}\n' >> "$source"
-          python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/package/rattle" theirs/rattle/library "$source" "$RUNNER_TEMP/try/nothing" --baseline
+          sed -e 's/map_pages, remap_pages, store/map_pages, store/' \
+            theirs/rattle/bootstrap/macos/tests/remap_parts/src/main.rt > "$source"
+          cat >> "$source" <<'RT'
+
+          unsafe fn remap_pages(start: *mut u8, size: usize, new_size: usize) -> *mut u8 {
+              unsafe {
+                  let new = map_pages(new_size);
+                  let mut offset = 0;
+                  while offset < size {
+                      store(at(new, offset), load(at(start, offset) as *const u8));
+                      offset = offset + 1;
+                  }
+                  new
+              }
+          }
+          RT
+          python3 -B ours/.github/remap-check/build.py "$RUNNER_TEMP/package/rattle" theirs/rattle/library "$source" "$RUNNER_TEMP/try/nothing" --baseline
           status=0; "$RUNNER_TEMP/try/nothing" || status=$?
-          echo "with an unmap_pages that does nothing: $status" | tee -a "$RUNNER_TEMP/before.log"
-          [ "$status" = 6 ]
-      - name: What is still mapped after 2,000 ended threads
+          echo "with a remap_pages that releases nothing: $status" | tee -a "$RUNNER_TEMP/before.log"
+          [ "$status" = 7 ]
+      - name: What is left of the old mapping when the heap grows a zeroed block
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p "$RUNNER_TEMP/first/rattle"
-          cp -R "$RUNNER_TEMP/library-before" "$RUNNER_TEMP/first/rattle/library"
-          (cd "$RUNNER_TEMP/first" && git apply --include='rattle/library/*' "$GITHUB_WORKSPACE/ours/.github/unmap-check/first.patch")
-          for it in "base:without:$RUNNER_TEMP/library-before" "first-commit:package:$RUNNER_TEMP/first/rattle/library" "both-commits:package:theirs/rattle/library"; do
+          for it in "base:without:$RUNNER_TEMP/library-before" "patch:package:theirs/rattle/library" "patch-and-1558:package:$RUNNER_TEMP/with1558/rattle/library"; do
             IFS=: read -r name folder lib <<< "$it"
-            python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/$folder/rattle" "$lib" ours/.github/unmap-check/threads.rt "$RUNNER_TEMP/try/threads-$name" -O3 --whole-program --no-fallback
-            echo "===== $name" | tee -a "$RUNNER_TEMP/threads.log"
-            python3 -B ours/.github/unmap-check/maps.py "$RUNNER_TEMP/try/threads-$name" > "$RUNNER_TEMP/threads-$name.vmmap"
-            cat "$RUNNER_TEMP/threads-$name.vmmap" | tee -a "$RUNNER_TEMP/threads.log"
-          done
-          python3 - "$RUNNER_TEMP" <<'PY'
-          import re, sys
-          size = {}
-          for name in ('base', 'first-commit', 'both-commits'):
-              text = open(f'{sys.argv[1]}/threads-{name}.vmmap').read()
-              number, unit = re.search(r'^Physical footprint:\s+([\d.]+)([KMG])', text, re.M).groups()
-              size[name] = float(number) * {'K': 1, 'M': 1024, 'G': 1024 * 1024}[unit] / 1024
-              print(f'{name}: {size[name]:.1f} MB')
-          # 1,999 records of 16 KiB are 31 MB.
-          assert size['first-commit'] > size['base'] + 15, 'the leak did not show'
-          assert size['both-commits'] < size['base'] + 4, 'the leak is still there'
-          PY
-      - name: What is still mapped after 2,000 large blocks
-        if: ${{ !cancelled() }}
-        run: |
-          churn=ours/.github/unmap-check/churn.rt
-          cp -R theirs/rattle/library "$RUNNER_TEMP/library-noheap"
-          sed -i '' 's/DECLINING: usize = 0;/DECLINING: usize = 4096;/' "$RUNNER_TEMP/library-noheap/heap/src/host.arm64-macos.rt"
-          grep -q 'DECLINING: usize = 4096;' "$RUNNER_TEMP/library-noheap/heap/src/host.arm64-macos.rt"
-          for it in "before:without:$RUNNER_TEMP/library-before" "after:package:theirs/rattle/library" "without-heap-change:package:$RUNNER_TEMP/library-noheap"; do
-            IFS=: read -r name folder lib <<< "$it"
-            python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/$folder/rattle" "$lib" "$churn" "$RUNNER_TEMP/try/$name" -O3 --whole-program --no-fallback
-            echo "===== $name" | tee -a "$RUNNER_TEMP/maps.log"
-            python3 -B ours/.github/unmap-check/maps.py "$RUNNER_TEMP/try/$name" | tee -a "$RUNNER_TEMP/maps.log"
+            for level in --baseline "-O3 --whole-program --no-fallback"; do
+              python3 -B ours/.github/remap-check/build.py "$RUNNER_TEMP/$folder/rattle" "$lib" ours/.github/remap-check/tail.rt "$RUNNER_TEMP/try/tail" $level
+              status=0; "$RUNNER_TEMP/try/tail" || status=$?
+              echo "$name, $level: $status" | tee -a "$RUNNER_TEMP/tail.log"
+              case "$name" in
+                base) [ "$status" = 0 ] ;;
+                patch) [ "$status" = 1 ] ;;
+                patch-and-1558) [ "$status" -lt 10 ] ;;
+              esac
+            done
           done
       - name: The tests nearby
         if: ${{ !cancelled() }}
@@ -305,15 +264,11 @@ jobs:
           if-no-files-found: ignore
 
   proofs:
-    name: "Theorem of ${{ matrix.crate }}, ${{ matrix.tree }}"
+    name: "Theorem of arm64, ${{ matrix.tree }}"
     strategy:
       fail-fast: false
       matrix:
         tree: [base, patched]
-        crate: [heap, arm64]
-        include:
-          - {crate: heap, package: library/heap, target: ":heap"}
-          - {crate: arm64, package: compiler/backend/arm64, target: ":arm64_macos"}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
@@ -326,11 +281,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: ours
-          sparse-checkout: .github/unmap-check
+          sparse-checkout: .github/remap-check
           persist-credentials: false
       - name: Apply the patch
         if: matrix.tree == 'patched'
-        run: git apply --index ours/.github/unmap-check/unmap.patch && git diff --cached --stat
+        run: git apply --index ours/.github/remap-check/remap.patch && git diff --cached --stat
       - uses: actions/download-artifact@v4
         with:
           name: rattle-compiler
@@ -340,35 +295,26 @@ jobs:
           github-token: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         with:
-          name: compiler-${{ matrix.crate }}-${{ matrix.tree }}
+          name: compiler-${{ matrix.tree }}
           path: ${{ runner.temp }}/compiler/rattle
       - uses: ./.github/actions/bazel
         with:
           compiler: artifact
-          artifact: compiler-${{ matrix.crate }}-${{ matrix.tree }}
+          artifact: compiler-${{ matrix.tree }}
       - name: Prove
         working-directory: rattle
         env:
-          PACKAGE: ${{ matrix.package }}
-          TARGET: ${{ matrix.target }}
+          PACKAGE: compiler/backend/arm64
         run: |
           # A theorem_test proves a crate without building its code.
           sed -i '0,/^load(/s//load("\/\/tests:defs.bzl", "theorem_test")\nload(/' "$PACKAGE/BUILD.bazel"
-          printf '\ntheorem_test(name = "only_theorem", crate = "%s")\n' "$TARGET" >> "$PACKAGE/BUILD.bazel"
+          printf '\ntheorem_test(name = "only_theorem", crate = ":arm64_macos")\n' >> "$PACKAGE/BUILD.bazel"
           bazel test --define checked=off --keep_going --test_output=errors --lockfile_mode=error \
             --jobs=2 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
             "//$PACKAGE:only_theorem" 2>&1 | tee "$RUNNER_TEMP/proof.log"
-      - name: The heap's tests
-        if: matrix.tree == 'patched' && matrix.crate == 'heap'
-        working-directory: rattle
-        run: |
-          git checkout library/heap/BUILD.bazel
-          bazel test --define checked=off --keep_going --test_output=errors --lockfile_mode=error \
-            --jobs=4 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
-            //library/heap/... //tests/library/pointers/heap/... 2>&1 | tee "$RUNNER_TEMP/tests.log"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: proof-${{ matrix.crate }}-${{ matrix.tree }}
+          name: proof-${{ matrix.tree }}
           path: ${{ runner.temp }}/*.log
           if-no-files-found: ignore

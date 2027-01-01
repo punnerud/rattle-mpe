@@ -1,0 +1,174 @@
+diff --git a/rattle/bootstrap/macos/check_native.py b/rattle/bootstrap/macos/check_native.py
+index b5bf3f77a..82f7e9cad 100644
+--- a/rattle/bootstrap/macos/check_native.py
++++ b/rattle/bootstrap/macos/check_native.py
+@@ -176,6 +176,23 @@ def check_extremes(compiler, folder, args):
+     print(f'extremes {args[0]} OK', flush=True)
+ 
+ 
++def check_remap_parts(compiler, folder, args):
++    """Remapping part of a mapping leaves the memory beside it, with the real library."""
++    lib = TESTS.parents[2] / 'library'
++    crates = {'core': '', 'os': ',core', 'global': ',core', 'access': ',core,os',
++              'alloc': ',core,global', 'heap': ',core,os,access,alloc',
++              'std': ',core,os,access,heap,global,alloc'}
++    binary = folder / 'remap_parts'
++    sp.run([compiler, 'build', '--unproved', '--target', 'arm64-macos', *args,
++            '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
++            *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
++            f'app={TESTS}/remap_parts/src/main.rt,core,os,std'], cwd=folder, check=True, timeout=90)
++    run = sp.run([binary], cwd=folder, capture_output=True, timeout=30)
++    if run.returncode != 42:
++        raise SystemExit(f'remap_parts {args}: exit={run.returncode}, {run.stderr!r}')
++    print(f'remap_parts {args[0]} OK', flush=True)
++
++
+ def check_sockets(compiler, folder, args):
+     """Socket addresses, which have Linux's bytes in a program, with the real library."""
+     lib = TESTS.parents[2] / 'library'
+@@ -719,6 +736,7 @@ def main():
+             check_current_exe(compiler, Path(temp), args)
+             check_remainder(compiler, Path(temp), args)
+             check_spawn_failure(compiler, Path(temp), args)
++            check_remap_parts(compiler, Path(temp), args)
+             check_sockets(compiler, Path(temp), args)
+             check_syscall_verify(compiler, Path(temp), args)
+             check_time_verify(compiler, Path(temp), args)
+diff --git a/rattle/bootstrap/macos/tests/remap_parts/src/main.rt b/rattle/bootstrap/macos/tests/remap_parts/src/main.rt
+new file mode 100644
+index 000000000..bb79083aa
+--- /dev/null
++++ b/rattle/bootstrap/macos/tests/remap_parts/src/main.rt
+@@ -0,0 +1,80 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! Remaps parts of a mapping, and reads what is left. macOS's pages are 16 KiB, and the language's are 4 KiB.
++//! It ends with 42 if the new mappings have the bytes, what it kept is as it was and the old whole pages are gone.
++
++use core::operations::{addr, load, map_pages, remap_pages, store, with_addr};
++
++const PART: usize = 4096;
++
++unsafe extern "C" {
++    fn msync(start: *mut u8, size: usize, flags: i32) -> i32;
++}
++
++/// A pointer to this byte of the mapping.
++unsafe fn at(start: *mut u8, offset: usize) -> *mut u8 {
++    unsafe { with_addr(start, addr(start) + offset) }
++}
++
++fn main() -> u8 {
++    unsafe {
++        let start = map_pages(12 * PART);
++        if addr(start) == 0 {
++            return 1;
++        }
++        let low = at(start, PART);
++        let middle = at(start, 5 * PART);
++        let high = at(start, 9 * PART);
++        store(start, 17);
++        store(low, 19);
++        store(middle, 21);
++        store(high, 23);
++
++        // The first 4 KiB, which shares its page with `low`.
++        let first = remap_pages(start, PART, 2 * PART);
++        if addr(first) == 0 {
++            return 2;
++        }
++        if load(first as *const u8) != 17 || load(low as *const u8) != 19 {
++            return 3;
++        }
++
++        // From `low`'s page to `high`'s, with one whole page of 16 KiB between.
++        let between = remap_pages(at(start, 2 * PART), 7 * PART, 8 * PART);
++        if addr(between) == 0 {
++            return 4;
++        }
++        if load(at(between, 3 * PART) as *const u8) != 21 {
++            return 5;
++        }
++        if load(low as *const u8) != 19 || load(high as *const u8) != 23 {
++            return 6;
++        }
++        // The whole page between is gone.
++        if msync(at(start, 4 * PART), 4 * PART, 1) != -1 {
++            return 7;
++        }
++
++        // An end inside a part goes up to the part's end, as on Linux.
++        let other = map_pages(8 * PART);
++        let moved = remap_pages(at(other, 4 * PART), 3 * PART + 1, 4 * PART);
++        if addr(moved) == 0 {
++            return 8;
++        }
++        if msync(at(other, 4 * PART), 4 * PART, 1) != -1 {
++            return 9;
++        }
++
++        // A start inside a part gives null and changes nothing, as on Linux.
++        let last = map_pages(12 * PART);
++        store(at(last, 9 * PART), 29);
++        if addr(remap_pages(at(last, 4 * PART + 1), 7 * PART, 8 * PART)) != 0 {
++            return 10;
++        }
++        if msync(at(last, 4 * PART), 4 * PART, 1) != 0 || load(at(last, 9 * PART) as *const u8) != 29 {
++            return 11;
++        }
++        42
++    }
++}
+diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
+index e4e36e7e4..5227b6972 100644
+--- a/rattle/compiler/backend/arm64/src/runtime.rt
++++ b/rattle/compiler/backend/arm64/src/runtime.rt
+@@ -199,10 +199,15 @@ pub fn emit_unmap_pages() -> CodeBuf {
+     b
+ }
+ 
++/// Maps anew, copies, and then gives the old range back. `munmap` takes each page of 16 KiB that its range touches,
++/// and the program may remap any of the language's pages of 4 KiB. So of the old range, which ends at the next 4 KiB
++/// as on Linux, only the pages that lie whole in it are unmapped, and the others stay mapped. A start that is not a
++/// multiple of 4 KiB gives null and changes nothing, as on Linux.
+ pub fn emit_remap_pages() -> CodeBuf {
+     let mut b = CodeBuf::new();
+     let fail = b.new_label();
+     let done = b.new_label();
++    let kept = b.new_label();
+     b.emit(stp_pre(FP, LR, SP, -6));
+     b.emit(stp_off(X19, X20, SP, 2));
+     b.emit(stp_off(X21, X22, SP, 4));
+@@ -210,6 +215,8 @@ pub fn emit_remap_pages() -> CodeBuf {
+     b.emit(mov_reg(X19, X0)); // old_addr
+     b.emit(mov_reg(X20, X1)); // old_size
+     b.emit(mov_reg(X21, X2)); // new_size
++    b.emit(lsl_imm(X9, X19, 52));
++    b.cbnz(X9, fail);
+     b.emit(cmp_imm(X20, 0));
+     b.b_cond(Cond::Eq, fail);
+     b.emit(cmp_reg(X20, X21));
+@@ -231,9 +238,20 @@ pub fn emit_remap_pages() -> CodeBuf {
+     b.emit(mov_reg(X12, X20));
+     b.emit_memcpy_up(X10, X11, X12);
+ 
+-    b.emit(mov_reg(X0, X19));
+-    b.emit(mov_reg(X1, X20));
++    // X10: where the last whole page of the old range ends. X11: where the first one starts.
++    b.emit(add_reg(X10, X19, X20));
++    b.emit(add_imm(X10, X10, 4095));
++    b.load_imm(X9, 16383);
++    b.emit(add_reg(X11, X19, X9));
++    b.load_imm(X9, !16383u64);
++    b.emit(and_reg(X10, X10, X9));
++    b.emit(and_reg(X11, X11, X9));
++    b.emit(cmp_reg(X11, X10));
++    b.b_cond(Cond::Hs, kept);
++    b.emit(mov_reg(X0, X11));
++    b.emit(sub_reg(X1, X10, X11));
+     b.call_import(IMP_MUNMAP);
++    b.bind(kept);
+     b.emit(mov_reg(X0, X22));
+     b.b(done);
+ 
