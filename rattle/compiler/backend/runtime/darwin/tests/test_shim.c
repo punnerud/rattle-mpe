@@ -985,6 +985,17 @@ static void test_no_room(void) {
         arrived(s[0]);
         EQ(L(recvfrom, s[0], A(got), sizeof got, DONTWAIT, 0, 0), 6);
         EQ(L(recvfrom, s[0], A(got), sizeof got, DONTWAIT, 0, 0), -AGAIN);
+
+        // A buffer with room after one of no bytes gets the datagram.
+        struct iovec after[2] = {{got, 0}, {got, 1}};
+        message.iov = A(after);
+        message.flags = 0;
+        REQUIRE_EQ(L(sendto, s[1], A("z"), 1, 0, 0, 0), 1);
+        arrived(s[0]);
+        EQ(L(recvmsg, s[0], A(&message), DONTWAIT), 1);
+        EQ(message.flags & TRUNC, 0);
+        EQ(got[0], 'z');
+        message.iov = A(none);
         L(close, s[0]);
         L(close, s[1]);
     }
