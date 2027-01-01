@@ -1,7 +1,8 @@
 """table.py LINUX WITHOUT WITH: the probe's answers side by side.
 
 Fails unless every line has an answer in all three, every `claim` line is Linux's with the change, and some `claim`
-line is not without it. Other lines that differ from Linux are listed, and don't fail.
+line is not without it, and no line that was Linux's without the change has stopped being so. Other lines that differ
+from Linux are listed, and don't fail.
 """
 
 import sys
@@ -23,4 +24,4 @@ print(f"\nclaims: {len(claims)}; not Linux's with the change: {wrong}")
 print(f"claims that were wrong without it: {[name for name in claims if without.get(name) != linux[name]]}")
 print(f"Linux's without the change and not with it: {worse}")
 print(f"still not Linux's with it: {[name for name in linux if changed.get(name) != linux[name]]}")
-sys.exit(bool(failed or wrong or all(without.get(name) == linux[name] for name in claims)))
+sys.exit(bool(failed or wrong or worse or all(without.get(name) == linux[name] for name in claims)))
