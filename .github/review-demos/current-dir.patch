@@ -71,10 +71,10 @@ index 000000000..efcf0cea0
 +unreadable_cwd  unreadable-cwd/main.rt std
 diff --git a/rattle/tests/rattle-mac/unreadable-cwd/main.rt b/rattle/tests/rattle-mac/unreadable-cwd/main.rt
 new file mode 100644
-index 000000000..299ace749
+index 000000000..b0ab13954
 --- /dev/null
 +++ b/rattle/tests/rattle-mac/unreadable-cwd/main.rt
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,34 @@
 +// SPDX-License-Identifier: Apache-2.0
 +#![dialect(Rust)]
 +
@@ -85,7 +85,18 @@ index 000000000..299ace749
 +use std::fs;
 +use std::os::unix::fs::PermissionsExt;
 +
-+fn main() -> std::io::Result<u8> {
++fn main() -> u8 {
++    match asks() {
++        Ok(true) => 42,
++        Ok(false) => 1,
++        Err(error) => {
++            eprintln!("{error:?}");
++            2
++        }
++    }
++}
++
++fn asks() -> std::io::Result<bool> {
 +    fs::create_dir("unreadable")?;
 +    env::set_current_dir("unreadable")?;
 +    let before = env::current_dir()?;
@@ -96,5 +107,5 @@ index 000000000..299ace749
 +    eprintln!("may not be read: {refused}");
 +    eprintln!("expected: Ok({before:?})");
 +    eprintln!("got:      {got:?}");
-+    Ok(if refused && got.is_ok_and(|path| path == before) { 42 } else { 1 })
++    Ok(refused && got.is_ok_and(|path| path == before))
 +}
