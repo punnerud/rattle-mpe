@@ -1,0 +1,27 @@
+# The C tests of the Darwin shim on an Apple Silicon runner, for this branch only.
+name: shim-tests
+
+on:
+  push:
+    branches: [shim-empty-lists-tests]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shim-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shim:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Shim tests
+        env:
+          # macOS 15 runners stopped reporting during runs with SCM_RIGHTS peeks enabled (see arm64-macos.yml).
+          RATTLE_TEST_CONSUME_ONLY: '1'
+        run: bash rattle/compiler/backend/runtime/darwin/tests/run.sh "$RUNNER_TEMP/shim"
