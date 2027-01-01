@@ -1,0 +1,227 @@
+diff --git a/FORK-CHANGES.yaml b/FORK-CHANGES.yaml
+index 0a3204518..5ae84c8a1 100644
+--- a/FORK-CHANGES.yaml
++++ b/FORK-CHANGES.yaml
+@@ -25,6 +25,8 @@ files:
+   - {"path": "rattle/examples/zlib/benchmark/README.md", "change": "edited", "why": "Document the warm-up for large files (#90)"}
+   - {"path": "rattle/examples/zlib/benchmark/codecs.js", "change": "edited", "why": "Read /proc/cpuinfo only when the rattle-assembly builds are asked for, so a saved report can be read on another machine"}
+   - {"path": "rattle/examples/zlib/benchmark/time-batch.js", "change": "edited", "why": "Warm up even when every partner file is at least 12 MiB (#90)"}
++  - {"path": "rattle/library/heap/src/alloc.rt", "change": "edited", "why": "`DECLINING` comes from `host`, since on macOS a mapping of a large block has to be whole 16 KiB pages"}
++  - {"path": "rattle/library/heap/src/lib.rt", "change": "edited", "why": "`mod host;`, for what depends on the target"}
+   - {"path": "rattle/library/std/src/net/dns/settings.rt", "change": "edited", "why": "Read a nameserver's zone as its scope id instead of skipping the line (#148, #105)"}
+   - {"path": "rattle/library/std/src/os/unix.rt", "change": "edited", "why": "`pub mod process;` for `ExitStatusExt` (#237)"}
+   - {"path": "rattle/library/third_party/rust/std/src/process.rt", "change": "edited", "why": "The modules `child`, `command`, `spawn` and `status`, and their `pub use`, for `Command`, `Stdio`, `Output`, `Child` and `ExitStatus` (#237)"}
+diff --git a/rattle/bootstrap/macos/README.md b/rattle/bootstrap/macos/README.md
+index 96419ad29..389f41d73 100644
+--- a/rattle/bootstrap/macos/README.md
++++ b/rattle/bootstrap/macos/README.md
+@@ -206,7 +206,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
+ | `ioctl` requests | FIONBIO 0x5421, FIONREAD 0x541B, TIOCGWINSZ 0x5413, TIOCOUTQ 0x5411, TCGETS 0x5401 | 0x8004667E, 0x4004667F, 0x40087468, 0x40047473, TIOCGETA 0x40487413 | One name for each. TCGETS only says whether it is a terminal: the buffer of the program is not filled. A socket answers TIOCOUTQ by `getsockopt` with `SO_NWRITE` instead. A Unix socket answers 0 while its peer still has bytes to read, unlike Linux |
+ | `poll` events | IN 1, PRI 2, OUT 4, ERR 8, HUP 0x10, NVAL 0x20 | the same | none needed. WRNORM, RDBAND, WRBAND and RDHUP differ, and `std` uses none of them |
+ | Most bytes in one call | 0x7FFFF000, and a call that asks for more moves up to that many | 0x7FFFFFFF, and a call that asks for more gives EINVAL, also if a list of buffers has more in all | `cap_count` and `cap_buffers` cut at Linux's number. `tests/large_counts` on a Mac |
+-| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable |
++| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` unmaps only the pages of 16 KiB that lie whole in the range. A page that is only partly in it stays mapped until the process ends, even once all of its parts have been unmapped, or when the mapping's size isn't a multiple of 16 KiB. The heap's mappings are, so what comes from it is given back in full. Test `tests/unmap_parts` on a Mac |
+ | `uname`, `getrlimit`, `prlimit64`, `statfs` | | | Not reachable. Darwin's `utsname` has 5 fields of 256 bytes, 1,280 in all, and Linux's 390 |
+ | Structures | `stat` 144 bytes, `dirent64`, `sockaddr_in6` 28 bytes | `stat` 144 bytes of another order, `dirent` with a 64-bit inode, `sockaddr_in6` with a length byte | `emit_translate_stat_buf`, `Getdents64`, `map_sockaddr`. `timespec` (16 bytes) and `pollfd` (8) are the same. Darwin gives a Unix path address the length that it was bound with, and `shorten_unix` ends it after the path's first zero, as Linux does, if the room shows that zero. Test `tests/programs/linux/unix_address` |
+ 
+diff --git a/rattle/bootstrap/macos/check_native.py b/rattle/bootstrap/macos/check_native.py
+index b5bf3f77a..01e146db2 100644
+--- a/rattle/bootstrap/macos/check_native.py
++++ b/rattle/bootstrap/macos/check_native.py
+@@ -142,6 +142,23 @@ def check_remainder(compiler, folder, args):
+     print(f'remainder {args[0]} OK', flush=True)
+ 
+ 
++def check_unmap_parts(compiler, folder, args):
++    """Unmapping part of a mapping leaves the memory beside it, with the real library."""
++    lib = TESTS.parents[2] / 'library'
++    crates = {'core': '', 'os': ',core', 'global': ',core', 'access': ',core,os',
++              'alloc': ',core,global', 'heap': ',core,os,access,alloc',
++              'std': ',core,os,access,heap,global,alloc'}
++    binary = folder / 'unmap_parts'
++    sp.run([compiler, 'build', '--unproved', '--target', 'arm64-macos', *args,
++            '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
++            *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
++            f'app={TESTS}/unmap_parts/src/main.rt,core,os,std'], cwd=folder, check=True, timeout=90)
++    run = sp.run([binary], cwd=folder, capture_output=True, timeout=30)
++    if run.returncode != 42:
++        raise SystemExit(f'unmap_parts {args}: exit={run.returncode}, {run.stderr!r}')
++    print(f'unmap_parts {args[0]} OK', flush=True)
++
++
+ def check_spawn_failure(compiler, folder, args):
+     """A thread that can't get its own thread locals doesn't start, with the real library."""
+     lib = TESTS.parents[2] / 'library'
+@@ -718,6 +735,7 @@ def main():
+             check(compiler, Path(temp), 'registers', args, 0, b'')
+             check_current_exe(compiler, Path(temp), args)
+             check_remainder(compiler, Path(temp), args)
++            check_unmap_parts(compiler, Path(temp), args)
+             check_spawn_failure(compiler, Path(temp), args)
+             check_sockets(compiler, Path(temp), args)
+             check_syscall_verify(compiler, Path(temp), args)
+diff --git a/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt b/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt
+new file mode 100644
+index 000000000..6f0f54ea0
+--- /dev/null
++++ b/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt
+@@ -0,0 +1,49 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! Unmaps parts of a mapping, and reads what is left. macOS's pages are 16 KiB, and the language's are 4 KiB.
++//! It ends with 42 if what it kept is as it was.
++
++use core::operations::{addr, load, map_pages, store, unmap_pages, with_addr};
++
++const PART: usize = 4096;
++
++/// A pointer to this byte of the mapping.
++unsafe fn at(start: *mut u8, offset: usize) -> *mut u8 {
++    unsafe { with_addr(start, addr(start) + offset) }
++}
++
++fn main() -> u8 {
++    unsafe {
++        let start = map_pages(12 * PART);
++        if addr(start) == 0 {
++            return 1;
++        }
++        let low = at(start, PART);
++        let high = at(start, 9 * PART);
++        store(low, 19);
++        store(high, 23);
++
++        // The first 4 KiB, which shares its page with `low`.
++        unmap_pages(start, PART);
++        if load(low as *const u8) != 19 {
++            return 2;
++        }
++
++        // A start inside a part unmaps nothing, as on Linux.
++        unmap_pages(at(start, 4 * PART + 1), 8 * PART);
++        if load(high as *const u8) != 23 {
++            return 3;
++        }
++
++        // From `low`'s page to `high`'s, with one whole page of 16 KiB between.
++        unmap_pages(at(start, 2 * PART), 7 * PART);
++        if load(low as *const u8) != 19 {
++            return 4;
++        }
++        if load(high as *const u8) != 23 {
++            return 5;
++        }
++        42
++    }
++}
+diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
+index e4e36e7e4..a5a6bcef0 100644
+--- a/rattle/compiler/backend/arm64/src/runtime.rt
++++ b/rattle/compiler/backend/arm64/src/runtime.rt
+@@ -184,11 +184,29 @@ pub fn emit_map_pages() -> CodeBuf {
+     b
+ }
+ 
++/// The language counts pages of 4 KiB, and lets a program unmap any of them. macOS has pages of 16 KiB, and `munmap`
++/// takes each one that its range touches, also where that is memory the program still uses. So this unmaps only the
++/// pages that lie whole in the range, which ends at the next 4 KiB as on Linux. The others stay mapped. A start that
++/// is not a multiple of 4 KiB unmaps nothing, as on Linux.
+ pub fn emit_unmap_pages() -> CodeBuf {
+     let mut b = CodeBuf::new();
+     let done = b.new_label();
+     b.emit(cmp_imm(X1, 0));
+     b.b_cond(Cond::Eq, done);
++    b.emit(lsl_imm(X9, X0, 52));
++    b.cbnz(X9, done);
++    // X10: where the last whole page ends. X11: where the first one starts.
++    b.emit(add_reg(X10, X0, X1));
++    b.emit(add_imm(X10, X10, 4095));
++    b.load_imm(X9, 16383);
++    b.emit(add_reg(X11, X0, X9));
++    b.load_imm(X9, !16383u64);
++    b.emit(and_reg(X10, X10, X9));
++    b.emit(and_reg(X11, X11, X9));
++    b.emit(cmp_reg(X11, X10));
++    b.b_cond(Cond::Hs, done);
++    b.emit(mov_reg(X0, X11));
++    b.emit(sub_reg(X1, X10, X11));
+     b.emit(stp_pre(FP, LR, SP, -2));
+     b.emit(mov_sp(FP, SP));
+     b.call_import(IMP_MUNMAP);
+@@ -4179,7 +4197,13 @@ pub fn emit_thread_end(destroy_locals: Option<ItemKey>, is_linux: bool) -> CodeB
+     b.load_item_addr(X0, rt_key(MARKER_LOCALS_START), 0);
+     b.emit(add_reg(X0, X0, TLS_REG));
+     b.load_item_offset(X1, rt_key(MARKER_LOCALS_SIZE), 0);
+-    b.call_item(rt_key(RT_UNMAP_PAGES));
++    if is_linux {
++        b.call_item(rt_key(RT_UNMAP_PAGES));
++    } else {
++        // This is the whole mapping, so its last page goes too. `RT_UNMAP_PAGES` would keep a page that it only
++        // partly fills.
++        b.call_import(IMP_MUNMAP);
++    }
+ 
+     b.emit(ldp_off(BASE_REG, LIMIT_REG, SP, 4));
+     b.emit(ldp_off(X19, TLS_REG, SP, 2));
+diff --git a/rattle/library/heap/src/alloc.rt b/rattle/library/heap/src/alloc.rt
+index baafe864f..e77fb0551 100644
+--- a/rattle/library/heap/src/alloc.rt
++++ b/rattle/library/heap/src/alloc.rt
+@@ -14,6 +14,7 @@ pub use kept::{has as has_kept, release as release_kept};
+ use core::alloc::{AllocError, Allocator, write_zeros};
+ use core::marker::Owns;
+ use core::operations::{addr, copy_nonoverlapping, map_pages, store, with_addr};
++use crate::host::DECLINING;
+ use crate::size::{MAPPING_UNIT, MAX_SMALL, SEGMENT};
+ 
+ /// These add up to the heap's largest block, since it aligns by taking more.
+@@ -76,9 +77,6 @@ unsafe impl Allocator for Heap {
+     }
+ }
+ 
+-/// A mapping that is longer than whole units by this declines huge pages. New zeros may be touched here and there.
+-const DECLINING: usize = 4096;
+-
+ /// A smaller block of a usual alignment isn't mapped with the size of a huge page, which would ask for one.
+ const LEAST_DECLINING: usize = 3 * MAPPING_UNIT - DECLINING;
+ 
+diff --git a/rattle/library/heap/src/host.arm64-macos.rt b/rattle/library/heap/src/host.arm64-macos.rt
+new file mode 100644
+index 000000000..864b17dc9
+--- /dev/null
++++ b/rattle/library/heap/src/host.arm64-macos.rt
+@@ -0,0 +1,8 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! What depends on the target.
++
++/// macOS has no huge pages to decline. Its own pages are 16 KiB, and `unmap_pages` leaves one mapped that a mapping
++/// only partly fills, so here every mapping of a large block is whole units.
++pub const DECLINING: usize = 0;
+diff --git a/rattle/library/heap/src/host.rt b/rattle/library/heap/src/host.rt
+new file mode 100644
+index 000000000..9f5fac9da
+--- /dev/null
++++ b/rattle/library/heap/src/host.rt
+@@ -0,0 +1,7 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! What depends on the target.
++
++/// A mapping that is longer than whole units by this declines huge pages. New zeros may be touched here and there.
++pub const DECLINING: usize = 4096;
+diff --git a/rattle/library/heap/src/lib.rt b/rattle/library/heap/src/lib.rt
+index f9a2386f3..2effd3c4f 100644
+--- a/rattle/library/heap/src/lib.rt
++++ b/rattle/library/heap/src/lib.rt
+@@ -11,6 +11,7 @@
+ mod abandoned;
+ mod alloc;
+ mod hints;
++mod host;
+ mod lent;
+ mod local;
+ mod mapping;

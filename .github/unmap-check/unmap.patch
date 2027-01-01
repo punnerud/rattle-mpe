@@ -1,18 +1,22 @@
 diff --git a/FORK-CHANGES.yaml b/FORK-CHANGES.yaml
-index 0a3204518..5ae84c8a1 100644
+index 0a3204518..251936554 100644
 --- a/FORK-CHANGES.yaml
 +++ b/FORK-CHANGES.yaml
-@@ -25,6 +25,8 @@ files:
+@@ -25,6 +25,12 @@ files:
    - {"path": "rattle/examples/zlib/benchmark/README.md", "change": "edited", "why": "Document the warm-up for large files (#90)"}
    - {"path": "rattle/examples/zlib/benchmark/codecs.js", "change": "edited", "why": "Read /proc/cpuinfo only when the rattle-assembly builds are asked for, so a saved report can be read on another machine"}
    - {"path": "rattle/examples/zlib/benchmark/time-batch.js", "change": "edited", "why": "Warm up even when every partner file is at least 12 MiB (#90)"}
++  - {"path": "rattle/library/heap/proofs/Calling/Vacant.antt", "change": "edited", "why": "What a call of `host::released` gives, for the proof of `mapping::release`"}
++  - {"path": "rattle/library/heap/proofs/Lib.antt", "change": "edited", "why": "Export the answer for `host::released`"}
++  - {"path": "rattle/library/heap/proofs/Mapping.antt", "change": "edited", "why": "`mapping::release` calls `host::released`"}
 +  - {"path": "rattle/library/heap/src/alloc.rt", "change": "edited", "why": "`DECLINING` comes from `host`, since on macOS a mapping of a large block has to be whole 16 KiB pages"}
 +  - {"path": "rattle/library/heap/src/lib.rt", "change": "edited", "why": "`mod host;`, for what depends on the target"}
++  - {"path": "rattle/library/heap/src/mapping.rt", "change": "edited", "why": "`release` unmaps `host::released` of the size, which on macOS is whole 16 KiB pages"}
    - {"path": "rattle/library/std/src/net/dns/settings.rt", "change": "edited", "why": "Read a nameserver's zone as its scope id instead of skipping the line (#148, #105)"}
    - {"path": "rattle/library/std/src/os/unix.rt", "change": "edited", "why": "`pub mod process;` for `ExitStatusExt` (#237)"}
    - {"path": "rattle/library/third_party/rust/std/src/process.rt", "change": "edited", "why": "The modules `child`, `command`, `spawn` and `status`, and their `pub use`, for `Command`, `Stdio`, `Output`, `Child` and `ExitStatus` (#237)"}
 diff --git a/rattle/bootstrap/macos/README.md b/rattle/bootstrap/macos/README.md
-index 96419ad29..d93936300 100644
+index 96419ad29..dc8218d8f 100644
 --- a/rattle/bootstrap/macos/README.md
 +++ b/rattle/bootstrap/macos/README.md
 @@ -206,7 +206,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
@@ -20,7 +24,7 @@ index 96419ad29..d93936300 100644
  | `poll` events | IN 1, PRI 2, OUT 4, ERR 8, HUP 0x10, NVAL 0x20 | the same | none needed. WRNORM, RDBAND, WRBAND and RDHUP differ, and `std` uses none of them |
  | Most bytes in one call | 0x7FFFF000, and a call that asks for more moves up to that many | 0x7FFFFFFF, and a call that asks for more gives EINVAL, also if a list of buffers has more in all | `cap_count` and `cap_buffers` cut at Linux's number. `tests/large_counts` on a Mac |
 -| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable |
-+| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` unmaps only the pages of 16 KiB that lie whole in the range. A page that is only partly in the range stays mapped, also once all of its parts have been unmapped one at a time. So does the last page of a mapping that is unmapped with its own size, if that size, rounded up to 4 KiB, isn't a multiple of 16 KiB. The heap's large blocks are whole units of 512 KiB here, and it rounds the size of its other mappings up to 16 KiB when it gives them back (`library/heap/src/mapping.arm64-macos.rt`), so what it unmaps goes in full. Test `tests/unmap_parts` on a Mac |
++| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` unmaps only the pages of 16 KiB that lie whole in the range. A page that is only partly in the range stays mapped, also once all of its parts have been unmapped one at a time. So does the last page of a mapping that is unmapped with its own size, if that size, rounded up to 4 KiB, isn't a multiple of 16 KiB. The heap's large blocks are whole units of 512 KiB here, and it rounds the size of its other mappings up to 16 KiB when it gives them back (`released` in `library/heap/src/host.arm64-macos.rt`), so what it unmaps goes in full. Test `tests/unmap_parts` on a Mac |
  | `uname`, `getrlimit`, `prlimit64`, `statfs` | | | Not reachable. Darwin's `utsname` has 5 fields of 256 bytes, 1,280 in all, and Linux's 390 |
  | Structures | `stat` 144 bytes, `dirent64`, `sockaddr_in6` 28 bytes | `stat` 144 bytes of another order, `dirent` with a 64-bit inode, `sockaddr_in6` with a length byte | `emit_translate_stat_buf`, `Getdents64`, `map_sockaddr`. `timespec` (16 bytes) and `pollfd` (8) are the same. Darwin gives a Unix path address the length that it was bound with, and `shorten_unix` ends it after the path's first zero, as Linux does, if the room shows that zero. Test `tests/programs/linux/unix_address` |
  
@@ -179,6 +183,121 @@ index e4e36e7e4..a5a6bcef0 100644
  
      b.emit(ldp_off(BASE_REG, LIMIT_REG, SP, 4));
      b.emit(ldp_off(X19, TLS_REG, SP, 2));
+diff --git a/rattle/library/heap/proofs/Calling/Vacant.antt b/rattle/library/heap/proofs/Calling/Vacant.antt
+index ab7d9c511..9a8944bc6 100644
+--- a/rattle/library/heap/proofs/Calling/Vacant.antt
++++ b/rattle/library/heap/proofs/Calling/Vacant.antt
+@@ -12,7 +12,8 @@ use Rattle.heap.crate.contracts {𝓁} as private_contracts
+ use Rattle.heap.crate.goals {𝓁} as goals
+ from Rattle.heap.crate.proofs.Calling.Bodies {𝓁} use
+     Body, Call, Here, Lists, Spec, a_pointer, a_size, any_in, any_out, arguments_read, before,
+-    by_body, callee, calling, entered, giving, nothing_much, one_down, passing, starting_plain
++    by_body, callee, calling, entered, giving, giving_out, nothing_much, one_down, passing,
++    plain_out, starting_plain
+ use Rattle.heap.crate.src
+ use Rattle.heap.specs as specs
+ from RattleAssertions.Assertion {𝓁} use Resources
+@@ -30,8 +31,9 @@ from RattleSpecs.Proofs.SepQuantifiers use give
+ from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
+ from RattleStatements.Goal {𝓁} use Budget
+ from RattleStatements.Use {𝓁} use calls_function
++from std.Logic use Lift
+ from std.List use List, [], ◌∷◌
+-from std.Path use refl
++from std.Path use ap, refl, ◌∙◌, ◌≡◌
+ 
+ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+   abbrev pub mapping_fresh : (size : ℕ) → Spec
+@@ -40,6 +42,17 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+         [ (usize_type, a_usize size) ]
+         ftrue λ result. specs.unless_failed result (specs.new_mapping result size)
+ 
++  -- The call gives back its argument.
++  abbrev pub host_released : (size : ℕ) → Spec
++  host_released size = record {
++    arguments = [ (usize_type, a_usize size) ];
++    pre = ftrue;
++    result = usize_type;
++    Out = Unit {0};
++    value = λ _. a_usize size;
++    post = λ _. ftrue;
++  }
++
+   abbrev pub mapping_release : (start : Pointer) (size : ℕ) → Spec
+   mapping_release start size =
+       giving nothing_much
+@@ -107,6 +120,20 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+                 λ _. asking_fallibly refl B.wanted ⦃free = here.allocates⦄ tt)
+           (any_out here.basics a_pointer)
+ 
++    pub to_host_released :
++        Lists uses (calls_function contracts.host-released-contract)
++        → (size : ℕ)
++        → Call B τ t (callee contracts.host-released-contract) (host_released size)
++    to_host_released listed size =
++        calling here contracts.host-released-contract (record {}) listed
++          (passing tt (host_released size)) (tt, refl) refl (one_down here)
++          (only_starred (and_scalar here.basics _ (a_usize size)
++                  itself)
++                λ _. asking_fallibly refl B.wanted ⦃free = here.allocates⦄ tt)
++          λ _ typed.
++            plain_out here.basics a_size (λ result. Lift {0, 𝓁} (result ≡ size))
++              typed λ x is holds. giving_out (host_released size) tt (is ∙ ap a_usize holds.lower)
++
+     pub to_mapping_release :
+         Lists uses (calls_function contracts.mapping-release-contract)
+         → (start : Pointer) (size : ℕ)
+diff --git a/rattle/library/heap/proofs/Lib.antt b/rattle/library/heap/proofs/Lib.antt
+index a92ed6ec8..3e062cdc5 100644
+--- a/rattle/library/heap/proofs/Lib.antt
++++ b/rattle/library/heap/proofs/Lib.antt
+@@ -46,7 +46,8 @@ pub from Rattle.heap.crate.proofs.Vacant.Sharing {𝓁} use
+ pub from Rattle.heap.crate.proofs.Vacant.Mapping {𝓁} use
+     vacant-give_up-by_hand, vacant-map-by_hand, vacant-map_aligned-by_hand, vacant-settle-by_hand
+ pub from Rattle.heap.crate.proofs.Mapping {𝓁} use
+-    mapping-fresh-by_hand, mapping-map-by_hand, mapping-release-by_hand, mapping-unmap-by_hand
++    host-released, mapping-fresh-by_hand, mapping-map-by_hand, mapping-release-by_hand,
++    mapping-unmap-by_hand
+ pub from Rattle.heap.crate.proofs.Queue {𝓁} use
+     queue-is_alone-by_hand, queue-push-by_hand, queue-remove-by_hand
+ pub from Rattle.heap.crate.proofs.Lent.Tally {𝓁} use
+diff --git a/rattle/library/heap/proofs/Mapping.antt b/rattle/library/heap/proofs/Mapping.antt
+index 1ea0edcab..125e2b77f 100644
+--- a/rattle/library/heap/proofs/Mapping.antt
++++ b/rattle/library/heap/proofs/Mapping.antt
+@@ -7,11 +7,12 @@ mod Mapping {𝓁} ⦃this_target : ThisTarget⦄ where
+ from Prim.Native.Nat use ℕ
+ from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use naming_latest_pointer, typing_latest
+ use Rattle.heap.crate.goals {𝓁} as goals
++use Rattle.heap.crate.needs {𝓁} as needs
+ from Rattle.heap.crate.proofs.Calling.Bodies {𝓁} use
+     atomic_host, call, host, leave, may_map, may_unmap
+ from Rattle.heap.crate.proofs.Calling.Entries {𝓁} use in_mapping_map, in_mapping_unmap
+ from Rattle.heap.crate.proofs.Calling.Vacant {𝓁} use
+-    in_mapping_fresh, in_mapping_release, to_mapping_fresh, to_mapping_release
++    in_mapping_fresh, in_mapping_release, to_host_released, to_mapping_fresh, to_mapping_release
+ from Rattle.heap.crate.proofs.Laws.Basics {𝓁} use cond_in, cond_out, made_in
+ from Rattle.heap.crate.proofs.Laws.Unused {𝓁} use as_used
+ from Rattle.heap.specs.Basics use unless_failed
+@@ -115,6 +116,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+                 ⨾ or_nothing (eqb p.address 0) (new_mapping p size))
+         ])
+ 
++  pub host-released : needs.host-released-needs
++  host-released = record { returns = λ it. grind }
++
+   pub mapping-release-by_hand : goals.mapping-release
+   unfolding raw_bytes
+   mapping-release-by_hand = in_mapping_release λ B t here τ start size. do
+@@ -123,6 +127,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+     bytes ← obtain "bytes" itself
+     _ ← obtain "bytes" itself
+     past_copies refl
++    _ ← call (to_host_released here refl size) [] "_" refl itself
++    past_copies refl
+     let instance allowed = may_unmap here start size
+     _ ←
+         performing [ "bytes", "pages" ] "_" refl
 diff --git a/rattle/library/heap/src/alloc.rt b/rattle/library/heap/src/alloc.rt
 index baafe864f..e77fb0551 100644
 --- a/rattle/library/heap/src/alloc.rt
@@ -201,12 +320,32 @@ index baafe864f..e77fb0551 100644
  /// A smaller block of a usual alignment isn't mapped with the size of a huge page, which would ask for one.
  const LEAST_DECLINING: usize = 3 * MAPPING_UNIT - DECLINING;
  
+diff --git a/rattle/library/heap/src/host.aarch64-linux.rt b/rattle/library/heap/src/host.aarch64-linux.rt
+new file mode 100644
+index 000000000..8dd723532
+--- /dev/null
++++ b/rattle/library/heap/src/host.aarch64-linux.rt
+@@ -0,0 +1,14 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! What depends on the target.
++
++/// A mapping that is longer than whole units by this declines huge pages. New zeros may be touched here and there.
++pub const DECLINING: usize = 4096;
++
++/// How much `mapping::release` unmaps of a mapping of this size.
++pub fn released(size: usize) -> usize
++    ensures { result ≡ size }
++{
++    size
++}
 diff --git a/rattle/library/heap/src/host.arm64-macos.rt b/rattle/library/heap/src/host.arm64-macos.rt
 new file mode 100644
-index 000000000..864b17dc9
+index 000000000..2ac4b9cf2
 --- /dev/null
 +++ b/rattle/library/heap/src/host.arm64-macos.rt
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,14 @@
 +// Copyright 2026 Rattle Foundation contributors
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -215,12 +354,18 @@ index 000000000..864b17dc9
 +/// macOS has no huge pages to decline. Its own pages are 16 KiB, and `unmap_pages` leaves one mapped that a mapping
 +/// only partly fills, so here every mapping of a large block is whole units.
 +pub const DECLINING: usize = 0;
++
++/// How much `mapping::release` unmaps of a mapping of this size: whole pages of 16 KiB. A mapping starts on one and is
++/// released whole, so no other mapping's memory is in what this adds. A thread's record fills only part of its page.
++pub fn released(size: usize) -> usize {
++    (size + 16383) / 16384 * 16384
++}
 diff --git a/rattle/library/heap/src/host.rt b/rattle/library/heap/src/host.rt
 new file mode 100644
-index 000000000..9f5fac9da
+index 000000000..8dd723532
 --- /dev/null
 +++ b/rattle/library/heap/src/host.rt
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,14 @@
 +// Copyright 2026 Rattle Foundation contributors
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -228,6 +373,33 @@ index 000000000..9f5fac9da
 +
 +/// A mapping that is longer than whole units by this declines huge pages. New zeros may be touched here and there.
 +pub const DECLINING: usize = 4096;
++
++/// How much `mapping::release` unmaps of a mapping of this size.
++pub fn released(size: usize) -> usize
++    ensures { result ≡ size }
++{
++    size
++}
+diff --git a/rattle/library/heap/src/host.windows.rt b/rattle/library/heap/src/host.windows.rt
+new file mode 100644
+index 000000000..8dd723532
+--- /dev/null
++++ b/rattle/library/heap/src/host.windows.rt
+@@ -0,0 +1,14 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! What depends on the target.
++
++/// A mapping that is longer than whole units by this declines huge pages. New zeros may be touched here and there.
++pub const DECLINING: usize = 4096;
++
++/// How much `mapping::release` unmaps of a mapping of this size.
++pub fn released(size: usize) -> usize
++    ensures { result ≡ size }
++{
++    size
++}
 diff --git a/rattle/library/heap/src/lib.rt b/rattle/library/heap/src/lib.rt
 index f9a2386f3..2effd3c4f 100644
 --- a/rattle/library/heap/src/lib.rt
@@ -240,63 +412,24 @@ index f9a2386f3..2effd3c4f 100644
  mod lent;
  mod local;
  mod mapping;
-diff --git a/rattle/library/heap/src/mapping.arm64-macos.rt b/rattle/library/heap/src/mapping.arm64-macos.rt
-new file mode 100644
-index 000000000..dad0c7d11
---- /dev/null
-+++ b/rattle/library/heap/src/mapping.arm64-macos.rt
-@@ -0,0 +1,54 @@
-+// Copyright 2026 Anthropic PBC
-+// Copyright 2026 Rattle Foundation contributors
-+// SPDX-License-Identifier: Apache-2.0
-+
-+//! Memory from the host.
-+//!
-+//! This is `mapping.rt` for macOS, whose pages are 16 KiB. Only `release` differs.
-+
-+use core::operations;
-+
-+/// It starts as zeros. This is null if the host refuses.
-+pub fn fresh(size: usize) -> *mut u8
-+    ensures* { specs.unless_failed result (specs.new_mapping result size) }
-+{
-+    unsafe { operations::map_pages(size) }
-+}
-+
-+/// Every mapping here starts on a page of 16 KiB and is released whole, so its last page goes too.
-+pub unsafe fn release(start: *mut u8, size: usize)
-+    requires* { specs.mapping start size }
-+{
-+    unsafe { operations::unmap_pages(start, (size + 16383) / 16384 * 16384) }
-+}
-+
-+/// For mappings of one size, with one spare that is kept for the next request.
-+/// A host that refuses may give back what it kept, so this asks twice.
-+pub unsafe fn map(spare: *mut *mut u8, size: usize) -> *mut u8
-+    requires* { specs.spare spare size }
-+    ensures* { specs.unless_failed result (specs.mapping result size) }
-+{
-+    unsafe {
-+        let kept = operations::swap(spare, 0 as *mut u8);
-+        if operations::addr(kept) != 0 {
-+            return kept;
-+        }
-+        let first = fresh(size);
-+        if operations::addr(first) != 0 {
-+            return first;
-+        }
-+        fresh(size)
-+    }
-+}
-+
-+pub unsafe fn unmap(spare: *mut *mut u8, start: *mut u8, size: usize)
-+    requires* { specs.spare spare size }
-+    requires* { specs.mapping start size }
-+{
-+    unsafe {
-+        let older = operations::swap(spare, start);
-+        if operations::addr(older) != 0 {
-+            release(older, size);
-+        }
-+    }
-+}
+diff --git a/rattle/library/heap/src/mapping.rt b/rattle/library/heap/src/mapping.rt
+index 78c41fef3..73e97f59b 100644
+--- a/rattle/library/heap/src/mapping.rt
++++ b/rattle/library/heap/src/mapping.rt
+@@ -3,6 +3,7 @@
+ 
+ //! Memory from the host.
+ 
++use crate::host;
+ use core::operations;
+ 
+ /// It starts as zeros. This is null if the host refuses.
+@@ -15,7 +16,7 @@ pub fn fresh(size: usize) -> *mut u8
+ pub unsafe fn release(start: *mut u8, size: usize)
+     requires* { specs.mapping start size }
+ {
+-    unsafe { operations::unmap_pages(start, size) }
++    unsafe { operations::unmap_pages(start, host::released(size)) }
+ }
+ 
+ /// For mappings of one size, with one spare that is kept for the next request.
