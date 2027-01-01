@@ -801,7 +801,16 @@ static void test_large_requests(void) {
     EQ(L(readv, fd, A(whole), 2), 0);
     EQ(L(preadv, fd, A(halves), 3, 0), 0);
     EQ(L(preadv2, fd, A(whole), 2, -1, 0, 0), 0);
+    // A list of no buffers gives 0, and EBADF once the descriptor is closed.
+    EQ(L(readv, fd, A(whole), 0), 0);
+    EQ(L(writev, fd, A(whole), 0), 0);
+    EQ(L(preadv, fd, A(whole), 0, 0), 0);
+    EQ(L(pwritev, fd, A(whole), 0, 0), 0);
     close(fd);
+    EQ(L(readv, fd, A(whole), 0), -9);
+    EQ(L(writev, fd, A(whole), 0), -9);
+    EQ(L(preadv, fd, A(whole), 0, 0), -9);
+    EQ(L(pwritev, fd, A(whole), 0, 0), -9);
 
     int pair[2];
     REQUIRE_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
@@ -984,6 +993,24 @@ static void test_no_room(void) {
         arrived(s[0]);
         EQ(L(recvfrom, s[0], A(got), sizeof got, DONTWAIT, 0, 0), 6);
         EQ(L(recvfrom, s[0], A(got), sizeof got, DONTWAIT, 0, 0), -AGAIN);
+
+        // A message with no buffers at all. Sent, it is an empty datagram. Received into, it takes a waiting one.
+        message.iov = 0;
+        message.iov_count = 0;
+        EQ(L(recvmsg, s[0], A(&message), DONTWAIT), -AGAIN);
+        EQ(L(sendmsg, s[1], A(&message), 0), 0);
+        arrived(s[0]);
+        EQ(L(recvfrom, s[0], A(got), sizeof got, DONTWAIT, 0, 0), 0);
+        EQ(L(recvfrom, s[0], A(got), sizeof got, DONTWAIT, 0, 0), -AGAIN);
+        for (int length = 1; length < 3; length++) REQUIRE_EQ(L(sendto, s[1], A("12"), length, 0, 0, 0), length);
+        message.flags = 0;
+        arrived(s[0]);
+        EQ(L(recvmsg, s[0], A(&message), DONTWAIT), 0);
+        EQ(message.flags & TRUNC, TRUNC);
+        arrived(s[0]);
+        EQ(L(recvfrom, s[0], A(got), sizeof got, DONTWAIT, 0, 0), 2);
+        message.iov = A(none);
+        message.iov_count = 2;
         L(close, s[0]);
         L(close, s[1]);
     }
