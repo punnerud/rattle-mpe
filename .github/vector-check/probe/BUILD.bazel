@@ -1,0 +1,12 @@
+# Copyright 2026 Rattle Foundation contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+# Prints what calls that move no bytes answer. It is not for the repository.
+program_test(
+    name = "empty_probe",
+    interpret = False,
+    proved = False,
+    deps = ["//library/std"],
+)

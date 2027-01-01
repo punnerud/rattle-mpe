@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Prints one line for each call. The lines that a Linux gives are what a Mac's are held against.
+//! A name that starts with `claim` is one of the three places that the change is for.
+
+#![dialect(Rust)]
+
+use std::fs::File;
+use std::io::{self, IoSlice, IoSliceMut};
+use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
+use std::os::linux;
+use std::os::unix::net::UnixDatagram;
+use std::thread;
+use std::time::Duration;
+
+const CLOSED: u32 = 900;
+
+/// The offset -5.
+const NEGATIVE: usize = usize::MAX - 4;
+
+/// The offset that stands for the file's own position.
+const AT_POSITION: usize = usize::MAX;
+
+fn show(name: &str, answer: Result<usize, io::Errno>) {
+    match answer {
+        Ok(count) => println!("{name}: {count}"),
+        Err(error) => println!("{name}: error {}", error.0),
+    }
+}
+
+fn arrived(name: &str, far: &UnixDatagram) {
+    let mut byte = [0; 1];
+    match far.recv(&mut byte) {
+        Ok(count) => println!("{name}, then recv: {count}"),
+        Err(_) => println!("{name}, then recv: nothing"),
+    }
+}
+
+/// A TCP connection that the peer has reset.
+fn reset() -> io::Result<TcpStream> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let client = TcpStream::connect(listener.local_addr()?)?;
+    let (accepted, _) = listener.accept()?;
+    linux::setsockopt_linger(accepted.as_raw_fd() as u32, 1, 13, &[1, 0, 0, 0, 0, 0, 0, 0], 8);
+    drop(accepted);
+    thread::sleep(Duration::from_millis(300));
+    Ok(client)
+}
+
+/// `preadv` and `pwritev` of no buffers and of one empty buffer.
+fn at_offsets(name: &str, file: u32) {
+    let mut none: [IoSliceMut<'_>; 0] = [];
+    let nothing: [IoSlice<'_>; 0] = [];
+    let mut first: [u8; 0] = [];
+    let mut one = [IoSliceMut::new(&mut first)];
+    let empty = [IoSlice::new(b"")];
+    show(&format!("{name} preadv none at 0"), io::read_vectored_at(file, &mut none, 0));
+    show(&format!("{name} preadv none at -5"), io::read_vectored_at(file, &mut none, NEGATIVE));
+    show(&format!("{name} preadv one empty at 0"), io::read_vectored_at(file, &mut one, 0));
+    show(&format!("{name} preadv one empty at -5"), io::read_vectored_at(file, &mut one, NEGATIVE));
+    show(&format!("{name} pwritev none at 0"), io::write_vectored_at(file, &nothing, 0));
+    show(&format!("{name} pwritev one empty at 0"), io::write_vectored_at(file, &empty, 0));
+    show(&format!("{name} readv none"), io::read_vectored(file, &mut none));
+    show(&format!("{name} writev none"), io::write_vectored(file, &nothing));
+}
+
+fn main() -> io::Result<()> {
+    let (near, far) = UnixDatagram::pair()?;
+    far.set_nonblocking(true)?;
+    let sender = near.as_raw_fd() as u32;
+    let empty = [IoSlice::new(b"")];
+    let nothing: [IoSlice<'_>; 0] = [];
+    show("claim writev of one empty buffer", io::write_vectored(sender, &empty));
+    arrived("claim writev of one empty buffer", &far);
+    show("claim pwritev2 of one empty buffer", io::write_vectored_with(sender, &empty, AT_POSITION, 0));
+    arrived("claim pwritev2 of one empty buffer", &far);
+    show("writev of no buffers", io::write_vectored(sender, &nothing));
+    arrived("writev of no buffers", &far);
+
+    let mut byte = [0; 1];
+    let client = reset()?;
+    let socket = client.as_raw_fd() as u32;
+    println!("claim reset, read with no room: {}", linux::read(socket, &mut []));
+    println!("claim reset, the read after it: {}", linux::read(socket, &mut byte));
+    let client = reset()?;
+    let socket = client.as_raw_fd() as u32;
+    let mut first: [u8; 0] = [];
+    let mut list = [IoSliceMut::new(&mut first)];
+    show("claim reset, readv with no room", io::read_vectored(socket, &mut list));
+    println!("claim reset, the read after readv: {}", linux::read(socket, &mut byte));
+    let lone = linux::socket(2, 1, 0) as u32;
+    println!("read with no room, TCP not connected: {}", linux::read(lone, &mut []));
+
+    let mut none: [IoSliceMut<'_>; 0] = [];
+    let mut ends = [0; 8];
+    assert!(linux::pipe2(&mut ends, 0) == 0);
+    let reader = u32::from_le_bytes([ends[0], ends[1], ends[2], ends[3]]);
+    let writer = u32::from_le_bytes([ends[4], ends[5], ends[6], ends[7]]);
+    show("claim preadv of no buffers on a pipe", io::read_vectored_at(reader, &mut none, 0));
+    show("claim preadv of no buffers on a socket", io::read_vectored_at(sender, &mut none, 0));
+    at_offsets("pipe, read end,", reader);
+    at_offsets("pipe, write end,", writer);
+    at_offsets("socket,", sender);
+    let file = File::open("/dev/null")?;
+    at_offsets("file open to read,", file.as_raw_fd() as u32);
+    let folder = File::open("/")?;
+    at_offsets("folder,", folder.as_raw_fd() as u32);
+    at_offsets("closed,", CLOSED);
+    Ok(())
+}
