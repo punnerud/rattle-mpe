@@ -158,7 +158,14 @@ jobs:
           chmod +x "$RUNNER_TEMP/compiler/rattle"
           export RATTLE_BIN="$RUNNER_TEMP/compiler/rattle"
           python3 -B "$SUITES/suite.py" "$RUNNER_TEMP/out" --inventory > /dev/null
-          python3 -B "$SUITES/scripts.py" "$RUNNER_TEMP/out" --shard ${{ matrix.shard }}/3
+          # The proving scripts are given the logic's folders and hashes. rattle-prove lays them out before its first
+          # step, so /usr/bin/true stands in for the compiler: nothing is checked or trusted here, and each script has
+          # the compiler under test check the logic itself. The Linux list, since the scripts don't say --system macos.
+          bash rattle/tools/prove/rattle-prove --target x86_64-linux --rattle /usr/bin/true --prove-only \
+            --cache "$RUNNER_TEMP/logic" --work "$RUNNER_TEMP/logic-work" stub=rattle/library/core || true
+          logic=$(echo "$RUNNER_TEMP"/logic/logic-*)
+          test -s "$logic/logic.hashes"
+          python3 -B "$SUITES/scripts.py" "$RUNNER_TEMP/out" --logic "$logic" --shard ${{ matrix.shard }}/3
       - if: always()
         uses: actions/upload-artifact@v4
         with:
