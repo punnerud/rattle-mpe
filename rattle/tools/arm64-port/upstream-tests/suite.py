@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -492,6 +493,15 @@ class Runner:
                 raise Unsupported(f"macOS refuses `ulimit {limit}`: " + probe.stderr.strip().rsplit(": ", 1)[-1])
         scratch = work / "scratch"
         scratch.mkdir()
+        # As under Bazel, the program starts where its input and expected output lie at their paths in the tree.
+        runfiles = work / "runfiles"
+        runfiles.mkdir()
+        for name in (t.get("input"), t.get("output")):
+            source = t["folder"] / name if name else None
+            if source and source.is_relative_to(self.top):
+                target = runfiles / source.relative_to(self.top)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
         # The same shell lines as tests/defs.bzl.
         limits = "".join(f"ulimit {x} || exit\n" for x in t.get("ulimits", ["-s 8192"]))
         env = {k: v for k, v in os.environ.items() if k != "ALLOWING"} | t.get("variables", {})
@@ -502,7 +512,7 @@ class Runner:
                   if t.get("signal") else "")
         script = f'exe=$1 in=$2 out=$3; shift 3\n{limits}"$exe" "$@" < "$in" > "$out"{signal}\n'
         try:
-            done = subprocess.run([BASH, "-c", script, "bash", exe, stdin, work / "stdout", *words], cwd=scratch,
+            done = subprocess.run([BASH, "-c", script, "bash", exe, stdin, work / "stdout", *words], cwd=runfiles,
                                   env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=(work / "stderr").open("wb"), timeout=300)
         except subprocess.TimeoutExpired:
