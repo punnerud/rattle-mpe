@@ -1,0 +1,285 @@
+# Differential tests of two arm64 macOS compilers: this tree's, and rattle-foundation/rattle's branch test/mac-joined-3.
+# Each one's runtime tests are built and run with both (rattle/tools/cross-tests/run.py says how), on macos-15, and the
+# report job puts the results side by side. A difference points to a fault in one of the two. Nothing is proved here.
+# Started by a push to cross-tests.
+name: cross-tests
+
+on:
+  push:
+    branches: [cross-tests]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-tests
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  THEIRS: f0b37bed1edfbd3974af032cb73816105e321aac
+  # Their rattle-macos-ci run of that commit. Its artifacts expire, so they are kept in this repository's cache.
+  THEIR_RUN: "53037970961"
+  # As in their rattle-macos-ci.yml.
+  GIVEN_URL: https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz
+  GIVEN_ARCHIVE_SHA256: 66f6d9ab1eab50afab4fb327db193996cc01487e0e582042742ddf9201189d79
+  GIVEN_RATTLE_SHA256: 49a6dd26898f02f8bb9246bb3ecb547da404076d3b396b8555c92532fe9a9c2f
+  GIVEN_ANTT_SHA256: a36c9491987b8ed3861bf4c10456c408bf6d6ad55fe7ac03b5899ec236e6b6c3
+
+jobs:
+  ours:
+    name: Our compiler
+    runs-on: macos-15
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native build tools
+        run: |
+          test "$(uname -m)" = arm64
+          brew install bash coreutils findutils gawk gnu-sed grep
+          cd antt
+          command -v rustc cargo
+          cargo fetch --locked
+      - name: Fetch the stage 1b bootstrap compiler and check its sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download stage1b-arm64-macos-2026-12-19 \
+            --repo punnerud/rattle-mpe --pattern stage1b-bootstrap-arm64-macos
+          echo "ed04ae30034c7e63659258f3a38b125de4ca09eb57d2631717e1c19b5360d891  stage1b-bootstrap-arm64-macos" | shasum -a 256 -c -
+          chmod +x stage1b-bootstrap-arm64-macos
+      # main's build cache, as arm64-darwin.yml saves it. build-native.sh decides by its own hashes what it uses.
+      - name: Name the build cache
+        id: build-cache
+        run: |
+          tools=$( (cc --version; xcrun --show-sdk-version; cd antt; rustc -V) | shasum -a 256 | cut -c 1-12)
+          echo "prefix=native-macos-15-$tools-" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/build-store
+          key: ${{ steps.build-cache.outputs.prefix }}baseline-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.build-cache.outputs.prefix }}baseline-
+            ${{ steps.build-cache.outputs.prefix }}
+      - name: Check the build cache
+        run: python3 -B rattle/tools/release/ci-cache.py unpack "$RUNNER_TEMP/build-store" "$RUNNER_TEMP/build-cache"
+      - name: Build the compiler
+        run: |
+          /opt/homebrew/bin/bash rattle/tools/release/build-native.sh \
+            --work "$RUNNER_TEMP/native" --compiler "$RUNNER_TEMP/stage1b-bootstrap-arm64-macos" \
+            --cache "$RUNNER_TEMP/build-cache" --proved-quick --no-bundle --jobs 3
+          mkdir "$RUNNER_TEMP/compiler"
+          cp "$RUNNER_TEMP/native/dist/rattle-aarch64-macos" "$RUNNER_TEMP/compiler/rattle"
+          cp "$RUNNER_TEMP/native/dist/BUILDINFO" "$RUNNER_TEMP/compiler/"
+          cat "$RUNNER_TEMP/compiler/BUILDINFO"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiler-ours
+          path: ${{ runner.temp }}/compiler
+          if-no-files-found: error
+
+  # Their stage A: the Mac compiler that their Linux job writes. Kept, taken from their run, or built as they do.
+  theirs-stage-a:
+    name: Their compiler, stage A
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - id: kept
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/stage-a
+          key: cross-stage-a-${{ env.THEIRS }}
+      - id: taken
+        if: steps.kept.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: stage-a
+          path: ${{ runner.temp }}/stage-a
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.THEIR_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        if: steps.kept.outputs.cache-hit != 'true' && steps.taken.outcome != 'success'
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.THEIRS }}
+          path: theirs
+          persist-credentials: false
+      - name: Build it, if there was none to take
+        if: steps.kept.outputs.cache-hit != 'true' && steps.taken.outcome != 'success'
+        working-directory: theirs
+        env:
+          VERSION: 0.1.0-ci
+        run: |
+          mkdir -p "$RUNNER_TEMP/given" "$RUNNER_TEMP/stage-a"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/given.tar.xz" "$GIVEN_URL"
+          echo "$GIVEN_ARCHIVE_SHA256  $RUNNER_TEMP/given.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/given.tar.xz" -C "$RUNNER_TEMP/given" --strip-components=1 rattle-x86_64-linux/rattle rattle-x86_64-linux/antt
+          echo "$GIVEN_RATTLE_SHA256  $RUNNER_TEMP/given/rattle" | sha256sum -c -
+          echo "$GIVEN_ANTT_SHA256  $RUNNER_TEMP/given/antt" | sha256sum -c -
+          COMMIT="$THEIRS" bash .github/scripts/rattle_macos_cross.sh . "$RUNNER_TEMP/given/rattle" "$RUNNER_TEMP/given/antt" "$RUNNER_TEMP/stage-a"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage-a-theirs
+          path: |
+            ${{ runner.temp }}/stage-a/rattle
+            ${{ runner.temp }}/stage-a/antt.shims
+          if-no-files-found: error
+
+  theirs:
+    name: Their compiler
+    needs: theirs-stage-a
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a-theirs
+          path: ${{ runner.temp }}/stage-a
+      - id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/built
+          key: cross-facade-${{ env.THEIRS }}
+      - id: taken
+        if: steps.kept.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: facade-and-antt
+          path: ${{ runner.temp }}/built
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.THEIR_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        if: steps.kept.outputs.cache-hit != 'true' && steps.taken.outcome != 'success'
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.THEIRS }}
+          path: theirs
+          persist-credentials: false
+      - name: Build the facade library, if there was none to take
+        if: steps.kept.outputs.cache-hit != 'true' && steps.taken.outcome != 'success'
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          mkdir -p "$RUNNER_TEMP/built"
+          (cd antt && { rustup show active-toolchain || rustup toolchain install; })
+          python3 -B .github/scripts/rattle_macos_package.py facade "$RUNNER_TEMP/stage-a/antt.shims" "$RUNNER_TEMP/built/libantt_facade.dylib"
+      - uses: actions/cache/save@v4
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/built
+          key: cross-facade-${{ env.THEIRS }}
+      - name: The compiler folder
+        run: |
+          mkdir "$RUNNER_TEMP/compiler"
+          cp "$RUNNER_TEMP/stage-a/rattle" "$RUNNER_TEMP/built/libantt_facade.dylib" "$RUNNER_TEMP/compiler/"
+          chmod +x "$RUNNER_TEMP/compiler/rattle"
+          "$RUNNER_TEMP/compiler/rattle" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiler-theirs
+          path: ${{ runner.temp }}/compiler
+          if-no-files-found: error
+
+  tests:
+    name: ${{ matrix.set }} tests, ${{ matrix.side }} compiler, part ${{ matrix.part }}
+    needs: [ours, theirs]
+    # One compiler's failed build doesn't stop the other's tests.
+    if: ${{ !cancelled() }}
+    runs-on: macos-15
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        set: [ours, theirs]
+        side: [ours, theirs]
+        part: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.THEIRS }}
+          path: theirs
+          persist-credentials: false
+      - name: GNU tools
+        run: brew install bash coreutils findutils gawk gnu-sed grep
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiler-${{ matrix.side }}
+          path: ${{ runner.temp }}/compiler
+      - name: Build and run them
+        timeout-minutes: 270
+        env:
+          SET: ${{ matrix.set }}
+          SIDE: ${{ matrix.side }}
+          PART: ${{ matrix.part }}
+        run: |
+          chmod +x "$RUNNER_TEMP/compiler/rattle"
+          python3 -B ours/rattle/tools/cross-tests/run.py "$RUNNER_TEMP/out" --set "$SET" --side "$SIDE" \
+            --ours "$GITHUB_WORKSPACE/ours" --theirs "$GITHUB_WORKSPACE/theirs" --rattle "$RUNNER_TEMP/compiler/rattle" \
+            --shard "$PART/3" 2>&1 | tee "$RUNNER_TEMP/run.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.set }}-${{ matrix.side }}-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/out/results.jsonl
+            ${{ runner.temp }}/run.log
+          if-no-files-found: warn
+          overwrite: true
+
+  report:
+    name: The two side by side
+    needs: tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: ${{ runner.temp }}/results
+      - name: The table
+        run: |
+          status=0
+          python3 -B rattle/tools/cross-tests/report.py "$RUNNER_TEMP/report" "$RUNNER_TEMP/results" || status=$?
+          head -c 900000 "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cross-results
+          path: ${{ runner.temp }}/report
+          if-no-files-found: error
+          overwrite: true
