@@ -1,0 +1,64 @@
+# The 16 KiB that stayed mapped for each ended thread on macOS. Builds tests/rattle-mac/thread-ends and thread-blocks
+# with the released Mac compiler, first with the library as it was (both must fail by their memory bound) and then
+# with this branch's (both must pass). It proves nothing: the heap's proofs are ci-proofs' to check.
+name: heap-release-pages
+
+on:
+  push:
+    branches: [heap-release-pages]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE: cca581aab7f892d1eed79e129a4be6d0dd98fdea
+  RELEASE_TAG: rattle-native-aarch64-macos-2026-12-30
+  RATTLE_SHA256: 274b46b2d893382dedff5abef9397cde5f6ad26276fe2449c755410e29572f64
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: The released compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern rattle-aarch64-macos --dir "$RUNNER_TEMP"
+          echo "$RATTLE_SHA256  $RUNNER_TEMP/rattle-aarch64-macos" | shasum -a 256 -c -
+          chmod +x "$RUNNER_TEMP/rattle-aarch64-macos"
+          echo "RATTLE_BIN=$RUNNER_TEMP/rattle-aarch64-macos" >> "$GITHUB_ENV"
+          sw_vers; sysctl hw.pagesize
+      - name: Before, with the library of the base
+        run: |
+          set -uo pipefail
+          git checkout "$BASE" -- rattle/library
+          status=0
+          bash rattle/tests/rattle-mac/run.sh "$RUNNER_TEMP/before" thread-ends thread-blocks | tee "$RUNNER_TEMP/before.txt" || status=$?
+          cat "$RUNNER_TEMP"/before/*.build.log | tail -n 20
+          [ "$status" = 1 ]
+          # Both ran as they should and held too much: nothing else may be why they failed.
+          for name in thread-ends thread-blocks; do
+            grep -E "^$name +FAIL  status 0 \(wanted 0\), stdout same, .*; peak [0-9]+ bytes" "$RUNNER_TEMP/before.txt"
+          done
+      - name: After, with this branch's
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          git checkout HEAD -- rattle/library
+          bash rattle/tests/rattle-mac/run.sh "$RUNNER_TEMP/after" thread-ends thread-blocks unmap-parts | tee "$RUNNER_TEMP/after.txt"
+          [ "$(grep -c ' PASS ' "$RUNNER_TEMP/after.txt")" = 3 ]
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: heap-release-pages
+          path: |
+            ${{ runner.temp }}/*.txt
+            ${{ runner.temp }}/*/*.build.log
+          if-no-files-found: ignore

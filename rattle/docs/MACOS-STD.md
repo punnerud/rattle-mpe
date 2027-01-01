@@ -37,7 +37,13 @@ are not accepted yet; this section will say what they cover when they are.
 See "What changes for a program" below. Further:
 
 - **Pages are 16 KiB.** `unmap_pages` unmaps the 16 KiB pages that lie whole in the range, and never anything outside
-  it. std's heap uses multiples of 16 KiB.
+  it. The range ends at the next 4 KiB boundary. So a program that maps a size that isn't whole 16 KiB pages and unmaps
+  that size keeps its last page, with under 16 KiB of it, mapped: the whole mapping if it is smaller than that. Ask for and
+  give back multiples of 16 KiB to get all of it back.
+- **What std's heap gives back** is whole pages. A thread's heap is a mapping of 16 KiB, and its contract asks for that
+  (until 2026-12-31 it was the size of the heap's record, so about 16 KiB stayed for each thread that ended). A large
+  block's mapping is a multiple of 512 KiB. A segment's mapping is too in every run, but that is by the numbers and not by
+  the proof: its excess is a distance between addresses that macOS gives in 16 KiB steps, and the model knows only 4 KiB.
 - **File names** must be UTF-8 on APFS: a name such as `b"\xff"` fails with `EILSEQ`, where Linux takes any bytes.
 
 ## Testing a change

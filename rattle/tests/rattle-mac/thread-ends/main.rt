@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+#![dialect(Rust)]
+
+//! Many threads that each have a heap of their own, and then end. What a thread's heap took has to come back:
+//! run.sh bounds the peak memory. While each heap left 16 KiB behind, this program took 165 MB.
+
+use std::sync::{Arc, Barrier};
+use std::thread;
+
+const ROUNDS: usize = 200;
+const THREADS: usize = 50;
+
+fn main() {
+    let mut sum = 0usize;
+    for round in 0..ROUNDS {
+        // All of them allocate before any ends, so no thread takes the heap of one that has ended.
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let handles: Vec<_> = (0..THREADS)
+            .map(|i| {
+                let barrier = barrier.clone();
+                thread::spawn(move || {
+                    let block = vec![1u8; 100];
+                    barrier.wait();
+                    block.len() + i + round
+                })
+            })
+            .collect();
+        for handle in handles {
+            sum += handle.join().unwrap();
+        }
+    }
+    println!("{}", sum);
+}

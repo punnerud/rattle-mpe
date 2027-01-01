@@ -185,6 +185,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   pub in_mapping_map :
       ((B : Budget) (t : Thread) (here : Here goals.mapping-map-uses B t) (τ : Token)
           (spare : Pointer) (size : ℕ)
+        → size % specs.host_page ≡ 0
         → Body here τ src.mapping-map (mapping_map spare size))
       → goals.mapping-map
   in_mapping_map body G B x uses _ _ =
@@ -192,19 +193,21 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
         λ allocates g τ t _ suits typed. do
           let spare = nth_pointer g.0.values 0
           let size = nth_number g.0.models 1
-          have [ "pre" ] [ "arguments", "requires", "pre" ] itself
+          have [ "pre" ] [ "arguments", "requires", "fact1" ] itself
           are ←
               learn [ "arguments" ]
                 (arguments_read G [ a_pointer, a_size ] g.0.models g.0.values typed)
+          fact1 ← learn [ "fact1" ] itself
           let here = entered goals.mapping-map-uses G uses allocates suits
           by_body here τ src.mapping-map (mapping_map spare size) refl refl typed are
               itself
               (any_in G a_pointer)
-              (body B t here τ spare size)
+              (body B t here τ spare size fact1)
 
   pub in_mapping_unmap :
       ((B : Budget) (t : Thread) (here : Here goals.mapping-unmap-uses B t) (τ : Token)
           (spare start : Pointer) (size : ℕ)
+        → size % specs.host_page ≡ 0
         → Body here τ src.mapping-unmap (mapping_unmap spare start size))
       → goals.mapping-unmap
   in_mapping_unmap body G B x uses _ _ =
@@ -213,15 +216,16 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           let spare = nth_pointer g.0.values 0
           let start = nth_pointer g.0.values 1
           let size = nth_number g.0.models 2
-          have [ "pre" ] [ "arguments", "requires", "pre" ] itself
+          have [ "pre" ] [ "arguments", "requires", "fact1" ] itself
           are ←
               learn [ "arguments" ]
                 (arguments_read G [ a_pointer, a_pointer, a_size ] g.0.models g.0.values typed)
+          fact1 ← learn [ "fact1" ] itself
           let here = entered goals.mapping-unmap-uses G uses allocates suits
           by_body here τ src.mapping-unmap (mapping_unmap spare start size) refl refl typed are
               itself
               (any_in G nothing_much)
-              (body B t here τ spare start size)
+              (body B t here τ spare start size fact1)
 
   pub in_page_init :
       ((B : Budget) (t : Thread) (here : Here goals.page-init-uses B t) (τ : Token)

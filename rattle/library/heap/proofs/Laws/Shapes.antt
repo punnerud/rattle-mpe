@@ -11,7 +11,7 @@ from Rattle.heap.specs.Queue {𝓁} use Link
 from Rattle.heap.specs.Recent use RecentType
 from Rattle.heap.specs.Sizes use header, segment_size
 from Rattle.heap.specs.Stack use Block
-from Rattle.heap.specs.State use LocalType
+from Rattle.heap.specs.State use LocalType, local_mapped
 use Rattle.heap.types {𝓁} as types
 from RattleLanguage.Layout use Layout, arrange, if_small, is_supported, layout_within, shape_by
 from RattleLanguage.Layout.Scalars use bool_layout, int_layout, no_niche, pointer_layout, restricted
@@ -209,6 +209,7 @@ mod _ ⦃D : Declarations⦄ where
         × (leb (array_shape usize 8).size size_limit ≡ true)
         × IsSoundIn lent_order lent_fields lent_layouts
         × IsSound run_fields run_layouts
+        × (leb (shape_in local_order local_layouts).size local_mapped ≡ true)
 
   abbrev alignments : ℕ × ℕ
   alignments = (D.target.pointer_align, int_align D.target (width (unsigned_word D.target) / 8))
@@ -223,13 +224,13 @@ checks D bits32 most e =
     subst (Checks ⦃D = record D { target = record D.target { pointer_size = bits32 } }⦄)
       (λ i. (sym e i, four i))
       (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl,
-        refl, refl)
+        refl, refl, refl)
 checks D bits64 most e =
     let eight : 8 ≡ min 8 D.target.int_max_align = omega in
     subst (Checks ⦃D = record D { target = record D.target { pointer_size = bits64 } }⦄)
       (λ i. (sym e i, eight i))
       (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl,
-        refl, refl)
+        refl, refl, refl)
 
 one_more : {A B : Type 0} (f : A → Option B) (x : A) {y : B} (xs : List A) {ys : List B}
     → f x ≡ some y
@@ -351,6 +352,11 @@ mod _ ⦃D : Declarations⦄ where
               ∙ λ i. (good.2 i).2;
         }
 
+  pub record IsLaidLocal : Type 0 where
+    pub has_layout : HasLayout LocalType
+    pub aligned : 4096 % type_align LocalType ≡ 0
+    pub fits : type_size LocalType ≤ local_mapped
+
   pub laid_out :
       HasTypes
       → 4 ≤ D.limits.max_type_depth
@@ -361,15 +367,15 @@ mod _ ⦃D : Declarations⦄ where
       from_checks h (checks D D.target.pointer_size most e) (D.limits.max_type_depth - 4)
         (omega only deep)
 
-  pub local_aligned : D.types types.local-Local-head.id ≡ some mir.local-Local
+  pub local_laid : D.types types.local-Local-head.id ≡ some mir.local-Local
       → D.types types.recent-Recent-head.id ≡ some mir.recent-Recent
       → D.types types.lent-Lent-head.id ≡ some mir.lent-Lent
       → D.types types.run-Run-head.id ≡ some mir.run-Run
       → 3 ≤ D.limits.max_type_depth
       → word_bytes D.target ≤ D.target.int_max_align
       → D.target.pointer_align ≡ word_bytes D.target
-      → 4096 % type_align LocalType ≡ 0
-  local_aligned declared has_recent has_lent has_run deep most e =
+      → IsLaidLocal
+  local_laid declared has_recent has_lent has_run deep most e =
       let good : Checks alignments = checks D D.target.pointer_size most e in
       let spare = D.limits.max_type_depth - 3 in
       let depth = suc (suc (suc spare)) in
@@ -398,7 +404,7 @@ mod _ ⦃D : Declarations⦄ where
                         (one_more inner (array_of usize_type 8) (past 8) eight_laid refl))))))))
           good.15 in
       let run : IsStruct [] types.run-Run-head.id run_fields = struct has_run refl refl in
-      let run_laid = laid run (suc (suc spare)) (run_layouts alignments) refl good.16 in
+      let run_laid = laid run (suc (suc spare)) (run_layouts alignments) refl good.16.0 in
       let f = layout_within D depth in
       let after = λ (n : ℕ). drop n local_fields in
       let found =
@@ -416,4 +422,11 @@ mod _ ⦃D : Declarations⦄ where
                             one_more f LentType (after 9) lent_laid
                               (one_more f RunType (after 10) run_laid refl))))))))))
             good.7 in
-      subst (λ (l : Layout). 4096 % l.align ≡ 0) (sym (layout_is LocalType _ found)) good.9
+      let is = sym (layout_is LocalType _ found) in
+      record {
+        has_layout = has_layout_if LocalType _ found;
+        aligned = subst (λ (l : Layout). 4096 % l.align ≡ 0) is good.9;
+        fits =
+            subst (λ (l : Layout). l.size ≤ local_mapped) is
+              ((native.Bool.leb-eq-true_iff _ _).0 good.16.1);
+      }

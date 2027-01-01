@@ -3,6 +3,7 @@
 
 -- What one heap owns, and what all heaps share.
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Unsafe.Memory use bytes_at
 from Rattle.heap.specs.Basics use
     IsIn, below, cells_from, each, has_pointer, has_size, if_null, token
 from Rattle.heap.specs.Counter use counter
@@ -16,7 +17,7 @@ from Rattle.heap.specs.Pages use
 from Rattle.heap.specs.Queue use queue
 from Rattle.heap.specs.Recent use recent
 from Rattle.heap.specs.Segments use Entry, loose, page_in, segment, unstacked, used_pages
-from Rattle.heap.specs.Sizes use FitsSegment, bin_size, full
+from Rattle.heap.specs.Sizes use FitsSegment, bin_size, full, host_page
 from Rattle.heap.specs.Stack use lent_stack, stack
 from Rattle.heap.specs.Vacant use shared_spares, spare_segment
 use Rattle.heap.types as types
@@ -37,6 +38,7 @@ from RattleOwnership.Needs use Home
 use RattleOwnership.Stage
 from RattleOwnership.Values use
     IsPlace, bool_of, field_pointer, pointer_of, raw_pointer_type, type_size
+from RattleTriples.Locations use offset_by
 from RattleSpecs.Thread use fstage_keys
 from RattleSpecs.Threads use fthread_cell
 from native.Bool use eqb
@@ -153,12 +155,19 @@ mod _ ⦃D : Declarations⦄ where
       queue first (map (λ (e : Entry). header_of e.segment) members)
       ⋆ each members λ e. segment e ⋆ unstacked e.segment
 
+  -- Whole pages of every host, so that unmapping gives all of it back.
   abbrev pub local_mapped : ℕ
-  local_mapped = type_size LocalType
+  local_mapped = host_page
+
+  -- The `Local` is at the start of its mapping, and this is how much it leaves unused at its end.
+  abbrev pub local_tail {𝓁} : Local → Formula {𝓁}
+  local_tail H =
+      bytes_at (offset_by (local_at H) (type_size LocalType)) (local_mapped - type_size LocalType)
 
   abbrev pub IsMapped : Local → Type 0
   IsMapped H =
       (H.address % D.target.page_size ≡ 0) × H.address + local_mapped < address_space D.target
+      × type_size LocalType ≤ local_mapped
 
   -- All that unmapping needs and nothing else uses.
   unfoldable pub local_backing {𝓁} : Local → Formula {𝓁}
@@ -166,7 +175,8 @@ mod _ ⦃D : Declarations⦄ where
       fatom (has_allocation pages (local_at H) local_mapped)
       ⋆ fatom (has_remainder LocalType whole (local_at H) 0)
       ⋆ fatom (has_remainder (array_of raw_pointer_type 98) whole (local_field H 0) 0)
-      ⋆ lent_stack delayed_block [ H.atom ] (local_field H 3))
+      ⋆ lent_stack delayed_block [ H.atom ] (local_field H 3)
+      ⋆ local_tail H)
 
   abbrev pub countdown {𝓁} : Local → Formula {𝓁}
   countdown H =

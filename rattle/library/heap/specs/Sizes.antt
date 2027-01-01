@@ -10,6 +10,10 @@ from std.Path use ◌≡◌
 abbrev pub segment_size : ℕ
 segment_size = 2097152
 
+-- macOS's page, the largest of the hosts'. `unmap_pages` gives back only whole pages of the host there.
+abbrev pub host_page : ℕ
+host_page = 16384
+
 abbrev pub tail : ℕ
 tail = 16
 

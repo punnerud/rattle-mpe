@@ -22,6 +22,11 @@ pub const HEADER: usize = 4608;
 /// A large block's mapping is a multiple of this.
 pub const MAPPING_UNIT: usize = 524288;
 
+/// The mapping that holds a heap's `Local`. It is 16 KiB on every target: `unmap_pages` gives back only whole pages
+/// of the host, and macOS's, the largest of the hosts', are 16 KiB. A mapping of the `Local`'s size stayed mapped there.
+/// `mapping::map` and `mapping::unmap` ask for whole ones.
+pub const LOCAL_MAPPED: usize = 16384;
+
 /// Every block is aligned to this.
 pub const MIN_BLOCK: usize = 16;
 pub const MAX_DIRECT: usize = 1024;

@@ -32,7 +32,7 @@ from Rattle.heap.crate.proofs.Calling.LocalEntries {𝓁} use
 from Rattle.heap.crate.proofs.Calling.Recent {𝓁} use to_local_free_recent
 from Rattle.heap.crate.proofs.Calling.Remote {𝓁} use to_page_collect
 from Rattle.heap.crate.proofs.Laws.Basics {𝓁} use failed_as, made_in, made_out, new_cells
-from Rattle.heap.crate.proofs.Laws.Shapes {𝓁} use local_aligned
+from Rattle.heap.crate.proofs.Laws.Shapes {𝓁} use local_laid
 from Rattle.heap.crate.proofs.Laws.Shares {𝓁} use known_twice
 from Rattle.heap.crate.proofs.Lent.Laws {𝓁} use run_begins, run_room
 from Rattle.heap.crate.proofs.Local.Books {𝓁} use bin_is_small
@@ -62,10 +62,10 @@ from RattleOwnership.Meaning {𝓁} use mean
 from RattleOwnership.Place {𝓁} use raw_bytes
 from RattleOwnership.Setting {𝓁} use
     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
-from RattleOwnership.Values use IsPlace, a_usize
+from RattleOwnership.Values use IsPlace, a_usize, type_size
 from RattleSep.Obtaining use learn
 from RattleSep.Places.Alignments use multiple_of_multiple
-from RattleSep.Places.Laws {𝓁} use points_place, raw_room, room_place
+from RattleSep.Places.Laws {𝓁} use points_place, raw_room, raw_split, room_place
 from RattleSep.Places.Typing use place_non_null
 from RattleSep.Script {𝓁} use refute, ◌▸◌
 from RattleSep.Statements.Accesses {𝓁} use loading, storing
@@ -122,8 +122,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       wide = (atomic_host here refl).wide;
     }
     spare ← call (to_shared_spare_heap here refl) [] "spare" refl itself
-    laid ← sizing refl
-    p ← call (to_mapping_map here refl spare local_mapped) [ "spare" ] "pages" refl itself
+    p ← call (to_mapping_map here refl spare local_mapped refl) [ "spare" ] "pages" refl itself
     past_copies refl
     assigning refl
     assigning refl
@@ -135,7 +134,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     assigning refl
     is_numbered ← branching refl λ _. do
       past_copies refl
-      _ ← sizing refl
       _ ←
           call (to_mapping_release here refl p local_mapped) [ "pages" ] "_" refl
             (made_out p _ (grind only not_null))
@@ -159,21 +157,26 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       atom = atom;
       passes = passes;
     }
-    let it : IsMapped H = (on_a_page, in_space)
     let wide = atomic_host here refl
-    let divides =
-        local_aligned (declares here _ mir.local-Local refl) (declares here _ mir.recent-Recent refl)
+    let layout =
+        local_laid (declares here _ mir.local-Local refl) (declares here _ mir.recent-Recent refl)
           (declares here _ mir.lent-Lent refl) (declares here _ mir.run-Run refl)
           (is_deep here 3 refl) wide.aligns_words wide.aligned
+    let it : IsMapped H = (on_a_page, in_space, layout.fits)
     let is_place : IsPlace LocalType (local_at H) = record {
       valid_target = S.valid_target;
-      has_layout = laid;
+      has_layout = layout.has_layout;
       aligned =
-          multiple_of_multiple p.address _ 4096 divides
+          multiple_of_multiple p.address _ 4096 layout.aligned
             (multiple_of_multiple p.address 4096 _ (any_host here refl).aligns_pages on_a_page);
       not_null = grind only not_null;
       in_space = omega;
     }
+    let cut : local_mapped ≡ type_size LocalType + (local_mapped - type_size LocalType) =
+        omega only layout.fits
+    have [ "bytes" ] [ "bytes", "tail" ]
+        (along (raw_bytes (local_at H)) cut
+          ⨾ raw_split (local_at H) (type_size LocalType) (local_mapped - type_size LocalType))
     have [ "bytes" ] [ "local" ] (raw_room is_place)
     past_copies refl
     making_copies refl
@@ -192,7 +195,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     past_copies refl
     assigning refl
     storing "local" refl itself
-    update [ "local", "pages", "log", "token", "cells" ] [ "local", "recent", "run" ] (
+    update [ "local", "pages", "tail", "log", "token", "cells" ] [ "local", "recent", "run" ] (
         state_begins (declares here _ mir.local-Local refl) H (pointer_is_atomic ⦃A = pointers⦄)
           (declares here _ mir.queue-Link refl) (declares here _ mir.lent-Lent refl) it)
     have [ "local", "recent", "run" ] [ "local" ] (
@@ -398,9 +401,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           itself
     spare ← call (to_shared_spare_heap here refl) [] "spare" refl itself
     past_copies refl
-    _ ← sizing refl
     _ ←
-        call (to_mapping_unmap here refl spare (local_at H) local_mapped)
+        call (to_mapping_unmap here refl spare (local_at H) local_mapped refl)
           [ "spare", "back", "unfilled", "filled", "recent" ] "_" refl (mono itself (applied _))
     returning refl
     leave _ [] refl tt refl itself

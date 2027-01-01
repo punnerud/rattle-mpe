@@ -1,4 +1,4 @@
-# name	crates file	exit status	stdout (- = empty)	build.sh options
+# name	crates file	exit status	stdout (- = empty)	build.sh options	most bytes of memory at its peak (optional)
 handles	handles.crates	42	-	-
 ffi-rust	ffi-rust.crates	0	-	-
 # 3 is the count of arguments, which run.sh does not give. 1 or 2 means a stale environment.
@@ -46,3 +46,10 @@ plain-file	plain-file.crates	0	plain/file.txt	-
 plain-arguments	plain-arguments.crates	0	plain/arguments.txt	-
 plain-threads	plain-threads.crates	0	plain/threads.txt	-
 plain-exit	plain-exit.crates	3	plain/exit.txt	-
+# Threads that end, in many rounds: what their heaps took has to come back.
+thread-ends	thread-ends.crates	0	thread-ends/expected.txt	-	40000000
+thread-ends-quick	thread-ends.crates	0	thread-ends/expected.txt	--quick	40000000
+thread-ends-native-o3	thread-ends.crates	0	thread-ends/expected.txt	--native-o3	40000000
+thread-blocks	thread-blocks.crates	0	thread-blocks/expected.txt	-	110000000
+thread-blocks-quick	thread-blocks.crates	0	thread-blocks/expected.txt	--quick	110000000
+thread-blocks-native-o3	thread-blocks.crates	0	thread-blocks/expected.txt	--native-o3	110000000

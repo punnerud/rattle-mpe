@@ -16,6 +16,7 @@ An allocator with a heap for each thread, from which any thread may free. Read `
 - **Larger blocks that stay gather in few pages.** Above 8 KiB, room that only frees made is lent after room that a heap gave up, so new blocks don't pin a table that is being dropped.
 - **A page names its heap.** A heap that reads its own id there has the page in a queue. That word, and the list that other threads free to, last from the page's start until it is empty again.
 - **A page with no heap counts the blocks that are out,** in the word that heads its list. The free that brings the count to 0 frees the page without reading its links, and unmaps the segment if that was its last page. Neighboring small frees go as one.
+- **A thread's heap is a mapping of 16 KiB,** whatever the size of its record, since `unmap_pages` gives back only whole pages of the host, and those are at most 16 KiB. `mapping::map` and `mapping::unmap` ask for whole ones.
 - **A call uses its thread's heap in place.** Its proof holds the thread's key for stage 0 meanwhile, so nothing that it calls can reach the heap. No thread local has that stage.
 - **`Heap` is the allocator for any size.** A small block is resized where it is, if its bin's size allows and half of it isn't left over. A larger block has pages of its own, in a mapping of a multiple of 512 KiB, and is copied to a smaller one if it shrinks to under a quarter of that. Otherwise it keeps all of its pages. Freed ones of up to 64 MiB stay resident for reuse, at most 880 MiB, or 415 if none had shrunk or taken extra room, until the host refuses memory.
 
@@ -45,5 +46,6 @@ An allocator with a heap for each thread, from which any thread may free. Read `
 - The main thread's heap is never dropped.
 - The types with an `impl Owns` have to stay private. A proof may open what a type owns if its function names the type, so another crate's could take freed blocks. A client's constant can also reveal what a private type in its fields owns, though we haven't reached one of the heap's that way.
 - No proof bounds memory or time. The sizes here are arguments and measurements.
-- No contract rules out a leak. `tests/stress/measure.sh` catches a large one.
+- No contract rules out a leak. `tests/stress/measure.sh` catches a large one, and on macOS `tests/rattle-mac/thread-ends` and `thread-blocks`.
+- Where the host's pages are 16 KiB, `unmap_pages` leaves a page mapped that a range covers only in part. A segment's mapping is whole there by the numbers: the host's addresses are multiples of 16 KiB, which the model doesn't say.
 - `proofs/Calling` restates each contract, so update it with the source.

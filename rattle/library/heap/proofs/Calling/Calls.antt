@@ -144,28 +144,30 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
 
     pub to_mapping_map :
         Lists uses (calls_function contracts.mapping-map-contract)
-        → (spare : Pointer) (size : ℕ)
+        → (spare : Pointer) (size : ℕ) → size % specs.host_page ≡ 0
         → Call B τ t (callee contracts.mapping-map-contract) (mapping_map spare size)
-    to_mapping_map listed spare size =
+    to_mapping_map listed spare size whole_pages =
         calling here contracts.mapping-map-contract (record {}) listed
           (passing tt (mapping_map spare size)) (tt, refl) refl (one_down here)
-          (only_starred (and_scalar here.basics _ (ptr spare) (
+          (give whole_pages
+            ⨾ only_starred (and_scalar here.basics _ (ptr spare) (
               and_scalar here.basics _ (a_usize size)
                 itself))
-            λ _. asking_fallibly refl B.wanted ⦃free = here.allocates⦄ tt)
+              λ _. asking_fallibly refl B.wanted ⦃free = here.allocates⦄ tt)
           (any_out here.basics a_pointer)
 
     pub to_mapping_unmap :
         Lists uses (calls_function contracts.mapping-unmap-contract)
-        → (spare start : Pointer) (size : ℕ)
+        → (spare start : Pointer) (size : ℕ) → size % specs.host_page ≡ 0
         → Call B τ t (callee contracts.mapping-unmap-contract) (mapping_unmap spare start size)
-    to_mapping_unmap listed spare start size =
+    to_mapping_unmap listed spare start size whole_pages =
         calling here contracts.mapping-unmap-contract (record {}) listed
           (passing tt (mapping_unmap spare start size)) (tt, refl) refl (one_down here)
-          (only_starred (and_scalar here.basics _ (ptr spare) (
+          (give whole_pages
+            ⨾ only_starred (and_scalar here.basics _ (ptr spare) (
               and_scalar here.basics _ (ptr start)
                 (and_scalar here.basics _ (a_usize size) itself)))
-            λ _. asking_fallibly refl B.wanted ⦃free = here.allocates⦄ tt)
+              λ _. asking_fallibly refl B.wanted ⦃free = here.allocates⦄ tt)
           (any_out here.basics nothing_much)
 
     pub to_page_init :

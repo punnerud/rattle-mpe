@@ -133,7 +133,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     leave _ [] refl tt refl itself
 
   pub mapping-map-by_hand : goals.mapping-map
-  mapping-map-by_hand = in_mapping_map λ B t here τ spare size. do
+  mapping-map-by_hand = in_mapping_map λ B t here τ spare size _. do
     let Ψ = maybe_mapping size
     let wide = wide_atomic (pointer_layout S.declarations.target 0) (atomic_host here refl).wide
     let space = space_at_least S.declarations.target
@@ -166,7 +166,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     leave _ [ "fresh" ] refl p refl (maybe_used p size)
 
   pub mapping-unmap-by_hand : goals.mapping-unmap
-  mapping-unmap-by_hand = in_mapping_unmap λ B t here τ spare start size. do
+  mapping-unmap-by_hand = in_mapping_unmap λ B t here τ spare start size _. do
     let Ψ = maybe_mapping size
     let wide = wide_atomic (pointer_layout S.declarations.target 0) (atomic_host here refl).wide
     have [ "pre" ] [ "word", "pages" ]

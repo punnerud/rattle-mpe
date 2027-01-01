@@ -276,6 +276,11 @@ fn map_aligned(wanted: usize) -> *mut Segment
 }
 
 /// The first aligned segment in the mapping.
+///
+/// `size` is `wanted`, `wanted + excess` or `SEGMENT + wanted`. Where the host's pages are 16 KiB, all of them end in a
+/// whole one, so that `give_up` gives all of it back: `wanted` is `SEGMENT` or 16 bytes less, and the excess is the
+/// distance of an address of the host from a multiple of `SEGMENT`. This holds by these numbers and not by the proof,
+/// which knows addresses only in steps of 4 KiB.
 unsafe fn settle(mapping: *mut u8, size: usize) -> *mut Segment
     requires* { specs.fact (specs.HasSegments × specs.HasRoom mapping size) }
     requires* { specs.new_mapping mapping size }

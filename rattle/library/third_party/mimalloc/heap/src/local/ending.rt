@@ -23,7 +23,7 @@ use crate::page::{self, Page};
 use crate::queue::{self, Link};
 use crate::segment::{self, Segment};
 use crate::shared;
-use crate::size::FULL;
+use crate::size::{FULL, LOCAL_MAPPED};
 use core::operations;
 
 pub unsafe fn end(local: *mut Local)
@@ -46,11 +46,7 @@ pub unsafe fn end(local: *mut Local)
         lent::hand_back(&raw mut (*local).lent, !0);
         abandon(&raw mut (*local).unfilled);
         abandon(&raw mut (*local).filled);
-        mapping::unmap(
-            shared::spare_heap(),
-            local as *mut u8,
-            operations::size_of::<Local>(),
-        );
+        mapping::unmap(shared::spare_heap(), local as *mut u8, LOCAL_MAPPED);
     }
 }
 

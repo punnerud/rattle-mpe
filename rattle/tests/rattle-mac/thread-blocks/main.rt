@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+#![dialect(Rust)]
+
+//! Rounds of threads that make and free small blocks, blocks that take whole segments of the heap, and large ones
+//! with pages of their own. Some blocks are freed by another thread than made them: the main thread frees what a
+//! thread returns, and the next round's threads free what it kept. run.sh bounds the peak memory, so a mapping that
+//! isn't given back shows over the rounds.
+
+use std::sync::{Arc, Barrier};
+use std::thread;
+
+const ROUNDS: usize = 400;
+const THREADS: usize = 16;
+
+/// Small, medium (a segment of its own past the first page) and large.
+const SIZES: [usize; 8] = [24, 100, 1000, 7000, 20_000, 100_000, 200_000, 700_000];
+
+fn block(size: usize, mark: u8) -> Vec<u8> {
+    vec![mark; size]
+}
+
+fn sum_of(blocks: &Vec<Vec<u8>>) -> usize {
+    let mut sum = 0;
+    for block in blocks {
+        sum += block.len() + block[0] as usize + block[block.len() - 1] as usize;
+    }
+    sum
+}
+
+fn main() {
+    let mut sum = 0usize;
+    let mut handed: Vec<Vec<Vec<u8>>> = Vec::new();
+    for round in 0..ROUNDS {
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let handles: Vec<_> = (0..THREADS)
+            .map(|i| {
+                let barrier = barrier.clone();
+                let given = handed.pop();
+                thread::spawn(move || {
+                    let mark = (round + i) as u8;
+                    let mut made = Vec::new();
+                    for size in SIZES {
+                        made.push(block(size, mark));
+                        made.push(block(size + round, mark));
+                    }
+                    barrier.wait();
+                    // Frees what another thread made, while its owner may have ended.
+                    let got = match given {
+                        Some(blocks) => sum_of(&blocks),
+                        None => 0,
+                    };
+                    // Frees half of its own, and hands the rest on.
+                    let mut kept = Vec::new();
+                    let mut own = 0;
+                    let mut n = 0;
+                    for block in made {
+                        own += block.len();
+                        if n % 2 == 0 {
+                            kept.push(block);
+                        }
+                        n += 1;
+                    }
+                    (kept, got + own)
+                })
+            })
+            .collect();
+        let mut n = 0;
+        for handle in handles {
+            let (kept, part) = handle.join().unwrap();
+            sum += part;
+            if n % 2 == 0 {
+                handed.push(kept);
+            } else {
+                sum += sum_of(&kept);
+            }
+            n += 1;
+        }
+    }
+    for blocks in &handed {
+        sum += sum_of(blocks);
+    }
+    println!("{}", sum);
+}

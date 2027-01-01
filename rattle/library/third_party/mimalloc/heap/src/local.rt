@@ -29,8 +29,8 @@ use crate::run::{self, Run};
 use crate::segment::{self, Segment, lending};
 use crate::shared;
 use crate::size::{
-    self, EXTENT, FULL, MAX_DIRECT, MAX_PAGES, MAX_SMALL, MEDIUM_PAGES, MEDIUM_PAGE_SHIFT, QUEUES,
-    SEGMENT, SEGMENT_SHIFT, SMALL_PAGE_SHIFT,
+    self, EXTENT, FULL, LOCAL_MAPPED, MAX_DIRECT, MAX_PAGES, MAX_SMALL, MEDIUM_PAGES, MEDIUM_PAGE_SHIFT,
+    QUEUES, SEGMENT, SEGMENT_SHIFT, SMALL_PAGE_SHIFT,
 };
 use crate::stack::{self, Block};
 use crate::vacant;
@@ -83,14 +83,14 @@ pub fn new() -> *mut Local
     ensures* { specs.unless_failed result (specs.some_local result) }
 {
     unsafe {
-        let local = mapping::map(shared::spare_heap(), operations::size_of::<Local>()) as *mut Local;
+        let local = mapping::map(shared::spare_heap(), LOCAL_MAPPED) as *mut Local;
         if operations::addr(local) == 0 {
             return local;
         }
 
         let id = shared::new_id();
         if id == 0 {
-            mapping::release(local as *mut u8, operations::size_of::<Local>());
+            mapping::release(local as *mut u8, LOCAL_MAPPED);
             return 0 as *mut Local;
         }
 

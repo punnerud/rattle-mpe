@@ -1066,6 +1066,14 @@ Work in this order. Add a baseline comparison for each new Quick operation.
   Known difference: the language's pages are 4 KiB and macOS's are 16 KiB, so `unmap_pages` leaves a page mapped
   that is [only partly in its range](MACOS-STD.md#differences-from-linux). Until 2026-12-23 it unmapped such a page
   whole, with memory that the program still used. A page size that belongs to the target comes after M7.
+  So a program's own unmapping of a size that isn't whole 16 KiB pages leaves its last page mapped. std's heap did that
+  until 2026-12-31: it mapped each thread's heap with its own size, about 2 KiB, and nothing of it was given back, so a
+  program lost 16 KiB for each thread that ended. The mapping is now 16 KiB on every target, and the contracts of the
+  heap's `mapping::map` and `mapping::unmap` ask for whole pages of 16 KiB. No theorem says that a program's memory is
+  given back. Two sizes that the heap gives to `unmap_pages` are not covered by that contract: a segment's mapping
+  (whole pages there hold by the numbers, not by the proof, since the model knows addresses only in steps of 4 KiB) and a
+  large block's. On x86-64 this changes one constant in the bytes of a program that uses the heap, so they are not the
+  original's there.
 - [ ] **Releases**. Reproduce the compiler from a clean bootstrap. Test the exact release
   and [Homebrew package](https://github.com/punnerud/homebrew-rattle) on a clean Mac,
   then upgrade from the previous version and rebuild a project with an existing cache.
