@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+#![dialect(Rust)]
+
+//! Finding 5: env::home_dir without HOME. The argument is the home that the account database has.
+
+use std::env;
+
+fn main() {
+    let listed = env::args().nth(1).unwrap();
+    println!("HOME set: {}", env::var_os("HOME").is_some());
+    println!("expected: Some({listed:?})");
+    println!("got:      {:?}", env::home_dir());
+}

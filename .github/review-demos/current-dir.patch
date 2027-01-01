@@ -1,0 +1,100 @@
+diff --git a/rattle/library/std/macos/src/fs/working.rt b/rattle/library/std/macos/src/fs/working.rt
+index b60274e98..3efc12708 100644
+--- a/rattle/library/std/macos/src/fs/working.rt
++++ b/rattle/library/std/macos/src/fs/working.rt
+@@ -5,8 +5,7 @@
+ //! The parts of `env` that ask the file system.
+ 
+ use crate::ffi::RefOsStr;
+-use crate::fs::directory::O_DIRECTORY;
+-use crate::fs::file::{self, READING};
++use crate::fs::file;
+ use crate::fs::path::Terminated;
+ use crate::fs::system::{PATH_BYTES, start_of, to_string, to_unit};
+ use crate::fs::AsPath;
+@@ -16,6 +15,10 @@ use crate::path::PathBuf;
+ 
+ const F_GETPATH: u32 = 50;
+ 
++/// `O_SEARCH`, which is `O_EXEC | O_DIRECTORY`, with `O_CLOEXEC` and `O_NOCTTY`. It asks only for the right to search
++/// the directory, not to read it.
++const SEARCHING: u32 = 0x4112_0000;
++
+ /// The longest path that `proc_pidpath` gives: `PROC_PIDPATHINFO_MAXSIZE`.
+ const EXECUTABLE_BYTES: u32 = 4096;
+ 
+@@ -24,7 +27,7 @@ const EXECUTABLE_BYTES: u32 = 4096;
+ #[never_panics]
+ #[unconfined]
+ pub fn current_dir() -> io::Result<PathBuf> {
+-    let here = file::open(Terminated::of(".".as_bytes()), READING | O_DIRECTORY, 0)?;
++    let here = file::open(Terminated::of(".".as_bytes()), SEARCHING, 0)?;
+     let mut path = [0; PATH_BYTES as usize];
+     to_unit(macos::fcntl_getpath(here.descriptor(), F_GETPATH, &mut path))?;
+     here.close()?;
+diff --git a/rattle/logic/macos/calls/src/SystemCalls.antt b/rattle/logic/macos/calls/src/SystemCalls.antt
+index b41e9021e..39c0353cc 100644
+--- a/rattle/logic/macos/calls/src/SystemCalls.antt
++++ b/rattle/logic/macos/calls/src/SystemCalls.antt
+@@ -29,11 +29,11 @@ has_only_the_bits mask flags = eqb (bit_and flags (0xffff_ffff - bit_and mask 0x
+ 
+ -- O_NOCTTY has to be there, or the process could gain a terminal and its signals. O_ASYNC asks for
+ -- signals. O_SHLOCK and O_EXLOCK are for `flock`. O_EVTONLY and the like aren't needed.
+--- Only O_CREAT takes a mode.
++-- Only O_CREAT takes a mode. O_EXEC is allowed only as O_SEARCH, which gives less than reading does.
+ abbrev pub may_open : (flags mode : ℕ) → Bool
+ may_open flags mode =
+     has_flag flags 0x2_0000
+-    && has_only_the_bits 0x0152_0f8f flags
++    && (has_only_the_bits 0x0152_0f8f flags || eqb flags 0x4112_0000)
+     && (has_flag flags 0x200 || eqb mode 0)
+ 
+ -- AF_UNIX, AF_INET or AF_INET6, with a stream or datagrams and that protocol. macOS has no flags in
+diff --git a/rattle/tests/rattle-mac/expected.tsv b/rattle/tests/rattle-mac/expected.tsv
+index fa0878c36..7ae9e2d98 100644
+--- a/rattle/tests/rattle-mac/expected.tsv
++++ b/rattle/tests/rattle-mac/expected.tsv
+@@ -32,6 +32,7 @@ flags-after-atomics-native-o3	flags-after-atomics.crates	0	-	--native-o3
+ # The number of the first wrong answer from C. c-arguments.sh looks at the code of the calls.
+ c-arguments	c-arguments.crates	0	-	-
+ unmap-parts	unmap-parts.crates	42	-	-
++unreadable-cwd	unreadable-cwd.crates	42	-	-
+ append	append.crates	0	append/expected.txt	-
+ sync	sync.crates	0	sync/expected.txt	-
+ empty-receive	empty-receive.crates	0	empty-receive/expected.txt	-
+diff --git a/rattle/tests/rattle-mac/unreadable-cwd.crates b/rattle/tests/rattle-mac/unreadable-cwd.crates
+new file mode 100644
+index 000000000..efcf0cea0
+--- /dev/null
++++ b/rattle/tests/rattle-mac/unreadable-cwd.crates
+@@ -0,0 +1 @@
++unreadable_cwd  unreadable-cwd/main.rt std
+diff --git a/rattle/tests/rattle-mac/unreadable-cwd/main.rt b/rattle/tests/rattle-mac/unreadable-cwd/main.rt
+new file mode 100644
+index 000000000..299ace749
+--- /dev/null
++++ b/rattle/tests/rattle-mac/unreadable-cwd/main.rt
+@@ -0,0 +1,23 @@
++// SPDX-License-Identifier: Apache-2.0
++#![dialect(Rust)]
++
++//! Asks for the working directory while it may be searched but not read. It ends with 42 if the answer is the one
++//! that it got while it might be read.
++
++use std::env;
++use std::fs;
++use std::os::unix::fs::PermissionsExt;
++
++fn main() -> std::io::Result<u8> {
++    fs::create_dir("unreadable")?;
++    env::set_current_dir("unreadable")?;
++    let before = env::current_dir()?;
++    fs::set_permissions(".", fs::Permissions::from_mode(0o111))?;
++    let refused = fs::read_dir(".").is_err();
++    let got = env::current_dir();
++    fs::set_permissions(".", fs::Permissions::from_mode(0o755))?;
++    eprintln!("may not be read: {refused}");
++    eprintln!("expected: Ok({before:?})");
++    eprintln!("got:      {got:?}");
++    Ok(if refused && got.is_ok_and(|path| path == before) { 42 } else { 1 })
++}

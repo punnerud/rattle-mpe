@@ -1,0 +1,216 @@
+# Small programs that show what .github/review-demos/programs says, on a real Mac. A fault is shown by the program's
+# output beside what is expected; a step fails only if a program can't be built, or if the mend of ours doesn't work.
+#
+# theirs: rattle-foundation/rattle at BASE, with the compiler that their rattle-macos-ci built (their artifacts).
+# ours:   this branch's rattle/, which is punnerud/main's, and a copy with current-dir.patch, the proposed mend of
+#         env::current_dir. The compiler is built as arm64-quick.yml builds it, from main's cache.
+name: review-demos
+
+on:
+  push:
+    branches: [review-demos]
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BASE: 3e22653e6810e6b75ae012f654f33dd083a10882
+  BASE_RUN: 52912950512
+  BASE_RATTLE_SHA256: dec86a5fad34eb6e171d71acd43cbca71061f71211e39f131a834e176deaef54
+
+jobs:
+  theirs:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/review-demos
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          path: theirs
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a
+          path: ${{ runner.temp }}/package
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: facade-and-antt
+          path: ${{ runner.temp }}/built
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Their compiler and library
+        timeout-minutes: 15
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/package"
+          echo "$BASE_RATTLE_SHA256  $package/rattle" | shasum -a 256 -c -
+          cp "$RUNNER_TEMP/built/libantt_facade.dylib" "$package/"
+          chmod +x "$package/rattle" "$RUNNER_TEMP/built/antt"
+          python3 -B rattle/bootstrap/macos/generate_mounts.py
+          python3 -B rattle/bootstrap/macos/generate_sources.py "$RUNNER_TEMP/built/antt"
+          for lib in core os access heap global alloc std; do
+            mkdir -p "$package/library/$lib"
+            cp -RL "rattle/library/$lib/src" "$package/library/$lib/src"
+          done
+          "$package/rattle" --version
+      - name: Build the programs
+        timeout-minutes: 15
+        run: |
+          set -uo pipefail
+          package="$RUNNER_TEMP/package" lib="$RUNNER_TEMP/package/library" out="$RUNNER_TEMP/demos"
+          mkdir -p "$out" && cp ours/.github/review-demos/programs/* "$out/" && cd "$out"
+          clang -arch arm64 -dynamiclib mine.c -o "$out/libmine.dylib"
+          build() {
+            name=$1; shift
+            echo "== build $name $*"
+            "$package/rattle" build --unproved --target arm64-macos "$@" --crate-name app --output "$out/$name" \
+              --library-crates core,os,global,access,alloc,heap,std \
+              "core=$lib/core/src/lib.rt" "os=$lib/os/src/lib.rt,core" "global=$lib/global/src/lib.rt,core" \
+              "access=$lib/access/src/lib.rt,core,os" "alloc=$lib/alloc/src/lib.rt,core,global" \
+              "heap=$lib/heap/src/lib.rt,core,os,access,alloc" \
+              "std=$lib/std/src/lib.rt,core,os,access,heap,global,alloc" "app=$out/$name.rt,core,os,std"
+            echo "== build of $name ended with $?"
+          }
+          build own_library --image "$out/libmine.dylib"
+          build two_libraries --image "$out/libmine.dylib"
+          build dns
+          build home
+          test -x own_library -a -x dns -a -x home
+      - name: "Finding 1: own dylib and a C library function, with --image"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          cd "$RUNNER_TEMP/demos"
+          echo "--- control: own dylib only"; ./own_library; echo "exit status $?" || true
+          echo "--- own dylib and getpid"
+          if [ -x two_libraries ]; then ./two_libraries && echo "exit status 0" || echo "exit status $?"; else echo "not built"; fi
+          echo "--- what the file asks dyld for (expected: _getpid from libSystem)"
+          [ -x two_libraries ] && xcrun dyld_info -fixups two_libraries | grep -E "add1|getpid" || true
+      - name: "Finding 2: DNS server with an interface name"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          "$RUNNER_TEMP/demos/dns" "$(python3 -c 'import socket; print(socket.if_nametoindex("en0"))')"
+      - name: "Finding 5: home_dir without HOME"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          listed=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')
+          echo "--- with HOME"; "$RUNNER_TEMP/demos/home" "$listed"
+          echo "--- without HOME"; env -u HOME "$RUNNER_TEMP/demos/home" "$listed"
+          echo "--- /etc/passwd lines for this user (expected by the review: none)"; grep -c "^$(id -un):" /etc/passwd || true
+
+  ours:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native build tools
+        timeout-minutes: 10
+        run: |
+          brew install bash coreutils findutils gawk gnu-sed grep
+          cd antt && cargo fetch --locked && rustc -V
+      - name: The stage 1b bootstrap compiler
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download stage1b-arm64-macos-2026-12-19 --repo punnerud/rattle-mpe --pattern stage1b-bootstrap-arm64-macos
+          echo "ed04ae30034c7e63659258f3a38b125de4ca09eb57d2631717e1c19b5360d891  stage1b-bootstrap-arm64-macos" | shasum -a 256 -c -
+          chmod +x stage1b-bootstrap-arm64-macos
+      - name: Name the build cache
+        id: build-cache
+        run: |
+          tools=$( (cc --version; xcrun --show-sdk-version; cd antt; rustc -V) | shasum -a 256 | cut -c 1-12)
+          echo "prefix=native-macos-15-$tools-" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/build-store
+          key: ${{ steps.build-cache.outputs.prefix }}quick-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.build-cache.outputs.prefix }}quick-
+      - name: Build the compiler
+        timeout-minutes: 80
+        run: |
+          python3 -B rattle/tools/release/ci-cache.py unpack "$RUNNER_TEMP/build-store" "$RUNNER_TEMP/quick-cache"
+          python3 rattle/tools/arm64-port/M5-quick/ci-build.py clean
+          echo "RATTLE_BIN=$RUNNER_TEMP/clean/dist/rattle-aarch64-macos" >> "$GITHUB_ENV"
+      - name: The two trees
+        run: |
+          set -eo pipefail
+          cp -Rc . "$RUNNER_TEMP/after"
+          cd "$RUNNER_TEMP/after"
+          git apply "$GITHUB_WORKSPACE/.github/review-demos/current-dir.patch"
+          git status --short
+      - name: Build the programs
+        timeout-minutes: 20
+        run: |
+          set -eo pipefail
+          out="$RUNNER_TEMP/demos"
+          mkdir -p "$out" && cp .github/review-demos/programs/* "$out/"
+          after="$RUNNER_TEMP/after"
+          build() { /opt/homebrew/bin/bash "$1/rattle/tools/rattle-mac/build.sh" "$2" -o "$3" --jobs 3 --store "$RUNNER_TEMP/store"; }
+          build . "$out/dns.crates" "$out/dns"
+          build . "$out/home.crates" "$out/home"
+          build . "$after/rattle/tests/rattle-mac/unreadable-cwd.crates" "$out/cwd-before"
+          build "$after" "$after/rattle/tests/rattle-mac/unreadable-cwd.crates" "$out/cwd-after"
+      - name: "Finding 4: current_dir where the directory may be searched but not read"
+        timeout-minutes: 3
+        run: |
+          for tree in before after; do
+            mkdir "$RUNNER_TEMP/run-$tree" && cd "$RUNNER_TEMP/run-$tree"
+            echo "--- $tree the mend (expected exit status 42)"
+            status=0; "$RUNNER_TEMP/demos/cwd-$tree" || status=$?
+            echo "exit status $status"
+            chmod -R u+rwx "$RUNNER_TEMP/run-$tree"
+          done
+          test "$status" = 42
+      - name: "Finding 2: DNS server with an interface name"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          "$RUNNER_TEMP/demos/dns" "$(python3 -c 'import socket; print(socket.if_nametoindex("en0"))')"
+      - name: "Finding 5: home_dir without HOME"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          listed=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')
+          echo "--- with HOME"; "$RUNNER_TEMP/demos/home" "$listed"
+          echo "--- without HOME"; env -u HOME "$RUNNER_TEMP/demos/home" "$listed"
+      - name: Our tests before the mend
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: STORE="$RUNNER_TEMP/store" /opt/homebrew/bin/bash rattle/tests/rattle-mac/run.sh "$RUNNER_TEMP/tests-before" unmap-parts plain-file
+      - name: Our tests after the mend
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: STORE="$RUNNER_TEMP/store" /opt/homebrew/bin/bash "$RUNNER_TEMP/after/rattle/tests/rattle-mac/run.sh" "$RUNNER_TEMP/tests-after" unmap-parts unreadable-cwd plain-file
+      - name: "Finding 3: the runtime's thread tests, which unmap parts of mappings"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: bash rattle/compiler/backend/runtime/darwin/tests/run_threads.sh "$RUNNER_TEMP/threads"

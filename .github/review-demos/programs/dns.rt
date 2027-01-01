@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+#![dialect(Rust)]
+
+//! Finding 2: a DNS server written with an interface name. Resolver::parse takes the text of resolv.conf, so this
+//! needs no network and changes no file.
+
+use std::net::dns::Resolver;
+
+fn main() {
+    let index = std::env::args().nth(1).unwrap();
+    for line in ["nameserver fe80::1%en0", "nameserver fe80::1%lo0", "nameserver fe80::1"] {
+        println!("line:     {line:?}");
+        let servers = Resolver::parse(line.as_bytes()).servers;
+        println!("  expected: [[fe80::1%N]:53], N the interface's index (en0 is {index}); without a zone [[fe80::1]:53]");
+        println!("  got:      {servers:?}");
+    }
+}

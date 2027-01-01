@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+#![dialect(Rust)]
+
+//! Finding 1: a program that calls its own dylib and a function of the C library.
+
+unsafe extern "C" {
+    fn add1(x: i32) -> i32;
+    fn getpid() -> i32;
+}
+
+fn main() {
+    let process = unsafe { getpid() };
+    println!("expected: 2, and a process number above 0");
+    println!("got:      {}, {}", unsafe { add1(1) }, process > 0);
+}

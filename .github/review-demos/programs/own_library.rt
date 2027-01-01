@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+#![dialect(Rust)]
+
+//! Finding 1's control: the same without the C library's function.
+
+unsafe extern "C" {
+    fn add1(x: i32) -> i32;
+}
+
+fn main() {
+    println!("expected: 2");
+    println!("got:      {}", unsafe { add1(1) });
+}
