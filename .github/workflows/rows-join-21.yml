@@ -26,6 +26,13 @@ jobs:
             ground-sum: 1374a747d99311ca45a69c74cd8d3109f238dee7f6fc5951afd2b3aca817fe7d
             theorems: arm64-theorems
             confirm: --wrong  # the plain check, and then wrong ones refused, as the job `recheck` does
+          - list: quick
+            of: --of quick
+            folder: quick/
+            ground: quick-ground
+            ground-sum: bc1fa0fe82903e9643cedfaf8d256d7483cf7a23aa230952ff22dac5b6cb7f8e
+            theorems: quick-theorems
+            confirm: ''  # recheck.py takes no --wrong with --of
     env:
       SOURCE_RUN: '53148061201'
       SOURCE_COMMIT: 555d1fc3c819a8a57b0ffe5edf593331d0c1dc3b
