@@ -12,17 +12,17 @@ index 0a3204518..5ae84c8a1 100644
    - {"path": "rattle/library/std/src/os/unix.rt", "change": "edited", "why": "`pub mod process;` for `ExitStatusExt` (#237)"}
    - {"path": "rattle/library/third_party/rust/std/src/process.rt", "change": "edited", "why": "The modules `child`, `command`, `spawn` and `status`, and their `pub use`, for `Command`, `Stdio`, `Output`, `Child` and `ExitStatus` (#237)"}
 diff --git a/rattle/bootstrap/macos/README.md b/rattle/bootstrap/macos/README.md
-index 4daeb5110..9062ca7ce 100644
+index 96419ad29..389f41d73 100644
 --- a/rattle/bootstrap/macos/README.md
 +++ b/rattle/bootstrap/macos/README.md
-@@ -197,7 +197,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
- | `ioctl` requests | FIONBIO 0x5421, FIONREAD 0x541B, TIOCGWINSZ 0x5413, TIOCOUTQ 0x5411, TCGETS 0x5401 | 0x8004667E, 0x4004667F, 0x40087468, 0x40047473, TIOCGETA 0x40487413 | One name for each. TCGETS only says whether it is a terminal: the buffer of the program is not filled |
+@@ -206,7 +206,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
+ | `ioctl` requests | FIONBIO 0x5421, FIONREAD 0x541B, TIOCGWINSZ 0x5413, TIOCOUTQ 0x5411, TCGETS 0x5401 | 0x8004667E, 0x4004667F, 0x40087468, 0x40047473, TIOCGETA 0x40487413 | One name for each. TCGETS only says whether it is a terminal: the buffer of the program is not filled. A socket answers TIOCOUTQ by `getsockopt` with `SO_NWRITE` instead. A Unix socket answers 0 while its peer still has bytes to read, unlike Linux |
  | `poll` events | IN 1, PRI 2, OUT 4, ERR 8, HUP 0x10, NVAL 0x20 | the same | none needed. WRNORM, RDBAND, WRBAND and RDHUP differ, and `std` uses none of them |
  | Most bytes in one call | 0x7FFFF000, and a call that asks for more moves up to that many | 0x7FFFFFFF, and a call that asks for more gives EINVAL, also if a list of buffers has more in all | `cap_count` and `cap_buffers` cut at Linux's number. `tests/large_counts` on a Mac |
 -| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable |
 +| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` unmaps only the pages of 16 KiB that lie whole in the range. A page that is only partly in it stays mapped until the process ends, even once all of its parts have been unmapped, or when the mapping's size isn't a multiple of 16 KiB. The heap's mappings are, so what comes from it is given back in full. Test `tests/unmap_parts` on a Mac |
  | `uname`, `getrlimit`, `prlimit64`, `statfs` | | | Not reachable. Darwin's `utsname` has 5 fields of 256 bytes, 1,280 in all, and Linux's 390 |
- | Structures | `stat` 144 bytes, `dirent64`, `sockaddr_in6` 28 bytes | `stat` 144 bytes of another order, `dirent` with a 64-bit inode, `sockaddr_in6` with a length byte | `emit_translate_stat_buf`, `Getdents64`, `map_sockaddr`. `timespec` (16 bytes) and `pollfd` (8) are the same |
+ | Structures | `stat` 144 bytes, `dirent64`, `sockaddr_in6` 28 bytes | `stat` 144 bytes of another order, `dirent` with a 64-bit inode, `sockaddr_in6` with a length byte | `emit_translate_stat_buf`, `Getdents64`, `map_sockaddr`. `timespec` (16 bytes) and `pollfd` (8) are the same. Darwin gives a Unix path address the length that it was bound with, and `shorten_unix` ends it after the path's first zero, as Linux does, if the room shows that zero. Test `tests/programs/linux/unix_address` |
  
 diff --git a/rattle/bootstrap/macos/check_native.py b/rattle/bootstrap/macos/check_native.py
 index b5bf3f77a..01e146db2 100644
@@ -116,7 +116,7 @@ index 000000000..6f0f54ea0
 +    }
 +}
 diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
-index 4a912dd9c..6acd4b967 100644
+index e4e36e7e4..a5a6bcef0 100644
 --- a/rattle/compiler/backend/arm64/src/runtime.rt
 +++ b/rattle/compiler/backend/arm64/src/runtime.rt
 @@ -184,11 +184,29 @@ pub fn emit_map_pages() -> CodeBuf {
@@ -149,7 +149,7 @@ index 4a912dd9c..6acd4b967 100644
      b.emit(stp_pre(FP, LR, SP, -2));
      b.emit(mov_sp(FP, SP));
      b.call_import(IMP_MUNMAP);
-@@ -4122,7 +4140,13 @@ pub fn emit_thread_end(destroy_locals: Option<ItemKey>, is_linux: bool) -> CodeB
+@@ -4179,7 +4197,13 @@ pub fn emit_thread_end(destroy_locals: Option<ItemKey>, is_linux: bool) -> CodeB
      b.load_item_addr(X0, rt_key(MARKER_LOCALS_START), 0);
      b.emit(add_reg(X0, X0, TLS_REG));
      b.load_item_offset(X1, rt_key(MARKER_LOCALS_SIZE), 0);

@@ -1,5 +1,5 @@
 # Tries the mend of unmap_pages on rattle-foundation/rattle's arm64 macOS backend before it is sent there. It is the
-# patch in .github/unmap-check/ on their commit d38814e0a.
+# patch in .github/unmap-check/ on their commit e0829a52c.
 #   cross: the Mac compiler is built from the patched tree as their rattle-macos-ci does it.
 #   mac:   1. their check_native.py, with the new test, by their verdict script,
 #          2. the new test must FAIL with the compiler that their CI built without the patch,
@@ -7,7 +7,7 @@
 #          4. what is still mapped after 2,000 large blocks, before, after, and without the change to the heap,
 #          5. the tests nearby, by their verdict script.
 #   proofs: on Linux, the theorems of the heap and of the ARM64 backend, without the patch and with it, and the heap's
-#           tests with it. The Linux compiler is one built earlier from their 3e22653e6 plus a test.
+#           tests with it. The Linux compiler is the one that their CI built from the head of their #1527.
 # Reused: their libantt_facade.dylib and antt, only while antt.shims is byte for byte what theirs was, and their stage A
 # for "before". Started by a push to pr-unmap-check. Free runners only.
 name: pr-unmap-check
@@ -25,8 +25,8 @@ defaults:
     shell: bash
 
 env:
-  BASE: d38814e0a3336db062eda16c394f77262cfcb910
-  BASE_RUN: 53058513971
+  BASE: e0829a52c40797e838f4fa02828b3be634707d0e
+  BASE_RUN: 53093126542
   # As in their rattle-macos-ci.yml.
   GIVEN_URL: https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz
   GIVEN_ARCHIVE_SHA256: 66f6d9ab1eab50afab4fb327db193996cc01487e0e582042742ddf9201189d79
@@ -257,9 +257,10 @@ jobs:
         run: git apply --index ours/.github/unmap-check/unmap.patch && git diff --cached --stat
       - uses: actions/download-artifact@v4
         with:
-          name: compiler-1435
+          name: rattle-compiler
           path: ${{ runner.temp }}/compiler
-          run-id: 53054600492
+          repository: rattle-foundation/rattle
+          run-id: 53076963367
           github-token: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         with:
