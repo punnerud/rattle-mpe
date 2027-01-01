@@ -1,0 +1,127 @@
+diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
+index e4e36e7e4885f7c81c97e1a8822627bd3eb58e16..b9e23d98d43833cd499202caf6f10ae2d92a9753 100644
+--- a/rattle/compiler/backend/arm64/src/runtime.rt
++++ b/rattle/compiler/backend/arm64/src/runtime.rt
+@@ -1986,35 +1986,52 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+             b.emit(RET);
+         }
+         CallKind::Getrandom => {
+-            let no_clamp = b.new_label();
+-            let on_err = b.new_label();
+-            let done = b.new_label();
++            // getentropy gives at most 256 bytes a call and Linux fills the whole buffer, so this asks until it is
++            // full. One call gives at most 0x1ffffff bytes on Linux. X19 is the buffer, X20 its size, X21 what is
++            // done and X22 the part that is asked for.
+             let refused = b.new_label();
++            let fits = b.new_label();
++            let next = b.new_label();
++            let small = b.new_label();
++            let failed = b.new_label();
++            let done = b.new_label();
+             // GRND_NONBLOCK is 1, GRND_RANDOM 2 and GRND_INSECURE 4, and Linux refuses the last two together. So
+             // 5 is the largest that it takes. None changes what getentropy has to give.
+             b.emit(uxt(Width::B32, X2, X2));
+             b.emit(cmp_imm(X2, 5));
+             b.b_cond(Cond::Hi, refused);
+-            b.emit(stp_pre(FP, LR, SP, -4));
+-            b.emit(stp_off(X19, X20, SP, 2));
+-            b.emit(mov_sp(FP, SP));
+-            b.emit(cmp_imm(X1, 256));
+-            b.b_cond(Cond::Ls, no_clamp);
+-            b.emit(movz(X1, 256, 0));
+-            b.bind(no_clamp);
+-            b.emit(mov_reg(X19, X1));
++            enter(&mut b);
++            b.emit(mov_reg(X19, X0));
++            b.emit(mov_reg(X20, X1));
++            b.load_imm(X9, 0x01FF_FFFF);
++            b.emit(cmp_reg(X20, X9));
++            b.b_cond(Cond::Ls, fits);
++            b.emit(mov_reg(X20, X9));
++            b.bind(fits);
++            b.emit(movz(X21, 0, 0));
++            b.bind(next);
++            b.emit(cmp_reg(X21, X20));
++            b.b_cond(Cond::Hs, done);
++            b.emit(sub_reg(X22, X20, X21));
++            b.emit(cmp_imm(X22, 256));
++            b.b_cond(Cond::Ls, small);
++            b.emit(movz(X22, 256, 0));
++            b.bind(small);
++            b.emit(add_reg(X0, X19, X21));
++            b.emit(mov_reg(X1, X22));
+             b.call_import(IMP_GETENTROPY);
+             b.emit(sxt(Width::B32, X0, X0));
+-            b.emit(cmp_imm(X0, 0));
+-            b.b_cond(Cond::Ne, on_err);
+-            b.emit(mov_reg(X0, X19));
+-            b.b(done);
+-            b.bind(on_err);
++            b.cbnz(X0, failed);
++            b.emit(add_reg(X21, X21, X22));
++            b.b(next);
++            // As on Linux, an error after some bytes gives their number.
++            b.bind(failed);
++            b.cbnz(X21, done);
+             check_posix_error(&mut b);
++            b.emit(mov_reg(X21, X0));
+             b.bind(done);
+-            b.emit(ldp_off(X19, X20, SP, 2));
+-            b.emit(ldp_post(FP, LR, SP, 4));
+-            b.emit(RET);
++            b.emit(mov_reg(X0, X21));
++            leave(&mut b);
+             b.bind(refused);
+             b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
+             b.emit(RET);
+diff --git a/rattle/tests/programs/linux/random_fill/BUILD.bazel b/rattle/tests/programs/linux/random_fill/BUILD.bazel
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc49d2d0f6f20e61fc97e09a7c4d65aa7657b78a
+--- /dev/null
++++ b/rattle/tests/programs/linux/random_fill/BUILD.bazel
+@@ -0,0 +1,11 @@
++# Copyright 2026 Rattle Foundation contributors
++# SPDX-License-Identifier: Apache-2.0
++
++load("//tests:defs.bzl", "program_test")
++
++# The interpreter has no random bytes.
++program_test(
++    name = "random_fill",
++    interpret = False,
++    deps = ["//library/std"],
++)
+diff --git a/rattle/tests/programs/linux/random_fill/proofs/Lib.antt b/rattle/tests/programs/linux/random_fill/proofs/Lib.antt
+new file mode 100644
+index 0000000000000000000000000000000000000000..44f6ba380ca01fd7d1ad977f40a0a677542521cc
+--- /dev/null
++++ b/rattle/tests/programs/linux/random_fill/proofs/Lib.antt
+@@ -0,0 +1,4 @@
++-- Copyright 2026 Rattle Foundation contributors
++-- SPDX-License-Identifier: Apache-2.0
++
++pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+diff --git a/rattle/tests/programs/linux/random_fill/src/main.rt b/rattle/tests/programs/linux/random_fill/src/main.rt
+new file mode 100644
+index 0000000000000000000000000000000000000000..b23904d6e74e5b877554966c76c1d266d20eca0c
+--- /dev/null
++++ b/rattle/tests/programs/linux/random_fill/src/main.rt
+@@ -0,0 +1,18 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! One `getrandom` fills the whole buffer, as on Linux, also beyond the 256 bytes that macOS's `getentropy` gives a
++//! call. A part of it that is all zeros after the call was not written: chance does that less than once in 2^600.
++
++#![dialect(Rust)]
++
++use std::os::linux;
++
++fn main() {
++    let mut bytes = [0u8; 600];
++    assert!(linux::getrandom(&mut bytes, 0) == 600);
++    assert!(bytes[0..256] != [0; 256]);
++    assert!(bytes[256..512] != [0; 256]);
++    // The last part is short.
++    assert!(bytes[512..600] != [0; 88]);
++}

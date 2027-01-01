@@ -1,0 +1,144 @@
+# Checks that three fixes for rattle-foundation/rattle's arm64 macOS backend leave what the compiler writes for the other
+# targets byte for byte as it was. Each fix is a patch in .github/others-check/ on their commit e0829a52c.
+#   compiler: a Linux compiler is built from each tree (the base twice, and one for each fix) as their
+#             .github/actions/compiler does it, by bootstrap.sh, with the given compiler of preview 2 for stage 1.
+#             And link_windows, the program of their tree that links for Windows.
+#   compare:  compare.sh builds a hello world, a program that uses the heap and the three fixes' test programs with each,
+#             for x86_64-linux, aarch64-linux, x86_64-windows (linked PE files) and arm64-macos, at two levels.
+#             Base and base-again must agree in everything, each fix must agree with the base for all targets but
+#             arm64-macos, and there its own test program must differ.
+# Nothing here is proved: the compilers have no theorem and every program is built with --unproved.
+# Started by a push to pr-others-check. Free runners only.
+name: pr-others-check
+
+on:
+  push:
+    branches: [pr-others-check]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BASE: e0829a52c40797e838f4fa02828b3be634707d0e
+  # As in their rattle-macos-ci.yml.
+  GIVEN_URL: https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz
+  GIVEN_ARCHIVE_SHA256: 66f6d9ab1eab50afab4fb327db193996cc01487e0e582042742ddf9201189d79
+  GIVEN_RATTLE_SHA256: 49a6dd26898f02f8bb9246bb3ecb547da404076d3b396b8555c92532fe9a9c2f
+
+jobs:
+  compiler:
+    name: The Linux compiler of ${{ matrix.tree }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [base, base-again, getrandom, nanosleep, remap]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/others-check
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          path: theirs
+          persist-credentials: false
+      - name: Apply the patch
+        if: ${{ !startsWith(matrix.tree, 'base') }}
+        working-directory: theirs
+        env:
+          TREE: ${{ matrix.tree }}
+        run: git apply --index "../ours/.github/others-check/$TREE.patch" && git diff --cached --stat
+      - name: The given compiler and the Rust toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/given"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/given.tar.xz" "$GIVEN_URL"
+          echo "$GIVEN_ARCHIVE_SHA256  $RUNNER_TEMP/given.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/given.tar.xz" -C "$RUNNER_TEMP/given" --strip-components=1 rattle-x86_64-linux/rattle
+          echo "$GIVEN_RATTLE_SHA256  $RUNNER_TEMP/given/rattle" | sha256sum -c -
+          cd theirs/antt
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build the compiler and link_windows
+        working-directory: theirs/rattle
+        run: |
+          # The same for every tree, so that a patched one doesn't say `-dirty`.
+          export RATTLE_VERSION=0.1.0-ci RATTLE_COMMIT="$BASE"
+          ./bootstrap.sh "$RUNNER_TEMP/given/rattle"
+          mkdir -p "$RUNNER_TEMP/out" build/link_windows
+          cp build/rattle "$RUNNER_TEMP/out/rattle"
+          (
+            source bootstrap/steps.sh
+            compile build/rattle build/link_windows compiler/cli/link_windows
+            link build/rattle build/link_windows link_windows
+          )
+          cp build/link_windows/link_windows "$RUNNER_TEMP/out/"
+          sha256sum "$RUNNER_TEMP"/out/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiler-${{ matrix.tree }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+
+  compare:
+    name: The other targets' bytes
+    needs: compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/others-check
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          path: theirs
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/downloaded
+          pattern: compiler-*
+      - name: The compilers and the programs
+        run: |
+          patches="$GITHUB_WORKSPACE/ours/.github/others-check"
+          # Every tree is given the base's library, which is right only while no patch touches it.
+          if grep '^diff --git a/rattle/library/' "$patches"/*.patch; then
+            echo "::error::a patch changes the library"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/compilers"
+          for tree in base base-again getrandom nanosleep remap; do
+            mv "$RUNNER_TEMP/downloaded/compiler-$tree" "$RUNNER_TEMP/compilers/$tree"
+          done
+          # The test programs, taken out of the patches.
+          mkdir -p "$RUNNER_TEMP/tests" "$RUNNER_TEMP/sources"
+          for name in getrandom nanosleep remap; do
+            (cd "$RUNNER_TEMP/tests" && git apply --include='*/src/main.rt' "$patches/$name.patch")
+          done
+          cp "$RUNNER_TEMP/tests/rattle/tests/programs/linux/random_fill/src/main.rt" "$RUNNER_TEMP/sources/random_fill.rt"
+          cp "$RUNNER_TEMP/tests/rattle/tests/programs/linux/null_sleep/src/main.rt" "$RUNNER_TEMP/sources/null_sleep.rt"
+          cp "$RUNNER_TEMP/tests/rattle/bootstrap/macos/tests/remap_parts/src/main.rt" "$RUNNER_TEMP/sources/remap_parts.rt"
+          cp "$patches/hello.rs" "$patches/heap.rs" "$RUNNER_TEMP/sources/"
+      - name: Build with each compiler, and compare
+        run: |
+          bash ours/.github/others-check/compare.sh "$RUNNER_TEMP/compilers" "$RUNNER_TEMP/sources" theirs/rattle/library \
+            "$RUNNER_TEMP/work" 2>&1 | tee "$RUNNER_TEMP/compare.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: compare
+          path: |
+            ${{ runner.temp }}/compare.log
+            ${{ runner.temp }}/work/*/out/
+            ${{ runner.temp }}/work/*/log/
+          if-no-files-found: ignore

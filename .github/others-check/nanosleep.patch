@@ -1,0 +1,98 @@
+diff --git a/rattle/compiler/backend/arm64/src/darwin.rt b/rattle/compiler/backend/arm64/src/darwin.rt
+index b6205fdb29b051dd99ecb334c2c56c3d7c399c3f..e184d52a771cf9a93f56430afaf21cf1b7b4edef 100644
+--- a/rattle/compiler/backend/arm64/src/darwin.rt
++++ b/rattle/compiler/backend/arm64/src/darwin.rt
+@@ -359,6 +359,7 @@ pub enum CallKind {
+     /// A call that gives a 64-bit number and -1 for an error (`time`, `times`).
+     DirectLong(u32),
+     ClockSet,
++    Nanosleep,
+     Settimeofday,
+     Gettimeofday,
+     Utimes,
+@@ -515,7 +516,7 @@ pub fn lookup_syscall(name: &str) -> CallKind {
+         "getsockname" => CallKind::SockaddrResult(IMP_GETSOCKNAME, 1, 2),
+         "getpeername" => CallKind::SockaddrResult(IMP_GETPEERNAME, 1, 2),
+         "poll" => CallKind::DirectInt(IMP_POLL),
+-        "nanosleep" => CallKind::DirectInt(IMP_NANOSLEEP),
++        "nanosleep" => CallKind::Nanosleep,
+         "fork" => CallKind::DirectInt(IMP_FORK),
+         "execve" => CallKind::DirectInt(IMP_EXECVE),
+         "wait4" => CallKind::Wait4,
+diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
+index e4e36e7e4885f7c81c97e1a8822627bd3eb58e16..d395274c0212150edb231d271597ef01c4f723b7 100644
+--- a/rattle/compiler/backend/arm64/src/runtime.rt
++++ b/rattle/compiler/backend/arm64/src/runtime.rt
+@@ -1678,6 +1678,20 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
+             b.emit(ldp_post(FP, LR, SP, 2));
+             b.emit(RET);
+         }
++        CallKind::Nanosleep => {
++            // Linux answers a null time to sleep with EFAULT. It must not reach libc, which reads it.
++            let fault = b.new_label();
++            b.cbz(X0, fault);
++            b.emit(stp_pre(FP, LR, SP, -2));
++            b.emit(mov_sp(FP, SP));
++            b.call_import(IMP_NANOSLEEP);
++            check_int_error(&mut b);
++            b.emit(ldp_post(FP, LR, SP, 2));
++            b.emit(RET);
++            b.bind(fault);
++            b.emit(movn(X0, 13, 0)); // -14 (-EFAULT)
++            b.emit(RET);
++        }
+         CallKind::Wait4 => {
+             // WNOHANG 1 and WUNTRACED 2 are the same. Linux's other options, and what the child used, are not.
+             let refused = b.new_label();
+diff --git a/rattle/tests/programs/linux/null_sleep/BUILD.bazel b/rattle/tests/programs/linux/null_sleep/BUILD.bazel
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0f69441987c4f8242f20136b978864108487783
+--- /dev/null
++++ b/rattle/tests/programs/linux/null_sleep/BUILD.bazel
+@@ -0,0 +1,11 @@
++# Copyright 2026 Rattle Foundation contributors
++# SPDX-License-Identifier: Apache-2.0
++
++load("//tests:defs.bzl", "program_test")
++
++# The test is of the built program, not of the interpreter's own sleep.
++program_test(
++    name = "null_sleep",
++    interpret = False,
++    deps = ["//library/std"],
++)
+diff --git a/rattle/tests/programs/linux/null_sleep/proofs/Lib.antt b/rattle/tests/programs/linux/null_sleep/proofs/Lib.antt
+new file mode 100644
+index 0000000000000000000000000000000000000000..44f6ba380ca01fd7d1ad977f40a0a677542521cc
+--- /dev/null
++++ b/rattle/tests/programs/linux/null_sleep/proofs/Lib.antt
+@@ -0,0 +1,4 @@
++-- Copyright 2026 Rattle Foundation contributors
++-- SPDX-License-Identifier: Apache-2.0
++
++pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+diff --git a/rattle/tests/programs/linux/null_sleep/src/main.rt b/rattle/tests/programs/linux/null_sleep/src/main.rt
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c54286ef03e9e0f88ba583e798724db9441b3f5
+--- /dev/null
++++ b/rattle/tests/programs/linux/null_sleep/src/main.rt
+@@ -0,0 +1,19 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! `nanosleep` with no time to sleep says EFAULT, as on Linux, and the program goes on.
++
++#![dialect(Rust)]
++
++use std::os::linux;
++
++/// -EFAULT.
++const FAULT: isize = -14;
++
++fn main() {
++    let mut left = [0u8; 16];
++    assert!(linux::nanosleep(None, None) == FAULT);
++    assert!(linux::nanosleep(None, Some(&mut left)) == FAULT);
++    // A time of zero is slept.
++    assert!(linux::nanosleep(Some(&[0; 16]), None) == 0);
++}
