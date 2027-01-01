@@ -1,5 +1,5 @@
 diff --git a/FORK-CHANGES.yaml b/FORK-CHANGES.yaml
-index 0a3204518..02d571a57 100644
+index 0a3204518acd04500647a589d824bb092130498a..02d571a57ebe2d8935354d7804d89e28280b6220 100644
 --- a/FORK-CHANGES.yaml
 +++ b/FORK-CHANGES.yaml
 @@ -25,14 +25,27 @@ files:
@@ -33,7 +33,7 @@ index 0a3204518..02d571a57 100644
    - {"path": "rattle/library/heap/proofs/Calling/Specs.antt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233)"}
    - {"path": "rattle/library/heap/proofs/Calling/LocalCalls.antt", "change": "edited", "why": "`bin_of` allows only the smallest bin that fits, for every size (#233)"}
 diff --git a/rattle/bootstrap/macos/README.md b/rattle/bootstrap/macos/README.md
-index 96419ad29..c6d9286d9 100644
+index 96419ad29e39c5bcf63392e287157ec447bb1418..738fad2237ebb0d5392a9faa58ede4937447aac0 100644
 --- a/rattle/bootstrap/macos/README.md
 +++ b/rattle/bootstrap/macos/README.md
 @@ -206,7 +206,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
@@ -41,12 +41,12 @@ index 96419ad29..c6d9286d9 100644
  | `poll` events | IN 1, PRI 2, OUT 4, ERR 8, HUP 0x10, NVAL 0x20 | the same | none needed. WRNORM, RDBAND, WRBAND and RDHUP differ, and `std` uses none of them |
  | Most bytes in one call | 0x7FFFF000, and a call that asks for more moves up to that many | 0x7FFFFFFF, and a call that asks for more gives EINVAL, also if a list of buffers has more in all | `cap_count` and `cap_buffers` cut at Linux's number. `tests/large_counts` on a Mac |
 -| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable |
-+| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` unmaps only the pages of 16 KiB that lie whole in the range. A page that is only partly in the range stays mapped, also once all of its parts have been unmapped one at a time. So does the last page of a mapping that is unmapped with its own size, if that size, rounded up to 4 KiB, isn't a multiple of 16 KiB. The sizes of the heap's mappings, rounded up so, all are (`whole` in `library/heap/src/host.arm64-macos.rt` rounds up the small ones), so what the heap unmaps goes in full. Test `tests/unmap_parts` on a Mac |
++| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` rounds the end of the range up to 4 KiB, as Linux does, and then unmaps only the pages of 16 KiB that lie whole in the range. A page that is still only partly in it stays mapped, also once all of its parts have been unmapped one at a time. So does the last page of a mapping that is unmapped with its own size, if that size, rounded up to 4 KiB, isn't a multiple of 16 KiB. The sizes of the heap's mappings, rounded up so, all are (`whole` in `library/heap/src/host.arm64-macos.rt` rounds up the small ones), so what the heap unmaps goes in full. Test `tests/unmap_parts` on a Mac |
  | `uname`, `getrlimit`, `prlimit64`, `statfs` | | | Not reachable. Darwin's `utsname` has 5 fields of 256 bytes, 1,280 in all, and Linux's 390 |
  | Structures | `stat` 144 bytes, `dirent64`, `sockaddr_in6` 28 bytes | `stat` 144 bytes of another order, `dirent` with a 64-bit inode, `sockaddr_in6` with a length byte | `emit_translate_stat_buf`, `Getdents64`, `map_sockaddr`. `timespec` (16 bytes) and `pollfd` (8) are the same. Darwin gives a Unix path address the length that it was bound with, and `shorten_unix` ends it after the path's first zero, as Linux does, if the room shows that zero. Test `tests/programs/linux/unix_address` |
  
 diff --git a/rattle/bootstrap/macos/check_native.py b/rattle/bootstrap/macos/check_native.py
-index b5bf3f77a..01e146db2 100644
+index b5bf3f77a01661d26780a72b2ba3ed8c77c4da4e..4b2046feee51271390816d86dc37f85139db8ad5 100644
 --- a/rattle/bootstrap/macos/check_native.py
 +++ b/rattle/bootstrap/macos/check_native.py
 @@ -142,6 +142,23 @@ def check_remainder(compiler, folder, args):
@@ -73,7 +73,29 @@ index b5bf3f77a..01e146db2 100644
  def check_spawn_failure(compiler, folder, args):
      """A thread that can't get its own thread locals doesn't start, with the real library."""
      lib = TESTS.parents[2] / 'library'
-@@ -718,6 +735,7 @@ def main():
+@@ -254,7 +271,7 @@ def check_thread_stack(compiler, folder, args):
+ 
+ 
+ def check_thread_leak(compiler, folder, args):
+-    """A thread that has ended gives its stack back: `vmmap` shows no stack region for it."""
++    """A thread that has ended gives back its stack and its heap's record: `vmmap` shows no region for them."""
+     lib = TESTS.parents[2] / 'library'
+     crates = {'core': '', 'os': ',core', 'global': ',core', 'access': ',core,os',
+               'alloc': ',core,global', 'heap': ',core,os,access,alloc',
+@@ -283,7 +300,11 @@ def check_thread_leak(compiler, folder, args):
+     # Without the fix there is one region for every thread that has run (about 3000 here).
+     if regions > 100:
+         raise SystemExit(f'thread_leak {args}: {regions} stack regions are left after {threads} threads')
+-    print(f'thread_leak {args[0]} OK ({regions} stack regions)', flush=True)
++    # A heap's record takes a page of 16 KiB, so 3000 threads that left theirs would show over 30 MB.
++    footprint = next(line.split()[-1] for line in summary.splitlines() if line.startswith('Physical footprint:'))
++    if not footprint.endswith('K') and not (footprint.endswith('M') and float(footprint[:-1]) < 10):
++        raise SystemExit(f'thread_leak {args}: {footprint} are in use after {threads} threads')
++    print(f'thread_leak {args[0]} OK ({regions} stack regions, {footprint})', flush=True)
+ 
+ 
+ def check_callbacks(compiler, folder, args):
+@@ -718,6 +739,7 @@ def main():
              check(compiler, Path(temp), 'registers', args, 0, b'')
              check_current_exe(compiler, Path(temp), args)
              check_remainder(compiler, Path(temp), args)
@@ -81,9 +103,51 @@ index b5bf3f77a..01e146db2 100644
              check_spawn_failure(compiler, Path(temp), args)
              check_sockets(compiler, Path(temp), args)
              check_syscall_verify(compiler, Path(temp), args)
+diff --git a/rattle/bootstrap/macos/tests/thread_leak/src/main.rt b/rattle/bootstrap/macos/tests/thread_leak/src/main.rt
+index 3c3bdb3010666b1066672e8894028a04a777d0ec..db7b603c4e1c38272f687b19f5d1f32d619c6ef0 100644
+--- a/rattle/bootstrap/macos/tests/thread_leak/src/main.rt
++++ b/rattle/bootstrap/macos/tests/thread_leak/src/main.rt
+@@ -1,12 +1,13 @@
+ #![targets("x86_64-linux")]
+ 
+-//! A finished thread must give its stack back. The program starts and joins the number of threads
+-//! that its first argument gives, in batches, prints `done`, and then waits for a line on its standard
+-//! input, so that a script can measure its memory while it is still alive.
++//! A finished thread must give back its stack, and the memory that its heap mapped. The program starts and
++//! joins the number of threads that its first argument gives, in batches, prints `done`, and then waits for
++//! a line on its standard input, so that a script can measure its memory while it is still alive.
+ 
+ use std::env;
+ use std::io;
+ use std::process::ExitCode;
++use std::sync::{Arc, Barrier};
+ use std::thread;
+ 
+ #[unconfined]
+@@ -21,10 +22,18 @@ fn main() -> ExitCode {
+     }
+     let mut started: u64 = 0;
+     while started < total {
++        let count = if total - started < 8 { total - started } else { 8 };
++        // Each waits for the others, so that no thread gets the heap's record of one that has ended.
++        let barrier = Arc::new(Barrier::new(count as usize));
+         let mut batch = Vec::new();
+         let mut index = 0;
+-        while index < 8 && started < total {
+-            batch.push(thread::spawn(move || { 7u64 }));
++        while index < count {
++            let barrier = barrier.clone();
++            batch.push(thread::spawn(move || {
++                let kept = Box::new(7u64);
++                barrier.wait();
++                *kept
++            }));
+             started += 1;
+             index += 1;
+         }
 diff --git a/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt b/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt
 new file mode 100644
-index 000000000..07a87d1ce
+index 0000000000000000000000000000000000000000..07a87d1ce82f888c1838e45c095cb97b29d335d1
 --- /dev/null
 +++ b/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt
 @@ -0,0 +1,64 @@
@@ -152,7 +216,7 @@ index 000000000..07a87d1ce
 +    }
 +}
 diff --git a/rattle/compiler/backend/arm64/src/runtime.rt b/rattle/compiler/backend/arm64/src/runtime.rt
-index e4e36e7e4..a5a6bcef0 100644
+index e4e36e7e4885f7c81c97e1a8822627bd3eb58e16..a5a6bcef0481b3d19dd5e354261ed3dd9bd0fec8 100644
 --- a/rattle/compiler/backend/arm64/src/runtime.rt
 +++ b/rattle/compiler/backend/arm64/src/runtime.rt
 @@ -184,11 +184,29 @@ pub fn emit_map_pages() -> CodeBuf {
@@ -201,7 +265,7 @@ index e4e36e7e4..a5a6bcef0 100644
      b.emit(ldp_off(BASE_REG, LIMIT_REG, SP, 4));
      b.emit(ldp_off(X19, TLS_REG, SP, 2));
 diff --git a/rattle/library/heap/proofs/Alloc/Answers.antt b/rattle/library/heap/proofs/Alloc/Answers.antt
-index 9454707f9..48aa2de5a 100644
+index 9454707f949be83258b1f992523002f7dc2e662e..48aa2de5ad9d619a0bd8d3271eb226bf48c603b7 100644
 --- a/rattle/library/heap/proofs/Alloc/Answers.antt
 +++ b/rattle/library/heap/proofs/Alloc/Answers.antt
 @@ -89,3 +89,11 @@ alloc-usual_align = record {
@@ -217,7 +281,7 @@ index 9454707f9..48aa2de5a 100644
 +  overflow_mul-result = λ it. grind;
 +}
 diff --git a/rattle/library/heap/proofs/Calling/Vacant.antt b/rattle/library/heap/proofs/Calling/Vacant.antt
-index ab7d9c511..194abf89d 100644
+index ab7d9c51107d6c1f67386f316ecadab8b84584bf..194abf89dcd8dcdeb15e4897f03ca5084d3a34ac 100644
 --- a/rattle/library/heap/proofs/Calling/Vacant.antt
 +++ b/rattle/library/heap/proofs/Calling/Vacant.antt
 @@ -2,17 +2,20 @@
@@ -296,7 +360,7 @@ index ab7d9c511..194abf89d 100644
          Lists uses (calls_function contracts.vacant-take-contract)
          → (wanted : ℕ) → specs.HasSegments → specs.FitsSegment wanted
 diff --git a/rattle/library/heap/proofs/Laws/Shapes.antt b/rattle/library/heap/proofs/Laws/Shapes.antt
-index 38e80b352..1372ee492 100644
+index 38e80b3526875b7b8ef794cd7b7debc18f49aec3..1372ee4927ef41011000ed0b796b0e57e0aaf859 100644
 --- a/rattle/library/heap/proofs/Laws/Shapes.antt
 +++ b/rattle/library/heap/proofs/Laws/Shapes.antt
 @@ -201,7 +201,8 @@ mod _ ⦃D : Declarations⦄ where
@@ -346,7 +410,7 @@ index 38e80b352..1372ee492 100644
 +        (sym (layout_is LocalType _ found))
 +        (good.9.0, (native.Bool.leb-eq-true_iff _ _).0 good.9.1)
 diff --git a/rattle/library/heap/proofs/Lib.antt b/rattle/library/heap/proofs/Lib.antt
-index a92ed6ec8..90b85e92b 100644
+index a92ed6ec832744779241b7637274d8792c29b285..90b85e92b9a1e771417fd0b8c900c13f4b8ecde0 100644
 --- a/rattle/library/heap/proofs/Lib.antt
 +++ b/rattle/library/heap/proofs/Lib.antt
 @@ -22,7 +22,7 @@ pub mod Alloc
@@ -359,7 +423,7 @@ index a92ed6ec8..90b85e92b 100644
      size-bin_of, size-block_size, size-is_natural, size-spaced_bin_of
  pub from Rattle.heap.crate.proofs.Segment.Lookups {𝓁} use
 diff --git a/rattle/library/heap/proofs/Local/Ends.antt b/rattle/library/heap/proofs/Local/Ends.antt
-index c7e302e5d..8f967626c 100644
+index c7e302e5d10c247017e490e6eb0dc9eb47884ba7..8f967626ceba1d56a2f4744cfbf51db603cf1dcb 100644
 --- a/rattle/library/heap/proofs/Local/Ends.antt
 +++ b/rattle/library/heap/proofs/Local/Ends.antt
 @@ -4,7 +4,7 @@
@@ -465,7 +529,7 @@ index c7e302e5d..8f967626c 100644
          call (to_mapping_unmap here refl spare (local_at H) local_mapped)
            [ "spare", "back", "unfilled", "filled", "recent" ] "_" refl (mono itself (applied _))
 diff --git a/rattle/library/heap/proofs/Local/Lifespan.antt b/rattle/library/heap/proofs/Local/Lifespan.antt
-index 1842442d8..0e9b898db 100644
+index 1842442d8b9aaddd56a17ea9a71a44788ab89b4c..0e9b898db27fd522f5c7c448fd5c52bb829da6a9 100644
 --- a/rattle/library/heap/proofs/Local/Lifespan.antt
 +++ b/rattle/library/heap/proofs/Local/Lifespan.antt
 @@ -37,26 +37,27 @@ from RattleOwnership.Alive {𝓁} use alive, atom_alive, dead
@@ -556,7 +620,7 @@ index 1842442d8..0e9b898db 100644
                exact [ "pages", "bytes" ] (choosing _ (H.block, refl, it.0, it.1) itself)))
        finish [ "unfilled", "filled", "back" ] (choosing _ (c.unfilled, c.filled) itself)
 diff --git a/rattle/library/heap/proofs/Vacant/Mapping.antt b/rattle/library/heap/proofs/Vacant/Mapping.antt
-index 64ed988c0..2de2ba3df 100644
+index 64ed988c015a04701ee5139eca868120f972b1fe..2de2ba3dfe8aaf2eccab5f7850bf86031fcc2532 100644
 --- a/rattle/library/heap/proofs/Vacant/Mapping.antt
 +++ b/rattle/library/heap/proofs/Vacant/Mapping.antt
 @@ -11,8 +11,8 @@ use Rattle.heap.crate.goals {𝓁} as goals
@@ -603,7 +667,7 @@ index 64ed988c0..2de2ba3df 100644
        arriving tt [] refl itself itself tt
      past_copies refl
 diff --git a/rattle/library/heap/specs/Lib.antt b/rattle/library/heap/specs/Lib.antt
-index 8bbad75e4..2e2ef9308 100644
+index 8bbad75e44fb5113adfc10a4e4d87f5da56afae6..2e2ef93083c15561d30b5182b3abdad4384e44bd 100644
 --- a/rattle/library/heap/specs/Lib.antt
 +++ b/rattle/library/heap/specs/Lib.antt
 @@ -57,7 +57,7 @@ pub from Rattle.heap.specs.Segments use
@@ -616,7 +680,7 @@ index 8bbad75e4..2e2ef9308 100644
  pub from Rattle.heap.specs.Stack use Block, entries, entry_above, pile, stack
  pub from Rattle.heap.specs.State use
 diff --git a/rattle/library/heap/specs/Sizes.antt b/rattle/library/heap/specs/Sizes.antt
-index 78ec76130..5db5add6a 100644
+index 78ec761306bdffea90938eecf7f93b44b67996b6..5db5add6abf332293d61ad4a267a89974e3b16d1 100644
 --- a/rattle/library/heap/specs/Sizes.antt
 +++ b/rattle/library/heap/specs/Sizes.antt
 @@ -7,6 +7,13 @@ from native.Bool use eqb, ltb
@@ -634,7 +698,7 @@ index 78ec76130..5db5add6a 100644
  segment_size = 2097152
  
 diff --git a/rattle/library/heap/specs/State.antt b/rattle/library/heap/specs/State.antt
-index 234823b7c..b62d8779b 100644
+index 234823b7c313835da642463f433b85daa65238ef..b62d8779b43d79d5d2d1a34ea116032e43029b2d 100644
 --- a/rattle/library/heap/specs/State.antt
 +++ b/rattle/library/heap/specs/State.antt
 @@ -4,7 +4,7 @@
@@ -689,7 +753,7 @@ index 234823b7c..b62d8779b 100644
    abbrev pub countdown {𝓁} : Local → Formula {𝓁}
    countdown H =
 diff --git a/rattle/library/heap/src/alloc.rt b/rattle/library/heap/src/alloc.rt
-index baafe864f..d5e33c2fd 100644
+index baafe864fd4a09300e8f6776e3750bdfc9f66b13..d5e33c2fd72d59ae84fff98b7288dd50add261b2 100644
 --- a/rattle/library/heap/src/alloc.rt
 +++ b/rattle/library/heap/src/alloc.rt
 @@ -14,6 +14,7 @@ pub use kept::{has as has_kept, release as release_kept};
@@ -722,7 +786,7 @@ index baafe864f..d5e33c2fd 100644
      }
 diff --git a/rattle/library/heap/src/host.aarch64-linux.rt b/rattle/library/heap/src/host.aarch64-linux.rt
 new file mode 100644
-index 000000000..272a46ba5
+index 0000000000000000000000000000000000000000..272a46ba57b9188092601ea0f7eebf1feb1db889
 --- /dev/null
 +++ b/rattle/library/heap/src/host.aarch64-linux.rt
 @@ -0,0 +1,19 @@
@@ -747,10 +811,10 @@ index 000000000..272a46ba5
 +}
 diff --git a/rattle/library/heap/src/host.arm64-macos.rt b/rattle/library/heap/src/host.arm64-macos.rt
 new file mode 100644
-index 000000000..1eaf7aef3
+index 0000000000000000000000000000000000000000..7fa1d0dedc8dfe5f33c95c7cc8c723c0dec10736
 --- /dev/null
 +++ b/rattle/library/heap/src/host.arm64-macos.rt
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,23 @@
 +// Copyright 2026 Rattle Foundation contributors
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -764,16 +828,19 @@ index 000000000..1eaf7aef3
 +const PAGE: usize = 16384;
 +
 +/// What to ask the host for when `size` bytes are needed: whole pages. The same number is what has to be unmapped.
++///
++/// The proofs are of x86_64-linux's file, `host.rt`, whose clause names `specs.whole_size`: a page of one byte there.
++/// None reads this file. The clause here says what holds with these pages.
 +#[inline]
 +pub fn whole(size: usize) -> usize
 +    requires { size ≤ 4194304 }
-+    ensures { result ≡ specs.whole_size size }
++    ensures { result ≡ (size + 16383) / 16384 * 16384 }
 +{
 +    (size + (PAGE - 1)) / PAGE * PAGE
 +}
 diff --git a/rattle/library/heap/src/host.rt b/rattle/library/heap/src/host.rt
 new file mode 100644
-index 000000000..0734f52c4
+index 0000000000000000000000000000000000000000..0734f52c49034bb484e38bba15819df27858e9b4
 --- /dev/null
 +++ b/rattle/library/heap/src/host.rt
 @@ -0,0 +1,20 @@
@@ -799,7 +866,7 @@ index 000000000..0734f52c4
 +}
 diff --git a/rattle/library/heap/src/host.windows.rt b/rattle/library/heap/src/host.windows.rt
 new file mode 100644
-index 000000000..272a46ba5
+index 0000000000000000000000000000000000000000..272a46ba57b9188092601ea0f7eebf1feb1db889
 --- /dev/null
 +++ b/rattle/library/heap/src/host.windows.rt
 @@ -0,0 +1,19 @@
@@ -823,7 +890,7 @@ index 000000000..272a46ba5
 +    (size + (PAGE - 1)) / PAGE * PAGE
 +}
 diff --git a/rattle/library/heap/src/lib.rt b/rattle/library/heap/src/lib.rt
-index f9a2386f3..2effd3c4f 100644
+index f9a2386f313a1d7f2a63b9fd057e25b35bdc3a47..2effd3c4f702d659ccedc36753b7897ef2a13cdf 100644
 --- a/rattle/library/heap/src/lib.rt
 +++ b/rattle/library/heap/src/lib.rt
 @@ -11,6 +11,7 @@
@@ -835,7 +902,7 @@ index f9a2386f3..2effd3c4f 100644
  mod local;
  mod mapping;
 diff --git a/rattle/library/heap/src/vacant.rt b/rattle/library/heap/src/vacant.rt
-index 20eb8eaa8..7bd9dde77 100644
+index 20eb8eaa8091cfe0503662f8418b48803df867e8..7bd9dde772264c883894ed2f8083afff72d215c3 100644
 --- a/rattle/library/heap/src/vacant.rt
 +++ b/rattle/library/heap/src/vacant.rt
 @@ -7,6 +7,7 @@
@@ -861,7 +928,7 @@ index 20eb8eaa8..7bd9dde77 100644
          if operations::addr(segment) != 0 {
              return segment;
 diff --git a/rattle/library/third_party/mimalloc/heap/src/local.rt b/rattle/library/third_party/mimalloc/heap/src/local.rt
-index 6c880095b..c59f95068 100644
+index 6c880095b5eb991a319bb30d2c3e6128b3119791..c59f950687fa870aaba7f8acb05a72618ac99762 100644
 --- a/rattle/library/third_party/mimalloc/heap/src/local.rt
 +++ b/rattle/library/third_party/mimalloc/heap/src/local.rt
 @@ -20,6 +20,7 @@ mod finding;
@@ -891,7 +958,7 @@ index 6c880095b..c59f95068 100644
          }
  
 diff --git a/rattle/library/third_party/mimalloc/heap/src/local/ending.rt b/rattle/library/third_party/mimalloc/heap/src/local/ending.rt
-index 51bcc67b5..0b3c264f2 100644
+index 51bcc67b5ff9c1447adf08a34ad8b294c31453ba..0b3c264f2d939418745e072c91b7a898120921ce 100644
 --- a/rattle/library/third_party/mimalloc/heap/src/local/ending.rt
 +++ b/rattle/library/third_party/mimalloc/heap/src/local/ending.rt
 @@ -17,6 +17,7 @@

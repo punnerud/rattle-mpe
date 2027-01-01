@@ -1,13 +1,15 @@
-# Tries the mend of unmap_pages on rattle-foundation/rattle's arm64 macOS backend before it is sent there. It is the
-# patch in .github/unmap-check/ on their commit e0829a52c: the three commits of rattle-foundation/rattle#1558, our first
-# (pushed), the maintainer's 5d08472f and our test and README (not pushed yet). first.patch is the first commit alone.
+# Tries the mend of unmap_pages on rattle-foundation/rattle's arm64 macOS backend (rattle-foundation/rattle#1558). It
+# is the patch in .github/unmap-check/ on their commit e0829a52c, and makes the tree of f0e25366e, the head of their
+# branch mac-heap-whole-pages: our two commits there, the maintainer's two and saadfikri's thread_leak. first.patch is
+# the first commit alone.
 #   cross: the Mac compiler is built from the patched tree as their rattle-macos-ci does it.
 #   mac:   1. their check_native.py, with the new test, by their verdict script,
 #          2. the new test must FAIL with the compiler that their CI built without the patch,
 #          3. a page that lies whole in an unmapped range must be gone,
 #          4. what is still mapped after 2,000 large blocks, before, after, and without the change to the heap,
 #          5. the tests nearby, by their verdict script.
-#          It also runs the new test with an unmap_pages that does nothing, and measures what 2,000 ended threads leave.
+#          It also runs the new test with an unmap_pages that does nothing, measures what 2,000 ended threads leave, and
+#          sees that their thread_leak check, which check_native.py runs, fails with the first commit alone.
 #   targets: a hello world that uses the heap builds for aarch64-linux and Windows with the base and with all commits,
 #           fails to with the first alone, and for x86_64-linux comes out the same as with the base.
 #   proofs: on Linux, the theorems of the heap and of the ARM64 backend, without the patch and with it, and the heap's
@@ -32,6 +34,8 @@ defaults:
 env:
   BASE: e0829a52c40797e838f4fa02828b3be634707d0e
   BASE_RUN: 53093126542
+  # The tree of f0e25366e.
+  HEAD_TREE: 603a804edbc980d4ae17fe25a5427ecb42c5c910
   # As in their rattle-macos-ci.yml.
   GIVEN_URL: https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz
   GIVEN_ARCHIVE_SHA256: 66f6d9ab1eab50afab4fb327db193996cc01487e0e582042742ddf9201189d79
@@ -58,7 +62,9 @@ jobs:
           persist-credentials: false
       - name: Apply the patch
         working-directory: theirs
-        run: git apply --index ../ours/.github/unmap-check/unmap.patch && git diff --cached --stat
+        run: |
+          git apply --index ../ours/.github/unmap-check/unmap.patch && git diff --cached --stat
+          [ "$(git write-tree)" = "$HEAD_TREE" ]
       - name: FORK-CHANGES lists every upstream edit
         working-directory: theirs
         run: |
@@ -213,7 +219,8 @@ jobs:
           SOURCE_ROOT: ${{ github.workspace }}/theirs
         run: |
           python3 -B .github/scripts/rattle_macos_verdict.py native "$RUNNER_TEMP/package/rattle" 2>&1 | tee "$RUNNER_TEMP/check-native.log"
-          grep -c "^unmap_parts .* OK" "$RUNNER_TEMP/check-native.log"
+          [ "$(grep -c "^unmap_parts .* OK" "$RUNNER_TEMP/check-native.log")" = 2 ]
+          [ "$(grep -c "^thread_leak .* OK" "$RUNNER_TEMP/check-native.log")" = 2 ]
       - name: The new test fails without the patch
         if: ${{ !cancelled() }}
         run: |
@@ -272,6 +279,29 @@ jobs:
           # 1,999 records of 16 KiB are 31 MB.
           assert size['first-commit'] > size['base'] + 15, 'the leak did not show'
           assert size['head'] < size['base'] + 4, 'the leak is still there'
+          PY
+      - name: Their thread_leak check fails with the first commit alone
+        if: ${{ !cancelled() }}
+        run: |
+          # Their test and check_native.py from the head, beside the library of the first commit, made above. The two
+          # later commits leave the compiler's sources alone, so the compiler is the one of the head.
+          mkdir -p "$RUNNER_TEMP/first/rattle/bootstrap"
+          cp -R theirs/rattle/bootstrap/macos "$RUNNER_TEMP/first/rattle/bootstrap/macos"
+          python3 -B - "$RUNNER_TEMP/first/rattle/bootstrap/macos" "$RUNNER_TEMP/package/rattle" <<'PY' 2>&1 | tee "$RUNNER_TEMP/thread-leak-first.log"
+          import sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, sys.argv[1])
+          import check_native
+          for args in (['--baseline'], ['-O3', '--whole-program', '--no-fallback']):
+              with tempfile.TemporaryDirectory() as temp:
+                  try:
+                      check_native.check_thread_leak(Path(sys.argv[2]), Path(temp), args)
+                  except SystemExit as error:
+                      print(error)
+                      # Not another failure of the check: the footprint.
+                      assert ' are in use after ' in str(error), 'it failed for another reason'
+                  else:
+                      raise AssertionError('thread_leak passed with the first commit alone')
           PY
       - name: What is still mapped after 2,000 large blocks
         if: ${{ !cancelled() }}
