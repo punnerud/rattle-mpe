@@ -1,0 +1,185 @@
+diff --git a/rattle/bootstrap/macos/README.md b/rattle/bootstrap/macos/README.md
+index 96419ad29..7ddc3e708 100644
+--- a/rattle/bootstrap/macos/README.md
++++ b/rattle/bootstrap/macos/README.md
+@@ -202,7 +202,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
+ | `getresuid`, `getresgid` | three numbers | (no such call) | `CallKind::ThreeIds` reads them from the kernel's record of the process (`proc_pidinfo`). A sandbox can refuse that (EPERM), and Linux's call can't fail so. The same test, and `each_call_about_a_process_has_a_routine` for the places in the record |
+ | `getpgrp`, `getpgid`, `getsid`, `setsid`, `getgroups` | | the same | none needed. Darwin's `getgroups` lists at most 16 groups, and the first is the effective group, which Linux's list need not have. The same test |
+ | Socket family, level, options | AF_INET6 10, SOL_SOCKET 1, SO_* of Linux | 30, 0xFFFF, SO_* of Darwin | `Socket`, `map_sockaddr`, one name for each option (`setsockopt_reuseaddr`, ...) with Darwin's number written in `darwin.rt` |
+-| `MSG_` flags | DONTWAIT 0x40, EOR 0x80, WAITALL 0x100, TRUNC 0x20, CTRUNC 8, NOSIGNAL 0x4000 | 0x80, 8, 0x40, 0x10, 0x20, 0x80000 | `map_message_flags`, and the other way in `Recvmsg`. `tests/closed_sockets` on a Mac for NOSIGNAL, which macOS 15.0 has |
++| `MSG_` flags | DONTWAIT 0x40, EOR 0x80, WAITALL 0x100, TRUNC 0x20, CTRUNC 8, NOSIGNAL 0x4000 | 0x80, 8, 0x40, 0x10, 0x20, 0x80000 | `map_message_flags`, and the other way in `Recvmsg`. `tests/closed_sockets` on a Mac for NOSIGNAL, which macOS 15.0 has. A proved program can't ask a receive for a datagram's whole length with TRUNC: the contracts refuse the flag. It can ask `io::receive_message` with MSG_PEEK (2), which is the same on both, into 64 KiB of room, where the flag TRUNC in the answer says that there is more. Then it receives with that room, and at least a byte. Test `tests/programs/linux/peek_length` |
+ | `ioctl` requests | FIONBIO 0x5421, FIONREAD 0x541B, TIOCGWINSZ 0x5413, TIOCOUTQ 0x5411, TCGETS 0x5401 | 0x8004667E, 0x4004667F, 0x40087468, 0x40047473, TIOCGETA 0x40487413 | One name for each. TCGETS only says whether it is a terminal: the buffer of the program is not filled. A socket answers TIOCOUTQ by `getsockopt` with `SO_NWRITE` instead. A Unix socket answers 0 while its peer still has bytes to read, unlike Linux |
+ | `poll` events | IN 1, PRI 2, OUT 4, ERR 8, HUP 0x10, NVAL 0x20 | the same | none needed. WRNORM, RDBAND, WRBAND and RDHUP differ, and `std` uses none of them |
+ | Most bytes in one call | 0x7FFFF000, and a call that asks for more moves up to that many | 0x7FFFFFFF, and a call that asks for more gives EINVAL, also if a list of buffers has more in all | `cap_count` and `cap_buffers` cut at Linux's number. `tests/large_counts` on a Mac |
+diff --git a/rattle/tests/programs/linux/peek_length/BUILD.bazel b/rattle/tests/programs/linux/peek_length/BUILD.bazel
+new file mode 100644
+index 000000000..63b2e3412
+--- /dev/null
++++ b/rattle/tests/programs/linux/peek_length/BUILD.bazel
+@@ -0,0 +1,12 @@
++# Copyright 2026 Rattle Foundation contributors
++# SPDX-License-Identifier: Apache-2.0
++
++load("//tests:defs.bzl", "program_test")
++
++# The interpreter has no sockets.
++program_test(
++    name = "peek_length",
++    interpret = False,
++    loopback = True,
++    deps = ["//library/std"],
++)
+diff --git a/rattle/tests/programs/linux/peek_length/proofs/Lib.antt b/rattle/tests/programs/linux/peek_length/proofs/Lib.antt
+new file mode 100644
+index 000000000..44f6ba380
+--- /dev/null
++++ b/rattle/tests/programs/linux/peek_length/proofs/Lib.antt
+@@ -0,0 +1,4 @@
++-- Copyright 2026 Rattle Foundation contributors
++-- SPDX-License-Identifier: Apache-2.0
++
++pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+diff --git a/rattle/tests/programs/linux/peek_length/src/main.rt b/rattle/tests/programs/linux/peek_length/src/main.rt
+new file mode 100644
+index 000000000..27c0cd406
+--- /dev/null
++++ b/rattle/tests/programs/linux/peek_length/src/main.rt
+@@ -0,0 +1,138 @@
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! How long the next datagram is, in a program that is proved. The contracts refuse MSG_TRUNC, which makes Linux
++//! answer that. Instead a receive with MSG_PEEK into room enough leaves the datagram there and answers its length.
++
++#![dialect(Rust)]
++
++use std::io::{self, IoSliceMut};
++use std::net::UdpSocket;
++use std::os::fd::AsRawFd;
++use std::os::linux;
++use std::os::unix::net::UnixDatagram;
++use std::time::Duration;
++
++/// MSG_PEEK.
++const PEEK: u32 = 2;
++
++/// MSG_TRUNC in an answer: the datagram is longer than the room.
++const CUT: usize = 0x20;
++
++/// More than a UDP datagram can hold.
++const FIRST_ROOM: usize = 65536;
++
++/// For the datagrams of a Unix socket that are longer.
++const MOST_ROOM: usize = 16 << 20;
++
++/// Receives the next datagram into `room` bytes and leaves it there. The answer is how many bytes arrived, and
++/// whether that is all of it.
++fn peek(socket: u32, room: usize) -> Option<(usize, bool)> {
++    let mut buffer = vec![0u8; room];
++    let mut list = [IoSliceMut::new(&mut buffer)];
++    match io::receive_message(socket, &mut list, &mut [], PEEK) {
++        Ok(got) => Some((got.count, got.flags & CUT == 0)),
++        Err(_) => None,
++    }
++}
++
++/// The length of the next datagram, if it is at most `MOST_ROOM`. It waits for one as a receive does.
++fn datagram_length(socket: u32) -> Option<usize> {
++    match peek(socket, FIRST_ROOM) {
++        Some((length, true)) => Some(length),
++        Some((_, false)) => match peek(socket, MOST_ROOM) {
++            Some((length, true)) => Some(length),
++            _ => None,
++        },
++        None => None,
++    }
++}
++
++/// Takes the next datagram whole.
++fn receive_whole(socket: u32) -> Option<Vec<u8>> {
++    let length = datagram_length(socket)?;
++    // At least a byte: on a Mac a receive with no room may leave an empty datagram where it is.
++    let mut buffer = vec![0u8; length.max(1)];
++    let count = {
++        let mut list = [IoSliceMut::new(&mut buffer)];
++        match io::receive_message(socket, &mut list, &mut [], 0) {
++            Ok(got) => got.count,
++            Err(_) => return None,
++        }
++    };
++    buffer.truncate(count);
++    Some(buffer)
++}
++
++/// Takes the next datagram, which has more than 4 bytes, with room for 4 of them.
++fn takes_the_start(socket: u32) -> bool {
++    let mut start = [0; 4];
++    let is_cut = {
++        let mut list = [IoSliceMut::new(&mut start)];
++        match io::receive_message(socket, &mut list, &mut [], 0) {
++            Ok(got) => got.count == 4 && got.flags & CUT == CUT,
++            Err(_) => false,
++        }
++    };
++    is_cut && start == *b"0123"
++}
++
++fn main() -> io::Result<()> {
++    let wait = Some(Duration::from_secs(5));
++
++    let receiver = UdpSocket::bind("127.0.0.1:0")?;
++    receiver.set_read_timeout(wait)?;
++    let sender = UdpSocket::bind("127.0.0.1:0")?;
++    sender.connect(receiver.local_addr()?)?;
++    let socket = receiver.as_raw_fd() as u32;
++
++    // A Mac sends at most 9216 bytes in a UDP datagram unless it is told to send more.
++    assert!(sender.send(&vec![7u8; 9000])? == 9000);
++    assert!(datagram_length(socket) == Some(9000));
++    // Asking took nothing.
++    assert!(datagram_length(socket) == Some(9000));
++    assert!(receive_whole(socket) == Some(vec![7u8; 9000]));
++
++    assert!(sender.send(&[])? == 0);
++    assert!(sender.send(b"next")? == 4);
++    assert!(datagram_length(socket) == Some(0));
++    assert!(matches!(receive_whole(socket), Some(it) if it.is_empty()));
++    // That took the empty one.
++    assert!(datagram_length(socket) == Some(4));
++    assert!(matches!(receive_whole(socket), Some(it) if it.len() == 4));
++
++    // The length is still known when the room of the receive is too small for it.
++    assert!(sender.send(b"0123456789")? == 10);
++    assert!(datagram_length(socket) == Some(10));
++    assert!(takes_the_start(socket));
++
++    let (near, far) = UnixDatagram::pair()?;
++    far.set_read_timeout(wait)?;
++    let socket = far.as_raw_fd() as u32;
++
++    // A Mac sends at most 2048 bytes in a Unix datagram unless it is told to send more.
++    assert!(near.send(&vec![8u8; 2000])? == 2000);
++    assert!(datagram_length(socket) == Some(2000));
++    assert!(receive_whole(socket) == Some(vec![8u8; 2000]));
++
++    assert!(near.send(&[])? == 0);
++    assert!(near.send(b"next")? == 4);
++    assert!(datagram_length(socket) == Some(0));
++    assert!(matches!(receive_whole(socket), Some(it) if it.is_empty()));
++    assert!(datagram_length(socket) == Some(4));
++    assert!(matches!(receive_whole(socket), Some(it) if it.len() == 4));
++
++    assert!(near.send(b"0123456789")? == 10);
++    assert!(datagram_length(socket) == Some(10));
++    assert!(takes_the_start(socket));
++
++    // Longer than 64 KiB, which needs room in both sockets: 200 000 to send and 1 000 000 to receive, for
++    // SOL_SOCKET's SO_SNDBUF and SO_RCVBUF.
++    assert!(linux::setsockopt_sndbuf(near.as_raw_fd() as u32, 1, 7, Some(&[0x40, 0x0D, 0x03, 0]), 4) == 0);
++    assert!(linux::setsockopt_rcvbuf(socket, 1, 8, Some(&[0x40, 0x42, 0x0F, 0]), 4) == 0);
++    assert!(near.send(&vec![9u8; 100_000])? == 100_000);
++    assert!(peek(socket, FIRST_ROOM) == Some((FIRST_ROOM, false)));
++    assert!(datagram_length(socket) == Some(100_000));
++    assert!(receive_whole(socket) == Some(vec![9u8; 100_000]));
++    Ok(())
++}

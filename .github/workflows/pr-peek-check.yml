@@ -1,0 +1,194 @@
+# Tries a new test and a line of docs for rattle-foundation/rattle before they are sent there: how a proved program
+# learns a datagram's length without MSG_TRUNC. The patch in .github/peek-check/ is on their commit 53c8913aa and
+# changes no code, so the compilers of that commit are the ones to use.
+#   1. Linux: Bazel proves and runs the test. Without proofs/Lib.antt it must be refused for open goals, and so must it
+#      with MSG_TRUNC beside MSG_PEEK.
+#   2. macos-15: their check_programs.py runs it with the Mac compiler that their CI built for that commit.
+# Started by a push to pr-peek-check.
+name: pr-peek-check
+
+on:
+  push:
+    branches: [pr-peek-check]
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BASE: 53c8913aa0b3eba394ed88ad362b45cc44539311
+  # Their rattle-macos-ci run of that commit.
+  BASE_RUN: 53138508224
+
+jobs:
+  compiler:
+    name: The Linux compiler
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      # Theirs at the top of the workspace, where their own actions expect it.
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: ./.github/actions/compiler
+        with:
+          artifact: linux-compiler
+
+  linux:
+    name: peek_length is proved and runs on Linux
+    needs: compiler
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/peek-check
+          persist-credentials: false
+      - name: Apply the patch
+        run: git apply --index ours/.github/peek-check/peek.patch && git diff --cached --stat
+      - uses: ./.github/actions/bazel
+        with:
+          compiler: artifact
+          artifact: linux-compiler
+      # The flags of their tools/ci/bazel_select.py, without its second try of a failed test.
+      - name: Prove and run
+        working-directory: rattle
+        run: |
+          package=//tests/programs/linux/peek_length
+          bazel test --define checked=off --keep_going --test_output=all --lockfile_mode=error \
+            --jobs=4 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
+            "$package:peek_length_test" "$package:peek_length.baseline_test" 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: The controls
+        working-directory: rattle
+        run: |
+          folder=tests/programs/linux/peek_length
+          refused() {
+            if bazel build --define checked=off --keep_going --lockfile_mode=error \
+                --jobs=4 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
+                "//$folder:peek_length" "//$folder:peek_length.baseline" > "$RUNNER_TEMP/$1.log" 2>&1; then
+              cat "$RUNNER_TEMP/$1.log"
+              echo "::error::the control $1 was built"
+              exit 1
+            fi
+            cat "$RUNNER_TEMP/$1.log"
+            grep -q "has goals that" "$RUNNER_TEMP/$1.log"
+          }
+          mv "$folder/proofs/Lib.antt" "$RUNNER_TEMP/Lib.antt"
+          refused without-proofs
+          mv "$RUNNER_TEMP/Lib.antt" "$folder/proofs/Lib.antt"
+          # MSG_PEEK and MSG_TRUNC.
+          sed -i 's/^const PEEK: u32 = 2;$/const PEEK: u32 = 0x22;/' "$folder/src/main.rt"
+          grep -q '^const PEEK: u32 = 0x22;$' "$folder/src/main.rt"
+          refused with-trunc
+          grep -q "receive_message" "$RUNNER_TEMP/with-trunc.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: linux
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: ignore
+
+  mac:
+    name: peek_length runs on a Mac
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/peek-check
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          path: theirs
+          persist-credentials: false
+      - name: Apply the patch
+        working-directory: theirs
+        run: git apply --index ../ours/.github/peek-check/peek.patch && git diff --cached --stat
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a
+          path: ${{ runner.temp }}/stage-a
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Take their facade library and antt
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: facade-and-antt
+          path: ${{ runner.temp }}/built
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Build the two, if there are none to take
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          built="$RUNNER_TEMP/built"
+          if [ -f "$built/libantt_facade.dylib" ] && [ -f "$built/antt" ]; then
+            echo "reused"
+          else
+            mkdir -p "$built"
+            (cd antt && { rustup show active-toolchain || rustup toolchain install; })
+            python3 -B .github/scripts/rattle_macos_package.py facade "$RUNNER_TEMP/stage-a/antt.shims" "$built/libantt_facade.dylib"
+            (cd antt && cargo build --release --locked -p antt --config profile.release.lto=false --config profile.release.codegen-units=16)
+            cp antt/target/release/antt "$built/"
+          fi
+          shasum -a 256 "$built"/*
+      - name: The compiler folder and the computed crates, as their workflow makes them
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          package="$RUNNER_TEMP/package"
+          mkdir -p "$package"
+          cp "$RUNNER_TEMP/built/libantt_facade.dylib" "$RUNNER_TEMP/stage-a/rattle" "$package/"
+          chmod +x "$package/rattle" "$RUNNER_TEMP/built/antt"
+          for lib in core os access heap global alloc std; do
+            mkdir -p "$package/library/$lib"
+            cp -RL "rattle/library/$lib/src" "$package/library/$lib/src"
+          done
+          "$package/rattle" --version
+          python3 -B rattle/bootstrap/macos/generate_mounts.py
+          python3 -B rattle/bootstrap/macos/generate_sources.py "$RUNNER_TEMP/built/antt"
+      - name: Run it
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          sw_vers
+          # check_programs.py leaves out a test that opens loopback sockets, even when it is named.
+          sed -i '' 's/ or test.attributes.get("loopback")//' rattle/bootstrap/macos/check_programs.py
+          if grep -q 'test.attributes.get("loopback")' rattle/bootstrap/macos/check_programs.py; then exit 1; fi
+          python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/package/rattle" --cache "$RUNNER_TEMP/cache" \
+            --jobs 1 --report "$RUNNER_TEMP/mac.json" tests/programs/linux/peek_length 2>&1 | tee "$RUNNER_TEMP/mac.log"
+          cat "$RUNNER_TEMP/mac.json"
+          # Two builds of the program, and one that was skipped or excepted has not passed.
+          python3 -c 'import json, sys; results = json.load(open(sys.argv[1])); print(len(results), "results"); sys.exit(len(results) < 2 or any(it["result"] != "ok" for it in results))' "$RUNNER_TEMP/mac.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: mac
+          path: |
+            ${{ runner.temp }}/mac.log
+            ${{ runner.temp }}/mac.json
+          if-no-files-found: ignore
