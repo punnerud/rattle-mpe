@@ -77,8 +77,9 @@ pub(super) fn sum(bytes: &[u8]) -> u64 {
     sum.finish()
 }
 
-/// The marks of a row, as far as the row itself tells them.
-pub fn marks_of(row: &Value) -> u32 {
+/// The marks of a row, as far as the row itself tells them. The level count of its `module` line goes in the bits from [`LEVELS_AT`] on:
+/// one that does not fit them is refused, since it would otherwise lose its high bits and read as another count.
+pub fn marks_of(row: &Value) -> Result<u32, String> {
     let marks = [
         (row["kind"] == "record", RECORD),
         (row["kind"].get("field").is_some(), FIELD),
@@ -91,8 +92,17 @@ pub fn marks_of(row: &Value) -> u32 {
     ];
     // (`ModuleId::OF_THE_LINE` is `u32::MAX`)
     let line = Some(&row["module"][0]).filter(|it| it[0] == u32::MAX);
-    let levels = line.and_then(|it| it[1].as_u64()).unwrap_or(0) as u32;
-    marks.iter().filter(|it| it.0).map(|it| it.1).sum::<u32>() | levels << LEVELS_AT
+    let levels = match line.and_then(|it| it.get(1)) {
+        None | Some(Value::Null) => 0,
+        Some(n) => {
+            let n = n.as_u64().ok_or("a module level count that is no number")?;
+            u32::try_from(n)
+                .ok()
+                .filter(|n| n >> (32 - LEVELS_AT) == 0)
+                .ok_or_else(|| format!("a module level count of {n}, past what a row's marks hold"))?
+        }
+    };
+    Ok(marks.iter().filter(|it| it.0).map(|it| it.1).sum::<u32>() | levels << LEVELS_AT)
 }
 
 /// The index of a part of `module`. `clusters` stand in their order from the byte `begins` of the body on; `table` is the interface line.
@@ -215,7 +225,7 @@ pub fn index_of(
                 )
             })?;
             names[at].2 = rows.len() as u32;
-            rows.push((at, marks_of(row)));
+            rows.push((at, marks_of(row)?));
         }
     }
     out[0].extend([begins as u64, 0].map(u64::to_le_bytes).as_flattened());

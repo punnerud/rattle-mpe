@@ -51,6 +51,25 @@ Each file below has a part that follows a program or a proof of the project that
 
 Also: `Derive.antt` and its print have proofs of redtt's library, and the same terms stand in cctt's tests; `SetTruncElimIntoSets.core.antt` has a term of cctt's; `grind_found.txt` has some proofs of redtt's; `nearest.rs`, `Nat.antt` and its print follow files of Lean 4 too, and carry their headers, whose license file is `third_party/lean4/LICENSE`.
 
+## Fixes taken from rattle-foundation/rattle
+
+rattle-foundation/rattle (https://github.com/rattle-foundation/rattle) Apache-2.0. Fixes for faults in soundness, taken on 2026-12-26 and copied over by hand or as patches. New files keep its header.
+
+- 1a2efd7b and e1e4bbb8 by manelsen: a fixity line in a `mutual` block is no longer dropped in silence (row R89; `crates/antt-elab`).
+- de528bc8 and 67651e90 by AlxcBTW: a check is refused where the parts of an earlier run can't be moved away (row C125).
+- f89c3f3f, a7864f0b, 42205ccf and 9dbaa216 by AlxcBTW: a module that passes another on whole lists that module's axioms (row C104). The hunk of a7864f0b in `elab/forms/grind/told.rs` was not taken. The two fields that the incremental oracle names for them are those of f37560c0, also by AlxcBTW.
+- b206abcf by AlxcBTW: the proved kernel clears the memo of opened faces in every task, and notes the reads of definition 0 (`kernels/proved`).
+- 7fee747e by Artem MELNYK and 6559578b by AlxcBTW: readers of numbers refuse one with more bits than fit instead of cutting them off (`antt-bytes`, `antt-tree`, `antt-text`, `antt-values`, the rank in `kernels/proved`).
+- 0beae89562 by manelsen, with its command-line test a760ee45, af6a559f and 7375ec61 by AlxcBTW: a qualified operator that a type's member covers is refused (row E269; GHSA-cgf7-hf6v-rpwr). Upstream adapted it from Open Rattle, pull request 1930, by manelsen.
+- c357dcf1 by manelsen, with the test of 47a81ebe by AlxcBTW: the keyword `package` and a block named `«package»` are told apart in operators (row E302).
+- Taken on 2026-12-31: fb3ab8e2 and 814ad811 by manelsen: a path that AnTT cannot look at is an error and no longer taken for nothing there (row E291; `crates/antt-elab`, `crates/antt-cli`).
+- Taken on 2026-12-31: 348c0ea4 by noler-projects: `open … use *` lends no name that is taken further down (row E307; `crates/antt-elab`). Upstream adapted it from Open Rattle, commit 8400ea6c, by noler-projects.
+- Taken on 2026-12-31: 347d146a by AlxcBTW: another program's extension with literals is not bound under one of AnTT's names (row N3; `crates/antt-elab`).
+- Taken on 2026-12-31: b3b025db and d664fbfc by manelsen: one operator is not imported with two fixities (row E172), and a constructor behind a type name needs its own name (row R101; `crates/antt-elab`). Upstream took both from Open Rattle.
+- Taken on 2026-12-31: 89f3697c, 3f13c2c2 and 35bc8d17 by manelsen: a mounted library behind an applied name, or a first name that a glob covered over a library, no longer changes what a use line means (rows R131 and R111; `crates/antt-elab`). Upstream took them from Open Rattle.
+- Taken on 2026-12-31: 4e8eafcf by Bhanu Prakash Bathini: the guard over an interface also names a sealed row (`crates/antt-formats`). Upstream took it from anthropics/rattle pull request 303.
+- Taken on 2026-12-31: be399e40 by Backend Cat: `antt check` and `antt report` read the project file once (row C126; `crates/antt-cli`).
+
 ## Other works
 
 The crates that `Cargo.lock` takes from outside state these licenses in their manifests: MIT (`libmimalloc-sys`, `mimalloc`, `zmij`); Unlicense or MIT (`memchr`); MIT or Apache-2.0, with the Unicode License v3 (`unicode-ident`); MIT or Apache-2.0 (all others).

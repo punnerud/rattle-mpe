@@ -56,7 +56,7 @@ x64_refinement {B}codegen/baseline/refinement core layout object assembler mir s
 x64_backend {B}codegen/baseline core layout recipes x64_refinement object assembler base stack encoding goal_lemmas std_lemmas limits mir std
 wide_run {B}codegen/optimizing/run core std
 o3_interface {B}codegen/common/interface core layout recipes x64_refinement x64_backend wide_run object assembler arm64_processor mir std
-link {B}link core object base goal_lemmas std_lemmas limits pool std
+link {B}link core object base encoding goal_lemmas std_lemmas limits pool std
 runtime {B}runtime core object assembler runtime_words base goal_lemmas limits std
 memo compiler/base/memo core goal_lemmas std
 walk compiler/base/walk core base goal_lemmas limits std
@@ -450,7 +450,7 @@ class Proof:
     def theorem(self, crate):
         build = f"{self.src}/{CRATES[crate][0]}/BUILD.bazel"
         if re.search(r"\n    (unproved|axioms) = ", open(build).read()): raise Surprise(f"{crate} asks for something unproved: the original's BUILD.bazel lists unproved modules; use rattle-prove")
-        self.must(crate, "theorem", [*self.words(crate), "--contracts", f"{self.out}/{crate}.contracts",
+        self.must(crate, "theorem", ["--then-typing", *self.words(crate), "--contracts", f"{self.out}/{crate}.contracts",
                                      *self.antt(crate, "proofs", ""), "--untracked", self.source(crate)], crate + ".theorem")
         self.typing(crate)
 
@@ -1801,6 +1801,15 @@ WRONG_MACOS = [
         ("may_write owns (bottom + 80) 8", "may_write owns (bottom + 96) 8")], "LibraryPanic"),
     ("a library's panic: CBNZ for CBZ, so the message's branch is taken the other way", "darwin/lemmas/LibraryPanic.antt", [
         ("0, 0, 0x39400108, 0xD1000909, 0xB4000089,", "0, 0, 0x39400108, 0xD1000909, 0xB5000089,")], "LibraryPanic"),
+    # What a library's start routines do (`panic.o`), of the words that the lemmas are about.
+    ("a library's start: the wait compares the state with 1, not 2", "darwin/lemmas/LibraryStart.antt", [
+        ("0xD5033BBF, 0xD1000909,", "0xD5033BBF, 0xD1000509,")], "LibraryStart"),
+    ("a library's start: a failed start is stored as not started", "darwin/lemmas/LibraryStart.antt", [
+        ("0xD2800028, 0x14000002, 0xD2800068,", "0xD2800028, 0x14000002, 0xD2800048,")], "LibraryStart"),
+    ("a library's start: CBZ for CBNZ, so the loser makes the thread", "darwin/lemmas/LibraryStart.antt", [
+        ("0xF8E8812A, 0xB500018A,", "0xF8E8812A, 0xB400018A,")], "LibraryStart"),
+    ("a library's start: the thread routine finishes with 0 when main returns", "darwin/lemmas/LibraryStart.antt", [
+        ("0, 0xD28000A0, 0, 0xD2800000,", "0, 0xD2800000, 0, 0xD2800000,")], "LibraryStart"),
 ]
 
 

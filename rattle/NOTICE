@@ -71,6 +71,53 @@ Apache-2.0. Its files have an SPDX line, and some keep our header. Each that we 
 - library/std/macos is its rattle/compiler/backend/arm64/over/library/std: std's files for arm64 macOS, which reach the
   system through that table.
 
+rattle-foundation/rattle (https://github.com/rattle-foundation/rattle)
+Apache-2.0. Fixes for faults in soundness, taken on 2026-12-26 and copied over by hand or as patches. New files keep its header.
+- 3d95b01444 and 45a0d6cb13 by AlxcBTW: a NAME=PATH word with a second `=` is refused (compiler/cli/src/arguments.rt, bazel/words.bzl; GHSA-8fh8-g3fx-84rx). Their cargo-rattle and index checks (2003e4ded2, 4d380d3262) have no counterpart here.
+- Taken on 2026-12-31: 91cedfdce and 9e1b56d5c by ajvikram, then efcb0a071, 728c69e72 and 3b1df0eff by AlxcBTW: a constant or a
+  literal in a clause's pattern, which bound a new variable and matched anything, is refused (compiler/antt-facade).
+- Taken on 2026-12-31: b1b42db34 by AlxcBTW: a proof that was copied along with its sources is checked against the
+  copy's (compiler/cli/rattle/src/inputs.rt). Its two path functions are in a new compiler/cli/src/paths.rt, with the
+  header of their file upstream, whose other functions we don't have.
+- Taken on 2026-12-31: d3fe7bb45, 9ec77324, 3f9bb628, 5e4eded2, 45a4cf70 and 2343833f by AlxcBTW: a step gives no
+  answer if a file that it read has changed; a library's theorem needs --then-typing, which our scripts for ARM64, CI
+  and rattle-prove pass; the list of axioms of an x86-64 Linux executable names its bytes (compiler/cli,
+  compiler/driver/files). Their cargo-rattle and Windows tests have no counterpart here.
+- Taken on 2026-12-31: 8d61270c9 by AlxcBTW: an import that gives a name that starts with `__test_` is refused, so a
+  dependency can't pose as a test (compiler/resolve).
+- Taken on 2026-12-31: 55ee8cad9 by AlxcBTW: a constant whose type or value depends on a generic function's closure
+  or future is refused (compiler/typeck).
+- Taken on 2026-12-31: 57f6512cb and 18c0b416c by AlxcBTW, with the changes to transmutes.rt of their acd33149: a
+  `transmute` of function pointers that changes how a struct is passed is refused (compiler/elaborate).
+- Taken on 2026-12-31: dd2f64432 by AlxcBTW: a part of a pinned variable can't be assigned (compiler/borrowck).
+- Taken on 2026-12-31: 5afa61bfd by Kent Jasper Cabunoc Sisi (their copy of anthropics/rattle pull request 261) and cba141754 by
+  AlxcBTW: a raw tab or line break in a char or byte literal is refused (compiler/syntax).
+- Taken on 2026-12-31: c7de1a6a5 by AlxcBTW: `super` after a module that the path isn't in is refused (compiler/resolve).
+- Taken on 2026-12-31: 5f0d31111 by AlxcBTW: a derive whose name is imported for another trait that can be derived is refused
+  (compiler/resolve).
+- Taken on 2026-12-31: fee580efd by AlxcBTW: a function's name in a constant takes no space, as in rustc
+  (compiler/typeck).
+- Taken on 2026-12-31: a25f5dee7 by AlxcBTW: `<&str>::name` finds a trait's function for the reference itself
+  (compiler/resolve).
+- Taken on 2026-12-31: b0dfbf9ae by AlxcBTW: `dbg!`'s variable is no pattern of the caller's item, and `core`'s silent `panic!`
+  and assertions borrow a name that only the format string has (compiler/syntax/expand, library/third_party/rust/std).
+- Taken on 2026-12-31: 546027970 by AlxcBTW: the assertions and `ready!` bind the names that Rust's macros bind
+  (library/third_party/rust/core and std).
+- Taken on 2026-12-31: da239e288 by Justin Leitgeb: the build ids of an ELF file are made with a hash that no number resets
+  (compiler/backend/link).
+- Taken on 2026-12-31: 5696c3905 by Justin Leitgeb: each part of the build id begins with how many words it has
+  (compiler/backend/link).
+- Taken on 2026-12-31: 7cfac4425 by Akhtar shah (their copy of anthropics/rattle pull request 174) and 5fda5c0e2 by AlxcBTW: the
+  proved kernel's grammar counts are refused where they passed `u32`, instead of wrapping (antt/kernels/proved/src).
+- Taken on 2026-12-31: 59c613e3b by Bhanu Prakash Bathini, 04b0eccef and 3f9204ed9 by adityajai119, bf30712c4 by AlxcBTW (after
+  b11b1d1adb by J. Logos of Open Rattle), 5412b555c by ABOY-lm (after Open Rattle's d20943f5) and 138671092 by PrivacyOnion:
+  interface and record readers refuse duplicates and numbers that don't fit (antt-formats, antt-elab).
+- Taken on 2026-12-31: 0ea7665e9 by minchopa, 2d3760782 by AlxcBTW (after e12d9b5c6b by Artem Melnyk of Open Rattle), 8b281eb4b
+  by Bhanu Prakash Bathini and e6c258ab1 by noler-projects: a bool other than 0 or 1 and a bad char are refused, and the reads
+  are written in one order (antt-tree, antt-values, antt-bytes).
+- Taken on 2026-12-31: 5ef34b012 by Veera Ravindra Divi, ported by hand: the process memory limit is enforced on macOS
+  (antt-meter, antt-process-sys, antt-cli).
+
 ethaenall/a64-crosscheck (https://github.com/ethaenall/a64-crosscheck), commit eb83877
 Apache-2.0. Copyright 2026 Ethan (@ethaenall) and contributors, as its NOTICE says, which also says: its suite
 adapts the whole-function test by Ethan in rattle-foundation/rattle pull request 293; the call templates, native

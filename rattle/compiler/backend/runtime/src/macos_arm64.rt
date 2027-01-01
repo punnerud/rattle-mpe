@@ -55,6 +55,7 @@ mod pushed;
 mod routines;
 mod spawn;
 mod start;
+mod starting;
 pub mod stubs;
 mod syscalls;
 mod words;
@@ -63,7 +64,8 @@ use crate::{Calls, Fills, RuntimeConfig};
 use assembler::{Assembler, Instruction, Register, RelativeOp};
 use base::{ItemId, Name};
 use object::{
-    Code, Contents, Data, Declaration, Definition, Field, Marker, Object, Relocation, Runtime, Symbol, foreign_id,
+    Code, Contents, Data, Declaration, Definition, Field, Marker, Object, Pointer, Relocation, Runtime, Symbol,
+    foreign_id,
 };
 use words::{Target, Words};
 
@@ -332,6 +334,30 @@ pub fn library_panic(main: Symbol) -> Code
     code_of(&panicking::panic(), main)
 }
 
+/// Starting a library's runtime (`starting.rt`).
+pub fn library_start(main: Symbol) -> Code
+    ensures { result ≡ code_in parts.library_start main }
+    ensures are_words { AreWords result.bytes }
+{
+    code_of(&starting::start(), main)
+}
+
+/// Starting a library's runtime (`starting.rt`).
+pub fn library_finish(main: Symbol) -> Code
+    ensures { result ≡ code_in parts.library_finish main }
+    ensures are_words { AreWords result.bytes }
+{
+    code_of(&starting::finish(), main)
+}
+
+/// Starting a library's runtime (`starting.rt`).
+pub fn library_park(main: Symbol) -> Code
+    ensures { result ≡ code_in parts.library_park main }
+    ensures are_words { AreWords result.bytes }
+{
+    code_of(&starting::park(), main)
+}
+
 /// What the words write, without the path between the first two (`messages.c` compares all of it).
 const PREFIX: &str = "rattle: ";
 const NOT_STARTED_TEXT: &str =
@@ -339,27 +365,52 @@ const NOT_STARTED_TEXT: &str =
 const FAILED_TEXT: &str =
     " was called, but its runtime failed to start: rattle_library_init() returned an error\n";
 const UNNAMED: &str = "a Rattle library\0";
+const RUNTIME_OF: &str = "rattle: the runtime of ";
+const FAILED_TO_START: &str = " failed to start: ";
 
-/// The object that `link --panic-object` writes: the two routines and the texts. It has no `_main`; a library links it
-/// with its other objects. The library's state is `start.c`'s, so `ld` turns the load of its address into an `add`.
+/// The object that `link --panic-object` writes: a library's own routines, their texts and the three words that they
+/// share. It has no `_main`; a library links it with its other objects.
 pub fn library_object() -> Object {
     // These words don't name `main`.
     let main = Symbol::Runtime(Runtime::Start);
     let explain = Declaration::foreign("rattle_library_explain");
     let panic = Declaration::foreign("rattle_library_panic");
+    let start = Declaration::foreign("rattle_library_start_this");
+    let finish = Declaration::foreign("rattle_library_finish");
+    let park = Declaration::foreign("rattle_build_park");
     let definitions = vec![
         Definition::new(explain, Contents::Code(library_explain(main))),
         Definition::new(panic, Contents::Code(library_panic(main))),
+        Definition::new(start, Contents::Code(library_start(main))),
+        Definition::new(finish, Contents::Code(library_finish(main))),
+        Definition::new(park, Contents::Code(library_park(main))),
         text("_library_prefix", PREFIX),
         text("_library_not_started", NOT_STARTED_TEXT),
         text("_library_failed", FAILED_TEXT),
         text("_library_unnamed", UNNAMED),
+        text("_library_runtime_of", RUNTIME_OF),
+        text("_library_failed_to_start", FAILED_TO_START),
+        text("_library_newline", "\n"),
+        word("_library_once", 0),
+        word("_library_state", 2),
+        word("_library_error", 0),
+        anchor(),
     ];
     let imports = vec![
-        Declaration::foreign("rattle_library_state"),
+        Declaration::foreign("rattle_library_record"),
+        Declaration::foreign("rattle_build_start"),
         Declaration::foreign("dladdr"),
         Declaration::foreign("strnlen"),
         Declaration::foreign("writev"),
+        Declaration::foreign("strerror"),
+        Declaration::foreign("memcpy"),
+        Declaration::foreign("pthread_create"),
+        Declaration::foreign("pthread_detach"),
+        Declaration::foreign("_NSGetArgc"),
+        Declaration::foreign("_NSGetArgv"),
+        Declaration::foreign("_NSGetEnviron"),
+        Declaration::foreign("__ulock_wait2"),
+        Declaration::foreign("__ulock_wake"),
     ];
     Object::new(definitions, imports)
 }
@@ -369,6 +420,23 @@ fn text(name: &str, value: &str) -> Definition {
     let symbol = Symbol::Static(foreign_id("main").child(name));
     let declaration = Declaration::new(symbol, Name::new(name), Vec::new());
     Definition::new(declaration, Contents::Constant(Data::new(value.as_bytes().to_vec(), Vec::new(), 1)))
+}
+
+/// A variable of eight bytes that only these words name.
+fn word(name: &str, value: u64) -> Definition {
+    let symbol = Symbol::Static(foreign_id("main").child(name));
+    let declaration = Declaration::new(symbol, Name::new(name), Vec::new());
+    Definition::new(declaration, Contents::Variable(Data::new(value.to_le_bytes().to_vec(), Vec::new(), 8)))
+}
+
+/// A pointer to `start.c`'s record, which no code reads. It makes `ld` take `start.o` out of an archive wherever it
+/// takes these words. By that record the other libraries of the process find this one, and a program may get its
+/// `rattle_library_init` from a dylib, so that nothing else would ask for the archive's.
+fn anchor() -> Definition {
+    let symbol = Symbol::Static(foreign_id("main").child("_library_anchor"));
+    let declaration = Declaration::new(symbol, Name::new("_library_anchor"), Vec::new());
+    let record = Pointer::new(0, Symbol::Function(foreign_id("rattle_library_record")), 0);
+    Definition::new(declaration, Contents::Variable(Data::new(0u64.to_le_bytes().to_vec(), vec![record], 8)))
 }
 
 /// `ret`, for a C function that does nothing.

@@ -1531,7 +1531,7 @@ for crate, folder, names in jobs:
         d = next(iter(failed))
         say(crate=folder, result="refused", said="contracts of " + d + ": " + failed[d][:3000], step="contracts")
         continue
-    words = [*proof.words(crate), "--contracts", proof.out + "/" + crate + ".contracts", *proof.antt(crate, "proofs", ""), "--untracked", "--trial"]
+    words = [*proof.words(crate), "--contracts", proof.out + "/" + crate + ".contracts", *proof.antt(crate, "proofs", ""), "--untracked", "--trial", "--then-typing"]
     ran = []
     for exact, wide in names or [("", "")]:
         for name in dict.fromkeys([n.replace("::", "-") for n in (exact, wide) if n] + [""]):

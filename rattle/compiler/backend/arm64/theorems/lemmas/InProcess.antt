@@ -24,7 +24,7 @@ from Rattle.arm64_order.specs.Lemmas.Calls use
 from Rattle.arm64_order.specs.Lemmas.ByShape use
     NamedCall, long_at, arguments_of_call, name_of, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen,
     c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, fills_of, sends_of,
-    c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_getsockopt, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, c_openat, c_chdir, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, int_at, part_of, part_stored, parts_of, may_leave_out
+    c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_readlinkat, c_fcopyfile, c_getattrlistbulk, c_kevent, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_getsockopt, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, c_openat, c_chdir, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, int_at, part_of, part_stored, parts_of, may_leave_out
 from Rattle.arm64_order.specs.Lemmas.OnArm64 use after, arm64, does, in_kind, is_casal, is_fenced_at, is_known, isn't_exchange
 from Rattle.arm64_order.specs.Lemmas.Kept use NextTouches, next_writes
 from Rattle.arm64_order.specs.Lemmas.Paired use KeepsBarriers, Loose, NoRaces, Races
@@ -765,103 +765,105 @@ WithLow false _ A = A
 WithLow true B A = A × B
 
 -- The call whose words read a path. Every fact of such a call below is from this one: a second such call needs its own.
-pub scan_cases : (P : NamedCall → Type 0) → P c_openat → P c_mkdirat → P c_unlinkat → P c_fchmodat → P c_fchownat → P c_chdir → P c_fstatat → (c : NamedCall) → scans_path c ≡ true → P c
-scan_cases _ it _ _ _ _ _ _ c_openat _ = it
-scan_cases _ _ it _ _ _ _ _ c_mkdirat _ = it
-scan_cases _ _ _ it _ _ _ _ c_unlinkat _ = it
-scan_cases _ _ _ _ it _ _ _ c_fchmodat _ = it
-scan_cases _ _ _ _ _ it _ _ c_fchownat _ = it
-scan_cases _ _ _ _ _ _ it _ c_chdir _ = it
-scan_cases _ _ _ _ _ _ _ it c_fstatat _ = it
-scan_cases _ _ _ _ _ _ _ _ c_close never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_lseek never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_fsync never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_ftruncate never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_flock never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_dup2 never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_fchmod never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_fchown never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_fchdir never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_fcntl never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_socket never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_listen never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_shutdown never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_kqueue never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_getpid never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_getuid never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_getentropy never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_clock_gettime never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_pread never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_pwrite never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_sendto never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_nanosleep never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_setsockopt never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_futimens never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_sigprocmask never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_ioctl never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_bind never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_connect never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_fstat never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_pipe never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_socketpair never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_proc_pidpath never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_fcopyfile never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_getattrlistbulk never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_kevent never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_getsockname never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_getpeername never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_accept never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_getsockopt never = absurd (false≢true never)
-scan_cases _ _ _ _ _ _ _ _ c_poll never = absurd (false≢true never)
+pub scan_cases : (P : NamedCall → Type 0) → P c_openat → P c_mkdirat → P c_unlinkat → P c_fchmodat → P c_fchownat → P c_chdir → P c_fstatat → P c_readlinkat → (c : NamedCall) → scans_path c ≡ true → P c
+scan_cases _ it _ _ _ _ _ _ _ c_openat _ = it
+scan_cases _ _ it _ _ _ _ _ _ c_mkdirat _ = it
+scan_cases _ _ _ it _ _ _ _ _ c_unlinkat _ = it
+scan_cases _ _ _ _ it _ _ _ _ c_fchmodat _ = it
+scan_cases _ _ _ _ _ it _ _ _ c_fchownat _ = it
+scan_cases _ _ _ _ _ _ it _ _ c_chdir _ = it
+scan_cases _ _ _ _ _ _ _ it _ c_fstatat _ = it
+scan_cases _ _ _ _ _ _ _ _ it c_readlinkat _ = it
+scan_cases _ _ _ _ _ _ _ _ _ c_close never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_lseek never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_fsync never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_ftruncate never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_flock never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_dup2 never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_fchmod never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_fchown never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_fchdir never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_fcntl never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_socket never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_listen never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_shutdown never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_kqueue never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_getpid never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_getuid never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_getentropy never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_clock_gettime never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_pread never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_pwrite never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_sendto never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_nanosleep never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_setsockopt never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_futimens never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_sigprocmask never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_ioctl never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_bind never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_connect never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_fstat never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_pipe never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_socketpair never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_proc_pidpath never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_fcopyfile never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_getattrlistbulk never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_kevent never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_getsockname never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_getpeername never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_accept never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_getsockopt never = absurd (false≢true never)
+scan_cases _ _ _ _ _ _ _ _ _ c_poll never = absurd (false≢true never)
 
-pub early_cases : (P : NamedCall → Type 0) → P c_fstatat → (c : NamedCall) → asks_early c ≡ true → P c
-early_cases _ it c_fstatat _ = it
-early_cases _ _ c_openat never = absurd (false≢true never)
-early_cases _ _ c_mkdirat never = absurd (false≢true never)
-early_cases _ _ c_unlinkat never = absurd (false≢true never)
-early_cases _ _ c_fchmodat never = absurd (false≢true never)
-early_cases _ _ c_fchownat never = absurd (false≢true never)
-early_cases _ _ c_chdir never = absurd (false≢true never)
-early_cases _ _ c_close never = absurd (false≢true never)
-early_cases _ _ c_lseek never = absurd (false≢true never)
-early_cases _ _ c_fsync never = absurd (false≢true never)
-early_cases _ _ c_ftruncate never = absurd (false≢true never)
-early_cases _ _ c_flock never = absurd (false≢true never)
-early_cases _ _ c_dup2 never = absurd (false≢true never)
-early_cases _ _ c_fchmod never = absurd (false≢true never)
-early_cases _ _ c_fchown never = absurd (false≢true never)
-early_cases _ _ c_fchdir never = absurd (false≢true never)
-early_cases _ _ c_fcntl never = absurd (false≢true never)
-early_cases _ _ c_socket never = absurd (false≢true never)
-early_cases _ _ c_listen never = absurd (false≢true never)
-early_cases _ _ c_shutdown never = absurd (false≢true never)
-early_cases _ _ c_kqueue never = absurd (false≢true never)
-early_cases _ _ c_getpid never = absurd (false≢true never)
-early_cases _ _ c_getuid never = absurd (false≢true never)
-early_cases _ _ c_getentropy never = absurd (false≢true never)
-early_cases _ _ c_clock_gettime never = absurd (false≢true never)
-early_cases _ _ c_pread never = absurd (false≢true never)
-early_cases _ _ c_pwrite never = absurd (false≢true never)
-early_cases _ _ c_sendto never = absurd (false≢true never)
-early_cases _ _ c_nanosleep never = absurd (false≢true never)
-early_cases _ _ c_setsockopt never = absurd (false≢true never)
-early_cases _ _ c_futimens never = absurd (false≢true never)
-early_cases _ _ c_sigprocmask never = absurd (false≢true never)
-early_cases _ _ c_ioctl never = absurd (false≢true never)
-early_cases _ _ c_bind never = absurd (false≢true never)
-early_cases _ _ c_connect never = absurd (false≢true never)
-early_cases _ _ c_fstat never = absurd (false≢true never)
-early_cases _ _ c_pipe never = absurd (false≢true never)
-early_cases _ _ c_socketpair never = absurd (false≢true never)
-early_cases _ _ c_proc_pidpath never = absurd (false≢true never)
-early_cases _ _ c_fcopyfile never = absurd (false≢true never)
-early_cases _ _ c_getattrlistbulk never = absurd (false≢true never)
-early_cases _ _ c_kevent never = absurd (false≢true never)
-early_cases _ _ c_getsockname never = absurd (false≢true never)
-early_cases _ _ c_getpeername never = absurd (false≢true never)
-early_cases _ _ c_accept never = absurd (false≢true never)
-early_cases _ _ c_getsockopt never = absurd (false≢true never)
-early_cases _ _ c_poll never = absurd (false≢true never)
+pub early_cases : (P : NamedCall → Type 0) → P c_fstatat → P c_readlinkat → (c : NamedCall) → asks_early c ≡ true → P c
+early_cases _ it _ c_fstatat _ = it
+early_cases _ _ it c_readlinkat _ = it
+early_cases _ _ _ c_openat never = absurd (false≢true never)
+early_cases _ _ _ c_mkdirat never = absurd (false≢true never)
+early_cases _ _ _ c_unlinkat never = absurd (false≢true never)
+early_cases _ _ _ c_fchmodat never = absurd (false≢true never)
+early_cases _ _ _ c_fchownat never = absurd (false≢true never)
+early_cases _ _ _ c_chdir never = absurd (false≢true never)
+early_cases _ _ _ c_close never = absurd (false≢true never)
+early_cases _ _ _ c_lseek never = absurd (false≢true never)
+early_cases _ _ _ c_fsync never = absurd (false≢true never)
+early_cases _ _ _ c_ftruncate never = absurd (false≢true never)
+early_cases _ _ _ c_flock never = absurd (false≢true never)
+early_cases _ _ _ c_dup2 never = absurd (false≢true never)
+early_cases _ _ _ c_fchmod never = absurd (false≢true never)
+early_cases _ _ _ c_fchown never = absurd (false≢true never)
+early_cases _ _ _ c_fchdir never = absurd (false≢true never)
+early_cases _ _ _ c_fcntl never = absurd (false≢true never)
+early_cases _ _ _ c_socket never = absurd (false≢true never)
+early_cases _ _ _ c_listen never = absurd (false≢true never)
+early_cases _ _ _ c_shutdown never = absurd (false≢true never)
+early_cases _ _ _ c_kqueue never = absurd (false≢true never)
+early_cases _ _ _ c_getpid never = absurd (false≢true never)
+early_cases _ _ _ c_getuid never = absurd (false≢true never)
+early_cases _ _ _ c_getentropy never = absurd (false≢true never)
+early_cases _ _ _ c_clock_gettime never = absurd (false≢true never)
+early_cases _ _ _ c_pread never = absurd (false≢true never)
+early_cases _ _ _ c_pwrite never = absurd (false≢true never)
+early_cases _ _ _ c_sendto never = absurd (false≢true never)
+early_cases _ _ _ c_nanosleep never = absurd (false≢true never)
+early_cases _ _ _ c_setsockopt never = absurd (false≢true never)
+early_cases _ _ _ c_futimens never = absurd (false≢true never)
+early_cases _ _ _ c_sigprocmask never = absurd (false≢true never)
+early_cases _ _ _ c_ioctl never = absurd (false≢true never)
+early_cases _ _ _ c_bind never = absurd (false≢true never)
+early_cases _ _ _ c_connect never = absurd (false≢true never)
+early_cases _ _ _ c_fstat never = absurd (false≢true never)
+early_cases _ _ _ c_pipe never = absurd (false≢true never)
+early_cases _ _ _ c_socketpair never = absurd (false≢true never)
+early_cases _ _ _ c_proc_pidpath never = absurd (false≢true never)
+early_cases _ _ _ c_fcopyfile never = absurd (false≢true never)
+early_cases _ _ _ c_getattrlistbulk never = absurd (false≢true never)
+early_cases _ _ _ c_kevent never = absurd (false≢true never)
+early_cases _ _ _ c_getsockname never = absurd (false≢true never)
+early_cases _ _ _ c_getpeername never = absurd (false≢true never)
+early_cases _ _ _ c_accept never = absurd (false≢true never)
+early_cases _ _ _ c_getsockopt never = absurd (false≢true never)
+early_cases _ _ _ c_poll never = absurd (false≢true never)
 
 -- Whether the call's events come at its own word: a call with a path, but the one with a word more.
 abbrev pub asks_last : NamedCall → Bool
@@ -869,7 +871,7 @@ asks_last c = scans_path c && not (asks_early c)
 
 pub scan_parts : (c : NamedCall) → scans_path c ≡ true → parts_of c ≡ cond (asks_early c) (suc (suc path_limit)) (suc path_limit)
 scan_parts c scans = scan_cases (λ (c : NamedCall). parts_of c ≡ cond (asks_early c) (suc (suc path_limit)) (suc path_limit))
-    refl refl refl refl refl refl refl c scans
+    refl refl refl refl refl refl refl refl c scans
 
 -- A word that doesn't count the path is one of a call with none, or the word that loads it whole.
 pub unscanned_part : (c : NamedCall) (k : ℕ) → scans_at c k ≡ false → k < parts_of c
@@ -1485,7 +1487,7 @@ pub whole_heard : (c : NamedCall) (kept : ¬ (¬ (suc path_limit < parts_of c)))
     → is_unheard (by_part c (suc path_limit) kept) ≡ false
 whole_heard c kept early = early_cases
     (λ (c : NamedCall). (kept : ¬ (¬ (suc path_limit < parts_of c))) → is_unheard (by_part c (suc path_limit) kept) ≡ false)
-    (λ _. refl) c early kept
+    (λ _. refl) (λ _. refl) c early kept
 
 pub after_unscanned : (c : NamedCall) (k : ℕ) (d : Dec (suc k < parts_of c)) → scans_at c k ≡ false
     → Unscanned (after_part_of c k d)
@@ -1605,6 +1607,7 @@ call_answered c_connect = refl
 call_answered c_openat = refl
 call_answered c_chdir = refl
 call_answered c_fstatat = refl
+call_answered c_readlinkat = refl
 call_answered c_mkdirat = refl
 call_answered c_unlinkat = refl
 call_answered c_fchmodat = refl
@@ -1654,6 +1657,7 @@ call_returns_not c_connect = refl
 call_returns_not c_openat = refl
 call_returns_not c_chdir = refl
 call_returns_not c_fstatat = refl
+call_returns_not c_readlinkat = refl
 call_returns_not c_mkdirat = refl
 call_returns_not c_unlinkat = refl
 call_returns_not c_fchmodat = refl
@@ -1703,6 +1707,7 @@ answered_move c_connect = refl
 answered_move c_openat = refl
 answered_move c_chdir = refl
 answered_move c_fstatat = refl
+answered_move c_readlinkat = refl
 answered_move c_mkdirat = refl
 answered_move c_unlinkat = refl
 answered_move c_fchmodat = refl
@@ -2394,13 +2399,13 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   scan_part c scans k under s =
       let other : eqb k 4096 ≡ false = grind only (under, path_limit) in
       scan_cases (λ (c : NamedCall). part_of c (suc k) s ≡ path_byte (path_register c) k s) refl refl refl refl refl refl
-        (ap (λ (whole : Bool). path_or_whole whole k s) other) c scans
+        (ap (λ (whole : Bool). path_or_whole whole k s) other) (ap (λ (whole : Bool). path_or_whole whole k s) other) c scans
 
   scan_begins : (c : NamedCall) → scans_path c ≡ true → (s : Registers) → part_of c 0 s ≡ none
-  scan_begins c scans s = scan_cases (λ (c : NamedCall). part_of c 0 s ≡ none) refl refl refl refl refl refl refl c scans
+  scan_begins c scans s = scan_cases (λ (c : NamedCall). part_of c 0 s ≡ none) refl refl refl refl refl refl refl refl c scans
 
   scan_stores : (c : NamedCall) → scans_path c ≡ true → (k : ℕ) (s : Registers) → part_stored c k s ≡ none
-  scan_stores c scans k s = scan_cases (λ (c : NamedCall). part_stored c k s ≡ none) refl refl refl refl refl refl refl c scans
+  scan_stores c scans k s = scan_cases (λ (c : NamedCall). part_stored c k s ≡ none) refl refl refl refl refl refl refl refl c scans
 
   scan_quiet : (c : NamedCall) (k : ℕ) → k < parts_of c → scans_path c ≡ true → (s : Registers) → quiet_word (to_part c k) s ≡ true
   scan_quiet c k early scans s =
@@ -2413,13 +2418,13 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
       → (called_of c (with_path c memory s)).filled ≡ (called_of c s).filled
   scan_filled c scans memory s =
       scan_cases (λ (c : NamedCall). (called_of c (with_path c memory s)).filled ≡ (called_of c s).filled)
-        refl refl refl refl refl refl refl c scans
+        refl refl refl refl refl refl refl refl c scans
 
   -- The words that read the path leave what the call asks: they write X116 and X117, of which it reads neither.
   scan_asks : (c : NamedCall) → scans_path c ≡ true → (s : Registers) (ended pc : ℕ)
       → called_of c (record s { x = λ n. cond (eqb n 117) ended (s.x n); pc = pc }) ≡ called_of c s
   scan_asks c scans s ended pc =
-      scan_cases (λ (c : NamedCall). called_of c (record s { x = λ n. cond (eqb n 117) ended (s.x n); pc = pc }) ≡ called_of c s) refl refl refl refl refl refl refl c scans
+      scan_cases (λ (c : NamedCall). called_of c (record s { x = λ n. cond (eqb n 117) ended (s.x n); pc = pc }) ≡ called_of c s) refl refl refl refl refl refl refl refl c scans
 
   with_none : (c : NamedCall) → scans_path c ≡ false → (memory : ℕ → ℕ) (s : Registers) → with_path c memory s ≡ s
   with_none c unscans memory s =
@@ -2623,8 +2628,8 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
       → (scan_registers s.x count ended s).x (path_register c) ≡ s.x (path_register c)
   path_kept c scans s count ended =
       scan_other s count ended (path_register c)
-        (scan_cases (λ (c : NamedCall). eqb (path_register c) 116 ≡ false) refl refl refl refl refl refl refl c scans)
-        (scan_cases (λ (c : NamedCall). eqb (path_register c) 117 ≡ false) refl refl refl refl refl refl refl c scans)
+        (scan_cases (λ (c : NamedCall). eqb (path_register c) 116 ≡ false) refl refl refl refl refl refl refl refl c scans)
+        (scan_cases (λ (c : NamedCall). eqb (path_register c) 117 ≡ false) refl refl refl refl refl refl refl refl c scans)
 
   -- So the call asks the same before and after.
   asks_same : (c : NamedCall) → scans_path c ≡ true → (entry : ℕ → ℕ) (s : Registers) (count ended : ℕ)
@@ -2806,7 +2811,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
       ([], scan_cases
           (λ (c : NamedCall). (held_asks c entry s).sent
             ≡ range (s.x (path_register c) % 2 ^ 64) (path_length (path_from c entry s) % 2 ^ 64) ∷ [])
-          refl refl refl refl refl refl refl c scans)
+          refl refl refl refl refl refl refl refl c scans)
 
   -- And it is a load.
   held_loading : (c : NamedCall) → scans_path c ≡ true → (k : ℕ) (entry : ℕ → ℕ) (s : Registers) → k < parts_of c
@@ -3490,6 +3495,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   parts_sent c_openat never _ _ _ _ _ = absurd (false≢true (sym never))
   parts_sent c_chdir never _ _ _ _ _ = absurd (false≢true (sym never))
   parts_sent c_fstatat never _ _ _ _ _ = absurd (false≢true (sym never))
+  parts_sent c_readlinkat never _ _ _ _ _ = absurd (false≢true (sym never))
   parts_sent c_mkdirat never _ _ _ _ _ = absurd (false≢true (sym never))
   parts_sent c_unlinkat never _ _ _ _ _ = absurd (false≢true (sym never))
   parts_sent c_fchmodat never _ _ _ _ _ = absurd (false≢true (sym never))
@@ -3506,6 +3512,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
           subst (λ (j : ℕ). in_range (call_buffer (part_of c j s)) a ≡ true) last here in
         early_cases
           (λ (c : NamedCall). in_range (call_buffer (part_of c (suc path_limit) s)) a ≡ true → in_ranges (called_of c s).sent a ≡ true)
+          (λ it. let as_said : in_range (range (s.x 1 % 2 ^ 64) (s.x 116 % 2 ^ 64)) a ≡ true = it in grind_qf only (as_said))
           (λ it. let as_said : in_range (range (s.x 1 % 2 ^ 64) (s.x 116 % 2 ^ 64)) a ≡ true = it in grind_qf only (as_said))
           c early loaded
   ]
@@ -3599,6 +3606,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   called_same c_openat _ = refl
   called_same c_chdir _ = refl
   called_same c_fstatat _ = refl
+  called_same c_readlinkat _ = refl
   called_same c_mkdirat _ = refl
   called_same c_unlinkat _ = refl
   called_same c_fchmodat _ = refl
@@ -3648,6 +3656,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   result_same c_openat _ = refl
   result_same c_chdir _ = refl
   result_same c_fstatat _ = refl
+  result_same c_readlinkat _ = refl
   result_same c_mkdirat _ = refl
   result_same c_unlinkat _ = refl
   result_same c_fchmodat _ = refl
@@ -3697,6 +3706,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   back_same c_openat _ = refl
   back_same c_chdir _ = refl
   back_same c_fstatat _ = refl
+  back_same c_readlinkat _ = refl
   back_same c_mkdirat _ = refl
   back_same c_unlinkat _ = refl
   back_same c_fchmodat _ = refl
@@ -3761,6 +3771,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   place_same c_openat _ = refl
   place_same c_chdir _ = refl
   place_same c_fstatat _ = refl
+  place_same c_readlinkat _ = refl
   place_same c_mkdirat _ = refl
   place_same c_unlinkat _ = refl
   place_same c_fchmodat _ = refl
@@ -3804,6 +3815,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   earlier_same c_openat _ = refl
   earlier_same c_chdir _ = refl
   earlier_same c_fstatat _ = refl
+  earlier_same c_readlinkat _ = refl
   earlier_same c_mkdirat _ = refl
   earlier_same c_unlinkat _ = refl
   earlier_same c_fchmodat _ = refl
@@ -3853,6 +3865,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   fills_same c_openat _ = refl
   fills_same c_chdir _ = refl
   fills_same c_fstatat _ = refl
+  fills_same c_readlinkat _ = refl
   fills_same c_mkdirat _ = refl
   fills_same c_unlinkat _ = refl
   fills_same c_fchmodat _ = refl
@@ -4070,6 +4083,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   only_address c_openat _ _ never = absurd (false≢true never)
   only_address c_chdir _ _ never = absurd (false≢true never)
   only_address c_fstatat _ _ never = absurd (false≢true never)
+  only_address c_readlinkat _ _ never = absurd (false≢true never)
   only_address c_mkdirat _ _ never = absurd (false≢true never)
   only_address c_unlinkat _ _ never = absurd (false≢true never)
   only_address c_fchmodat _ _ never = absurd (false≢true never)
@@ -4144,6 +4158,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   stored_or c_openat _ _ = inr refl
   stored_or c_chdir _ _ = inr refl
   stored_or c_fstatat _ _ = inr refl
+  stored_or c_readlinkat _ _ = inr refl
   stored_or c_mkdirat _ _ = inr refl
   stored_or c_unlinkat _ _ = inr refl
   stored_or c_fchmodat _ _ = inr refl
@@ -4296,6 +4311,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   own_witness c_openat _ _ never = absurd (false≢true never)
   own_witness c_chdir _ _ never = absurd (false≢true never)
   own_witness c_fstatat _ _ never = absurd (false≢true never)
+  own_witness c_readlinkat _ _ never = absurd (false≢true never)
   own_witness c_mkdirat _ _ never = absurd (false≢true never)
   own_witness c_unlinkat _ _ never = absurd (false≢true never)
   own_witness c_fchmodat _ _ never = absurd (false≢true never)
@@ -4418,6 +4434,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   few_if_filled c_openat _ _ _ never = absurd (false≢true never)
   few_if_filled c_chdir _ _ _ never = absurd (false≢true never)
   few_if_filled c_fstatat never _ _ _ = absurd (false≢true (sym never))
+  few_if_filled c_readlinkat never _ _ _ = absurd (false≢true (sym never))
   few_if_filled c_mkdirat _ _ _ never = absurd (false≢true never)
   few_if_filled c_unlinkat _ _ _ never = absurd (false≢true never)
   few_if_filled c_fchmodat _ _ _ never = absurd (false≢true never)
@@ -4483,6 +4500,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   stored_two c_openat _ = inr refl
   stored_two c_chdir _ = inr refl
   stored_two c_fstatat _ = inr refl
+  stored_two c_readlinkat _ = inr refl
   stored_two c_mkdirat _ = inr refl
   stored_two c_unlinkat _ = inr refl
   stored_two c_fchmodat _ = inr refl
@@ -4798,6 +4816,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
   has_address c_openat _ never = absurd (false≢true never)
   has_address c_chdir _ never = absurd (false≢true never)
   has_address c_fstatat _ never = absurd (false≢true never)
+  has_address c_readlinkat _ never = absurd (false≢true never)
   has_address c_mkdirat _ never = absurd (false≢true never)
   has_address c_unlinkat _ never = absurd (false≢true never)
   has_address c_fchmodat _ never = absurd (false≢true never)
@@ -5245,7 +5264,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
     where
       uncounted : scans_at it.call (suc path_limit) ≡ false
       uncounted =
-        early_cases (λ (c : NamedCall). scans_at c (suc path_limit) ≡ false) refl it.call early
+        early_cases (λ (c : NamedCall). scans_at c (suc path_limit) ≡ false) refl refl it.call early
 
   -- The table has given the pages, or has refused. The process hears nothing of it yet.
   took : {memory memory_then : ℕ → ℕ} {owed : ThreadId → Owed} (now : The) → IsLanded host now → IsTabled host memory owed now
@@ -5665,7 +5684,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
           early_cases
             (λ (c : NamedCall). does (op_of (to_part c (suc path_limit))) s
               ≡ loads_does false (s.x (path_register c) % 2 ^ 64) (s.x 116 % 2 ^ 64))
-            refl c early in
+            refl refl c early in
         let fits : fits_step parts t n (does (op_of (to_part c (suc path_limit))) s) ≡ true =
           subst (λ w. fits_step parts t n (does (op_of w) s) ≡ true) word (knows_fits n knows) in
         let low : address < parts.limit =

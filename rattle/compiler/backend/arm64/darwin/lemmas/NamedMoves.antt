@@ -121,7 +121,7 @@ mod _ {quiet : Quiet} {interface : Interface}
               lent = none;
             }))
             ∙ ap some (only_if_found _ _ found).1)
-          λ _ _.
+          λ _ _ _.
             runs_serving {quiet = quiet} {interface = interface} build region known routine values
               start (has_whole_frame "read" values called) called.1.lands_back is_for_x86 darwin.finds_error
               has_room.quietly base aligned low
@@ -185,7 +185,7 @@ mod _ {quiet : Quiet} {interface : Interface}
               lent = none;
             }))
             ∙ ap some (only_if_found _ _ found).1)
-          λ _ _.
+          λ _ _ _.
             runs_serving {quiet = quiet} {interface = interface} build region known routine values
               start (has_whole_frame "write" values called) called.1.lands_back is_for_x86 darwin.finds_error
               has_room.quietly base aligned low

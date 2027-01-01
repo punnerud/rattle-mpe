@@ -110,7 +110,7 @@ expect no-place 133 'rattle start: cannot place the main stack' \
   env DYLD_INSERT_LIBRARIES="$work/libbelow.dylib" "$work/no-place"
 
 # A library whose runtime can't start: init gives the error, and names the library.
-clang -arch arm64 -O2 -Dpthread_create=fail_create -c "$mac/library/start.c" -o "$work/broken-start.o"
+clang -arch arm64 -O2 -c "$mac/library/start.c" -o "$work/broken-start.o"
 (cd "$work" && ar x "$(archive first)" panic.o)
 clang -arch arm64 -dynamiclib "$here/broken.c" "$work/broken-start.o" "$work/panic.o" \
   -install_name @rpath/libbroken.dylib -o "$work/libbroken.dylib"

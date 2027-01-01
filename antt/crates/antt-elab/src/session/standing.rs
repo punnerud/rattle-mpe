@@ -430,6 +430,19 @@ pub(super) struct Unread {
     file: std::cell::OnceCell<Option<CachedFile>>,
 }
 
+/// The modules that the public rows of a line's `unread` text denote (the rows are those that [`Unread::read`] reads): what the module passes on whole (C104). The six lines before them are the line's own.
+pub(super) fn passes_whole_of(stated: &str) -> Vec<String> {
+    let rows = stated.split('\n').skip(6);
+    let mut all: Vec<String> = rows
+        .filter(|line| line.starts_with('1') && line.as_bytes().get(1) == Some(&b'm'))
+        .filter_map(|line| line.get(2..)?.split_once('\t')?.1.split_once('\t'))
+        .map(|(name, _gives)| name.to_string())
+        .collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
 impl Unread {
     /// What the line of such a module states, a line of text for each thing.
     fn stated(
@@ -1354,6 +1367,8 @@ impl Front {
             modules.push(report);
             stood.push((s, k));
         }
+        // (the list of each report, with what its module passes on whole: those that stood come from their lines, and may pass on what the loop made)
+        graph.settle_lists(modules, 0, opts);
         let mut together: Vec<String> = (modules.iter())
             .filter(|m| graph.over_parts && m.origin.taken_from_its_file().is_some())
             .filter(|m| {
@@ -1832,6 +1847,17 @@ impl Front {
                 .and_then(|waits| {
                     Unread::stated(head, of_head, (m.list.get(), waits, m.has_tactics()))
                 });
+            // (A module that passes a module on whole by a public row, and has no `unread` text, has no line at all: the rows that name what it passes on are in that text alone, so a line without it would say "nothing" for "not stated" (C104). It is visited each time, and its cached file is still taken.)
+            if unread.is_none()
+                && head
+                    .passes()
+                    .iter()
+                    .any(|row| row.public && matches!(row.denotes, Denotes::Module(_)))
+            {
+                deep[k] = None;
+                dropped.extend(record.number(name).filter(|&r| record.has_a_line(r)));
+                continue;
+            }
             let says_the_same = |was: Option<[&str; crate::artifact::SAID]>| match (was, &said) {
                 (None, None) => true,
                 (Some(was), Some(said)) => was.iter().zip(said).all(|(was, said)| was == said),

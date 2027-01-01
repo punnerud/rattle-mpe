@@ -292,11 +292,13 @@ if [ $prove = 1 ]; then
   mkdir -p "$pdir/stage"
   specs=()
   while IFS=$'\t' read -r name root deps; do
+    # The root file and not its folder: in a folder the driver looks for main.rt or lib.rt only, and a root may have any name.
     folder=$(dirname "$root")
-    if [ "$(basename "$folder")" = src ]; then folder=$(dirname "$folder")
-    else mkdir -p "$pdir/stage/$name"; ln -sfn "$folder" "$pdir/stage/$name/src"
-         folder=$pdir/stage/$name; fi
-    specs+=("$name=$folder${deps:+,$deps}")
+    if [ "$(basename "$folder")" != src ]; then
+      mkdir -p "$pdir/stage/$name"; ln -sfn "$folder" "$pdir/stage/$name/src"
+      root=$pdir/stage/$name/src/$(basename "$root")
+    fi
+    specs+=("$name=$root${deps:+,$deps}")
   done < <(q 'print("\n".join("%s\t%s\t%s" % (r["name"], r["root"], ",".join(r["direct"])) for r in p["rattle"] if not r["library"]))')
   # The driver writes the executable in the work folder, under OUT's name, since an ad hoc signature names the file. OUT is removed first: a refused proof leaves none.
   proved=$pdir/$(basename "$out") proved_objects=$pdir/objects.tsv

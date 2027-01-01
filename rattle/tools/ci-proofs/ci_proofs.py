@@ -473,7 +473,7 @@ def for_x86(prove, kind="x86"):
             # needs_type_depth and sliced aren't passed on either, but without them a step only refuses more.
             for name in ("processor", "crate_features", "debug_assertions", "crate_edition", "crate_env"):
                 if attribute(rule, name): raise prove.Surprise(f"{crate} is proved with {name}, which this step doesn't pass on")
-            self.must(crate, "theorem", [*self.words(crate), "--contracts", f"{self.out}/{crate}.contracts",
+            self.must(crate, "theorem", ["--then-typing", *self.words(crate), "--contracts", f"{self.out}/{crate}.contracts",
                                          *self.antt(crate, "proofs", ""), "--untracked", self.source(crate)], crate + ".theorem")
             self.typing(crate)
     return Proof

@@ -771,7 +771,7 @@ def image(texts):
             if code: return code, said
     code, said = proof.contracts("macho_image")
     if code or not any(f.endswith(".rt") for f in of): return code, said
-    return proof.step("macho_image", "theorem", [*proof.words("macho_image"), "--contracts", f"{proof.out}/macho_image.contracts",
+    return proof.step("macho_image", "theorem", ["--then-typing", *proof.words("macho_image"), "--contracts", f"{proof.out}/macho_image.contracts",
         *proof.antt("macho_image", "proofs", ""), "--untracked", proof.source("macho_image")], "macho_image.theorem")
 
 def check(texts):

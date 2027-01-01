@@ -75,6 +75,7 @@ export RATTLE_PROVE_CACHE=/Volumes/<big disk>/rattle-prove
 release's `SHA256SUMS`, removes macOS's quarantine attribute, checks the signature and `rattle --help`, and
 installs `PREFIX/bin/rattle` and `PREFIX/share/rattle/rattle-lib-aarch64-macos/` (default prefix
 `~/.local`):
+`rattle --version` says which release it is and what it runs on; a build of your own says `development`.
 
 ```sh
 $RATTLE_SRC/tools/release/install.sh --tag <release tag> [--sha256 <sha256 from the release notes>]
@@ -190,15 +191,15 @@ into the program. If Homebrew's `cargo` does not start, `build.sh` finds rustup'
 
 ## 4. Proving a program
 
-`--prove` takes a `.crates` file, not a single `.rt` file, and the root file in its line has to be called `main.rt` or
-`lib.rt`. Since `println!` may do any IO, a `main` that prints has to say so. This is `main.rt`:
+`--prove` takes a `.crates` file, not a single `.rt` file. Since `println!` may do any IO, a `main` that prints has to
+say so. This is `hello.rt`:
 
 ```rust
 #[unconfined]
 fn main() -> u8 { println!("Hello from Rattle"); 0 }
 ```
 
-With the line `hello main.rt std` in `app.crates` beside it, this proves and runs it:
+With the line `hello hello.rt std` in `app.crates` beside it, this proves and runs it:
 
 ```sh
 rattle-mac app.crates --prove -o proved

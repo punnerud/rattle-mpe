@@ -1,9 +1,16 @@
 name: Independent Mac rebuild
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'for a release: its date, like 2026-12-31, for `rattle --version` (empty: a development build)'
+        default: ''
 
 permissions:
   contents: read
+
+env:
+  RELEASE: ${{ inputs.release }}
 
 jobs:
   rebuild:
@@ -38,7 +45,7 @@ jobs:
         run: |
           /opt/homebrew/bin/bash rattle/tools/release/build-native.sh \
             --work "$RUNNER_TEMP/native" --compiler "$RUNNER_TEMP/stage1b-bootstrap-arm64-macos" \
-            --cache "$RUNNER_TEMP/cache" --proved-quick --jobs 3
+            --cache "$RUNNER_TEMP/cache" --proved-quick --jobs 3 ${RELEASE:+--release "$RELEASE"}
           cd "$RUNNER_TEMP/native/dist"
           shasum -a 256 -c SHA256SUMS
           cp BUILDINFO "$RUNNER_TEMP/report"
@@ -108,10 +115,10 @@ jobs:
         run: |
           /opt/homebrew/bin/bash rattle/tools/release/build-native.sh \
             --work "$RUNNER_TEMP/native" --compiler "$RUNNER_TEMP/stage1b-bootstrap-arm64-macos" \
-            --cache "$RUNNER_TEMP/cache" --proved-quick --no-bundle --jobs 3
+            --cache "$RUNNER_TEMP/cache" --proved-quick --no-bundle --jobs 3 ${RELEASE:+--release "$RELEASE"}
           /usr/bin/time -l /opt/homebrew/bin/bash rattle/tools/release/build-fast.sh \
             --native "$RUNNER_TEMP/native" --cache "$RUNNER_TEMP/cache" --jobs 3
-          cp "$RUNNER_TEMP/native/dist/BUILDINFO" "$RUNNER_TEMP/report"
+          cat "$RUNNER_TEMP/native/dist/BUILDINFO" "$RUNNER_TEMP/native/dist/BUILDINFO-fast" > "$RUNNER_TEMP/report"
           { xcodebuild -version; ld -v 2>&1 | head -1; echo "sdk $(xcrun --show-sdk-version)"; } >> "$RUNNER_TEMP/report"
           (cd "$RUNNER_TEMP/native/dist" && shasum -a 256 rattle-aarch64-macos rattle-aarch64-macos-fast) >> "$RUNNER_TEMP/report"
       - uses: actions/upload-artifact@v4
@@ -124,6 +131,8 @@ jobs:
           name: built-fast-${{ matrix.worker }}
           path: |
             ${{ runner.temp }}/native/dist/rattle-aarch64-macos-fast
+            ${{ runner.temp }}/native/dist/rattle-aarch64-macos-fast.sha256
+            ${{ runner.temp }}/native/dist/BUILDINFO-fast
             ${{ runner.temp }}/native/dist/BUILDINFO
             ${{ runner.temp }}/native/dist/SHA256SUMS
           if-no-files-found: error

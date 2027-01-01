@@ -357,7 +357,12 @@ the message. From the first panic on, the stubs refuse every call: the state
 that the panic left is never used. No destructor runs, and locks, memory,
 files and threads stay as they were.
 
-- It is not proved, and `--prove` says nothing about it. It changes one
+- It is not proved, and `--prove` says nothing about it: `catch.c`, `catch.s`
+  and the generated stubs are our unproved code, and the lemmas of the panic
+  routine in `panic.o` don't describe this build. Without the option a panic
+  says its message on standard error and ends the process, with SIGILL. (The
+  [Python package](../python/README.md) passes the option unless
+  `catch_panics=False`.) It changes one
   instruction and five imports in the linked Rattle object and adds
   [catch.c](library/catch.c) and [catch.s](library/catch.s), which say why this
   should be safe. The archive in the output is the ordinary one, and without

@@ -8,7 +8,7 @@ from Prim.Native.String use String
 from Rattle.arm64_darwin.specs.Behaves use find_of_row, is_covered, may_ask_row, operands_of_row, row_of
 from Rattle.linux.specs.Lemmas.Operands use arguments_of, itself, rooms_of, span
 from Rattle.runtime_theory.specs.Lemmas.SystemCalls use
-    HoldsFirst, are_passed, is_a_reading, was_checked
+    HoldsFirst, are_passed, buffers_lend, is_a_reading, was_checked
 from RattleDenotation.Platform use Buffer, Footprint
 from RattleLanguage.Bytes use Bytes
 from RattleLanguage.Options use bind, only_if
@@ -36,6 +36,8 @@ pub is_matched : (row : Table.Row) (operands : List Value) (header listed : Byte
     → HoldsFirst operands 6 memory word
     → (may_ask_row row word ≡ true)
       × (AllShared memory footprint.sent × AllShared memory footprint.filled)
+      -- No source program has a buffer that may not be lent.
+      × (buffers_lend (operands_of_row row word (λ _. 0)) ≡ true)
       × ((bytes : ℕ → ℕ)
           → (meaning row).accepts (sent_from bytes (transfer_of row.name footprint)) ≡ true
           → find_of_row row word bytes ≡ some (transfer_of row.name footprint))
@@ -55,6 +57,7 @@ is_matched row operands _ _ footprint passed is_defined memory word holds =
           && test_for row (λ i. get_or (arguments k) i 0))
         ∙ passes,
       shared,
+      reading.lends memory word holds,
       found row.name)
 
 -- ## The name

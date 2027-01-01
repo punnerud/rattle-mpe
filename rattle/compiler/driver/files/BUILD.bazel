@@ -4,6 +4,9 @@
 load("//bazel:rules.bzl", "rattle_library")
 load("//tests:defs.bzl", "theorem_test")
 
+# `tests:record_test` reads it.
+exports_files(["src/disk.rt"])
+
 rattle_library(
     name = "files",
     proves_on_build = False,

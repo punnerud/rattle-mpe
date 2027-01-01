@@ -105,7 +105,7 @@ service_of_row row word = only_if (may_ask_row row word) (finds_transfer (find_o
 -- a `pread` or a `pwrite` of no bytes where the pointer isn't 1,
 -- and a `sendto` of no bytes where the pointer isn't 1 or with an address of no bytes where its pointer is neither null
 -- nor 1, a `bind` or a `connect` with an address of no bytes there, a `proc_pidpath` of no bytes where the pointer
--- isn't 1
+-- isn't 1, a `readlinkat` into no bytes there
 -- a `getattrlistbulk` with no room where the pointer is neither null nor 1,
 -- and a `kevent` that takes events and either has a list of no changes at a pointer that isn't null, or has room for
 -- no event:
@@ -130,6 +130,7 @@ is_covered row word =
     && not (same_name row.name "bind" && not (eqb (word 1) 0) && not (eqb (word 1) 1) && eqb (word 2 % 2 ^ 32) 0)
     && not (same_name row.name "connect" && not (eqb (word 1) 0) && not (eqb (word 1) 1) && eqb (word 2 % 2 ^ 32) 0)
     && not (same_name row.name "proc_pidpath" && not (eqb (word 1) 1) && eqb (word 2 % 2 ^ 32) 0)
+    && not (same_name row.name "readlinkat" && not (eqb (word 2) 1) && eqb (word 3) 0)
     && not (same_name row.name "getattrlistbulk" && not (eqb (word 2) 0) && not (eqb (word 2) 1) && eqb (word 3) 0)
     && not (same_name row.name "kevent" && not (eqb (word 1) 0) && eqb (word 2 % 2 ^ 32) 0)
     && not (same_name row.name "kevent" && eqb (word 4 % 2 ^ 32) 0)

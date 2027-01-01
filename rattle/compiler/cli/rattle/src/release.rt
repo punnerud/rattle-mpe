@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which release this is, for `rattle --version`. tools/release/stamp-version.sh writes the constant in the tree
+//! that a release is built from, from the release's date and commit and nothing else, so that two builds of it are
+//! the same bytes. Everywhere else it says that this is a development build.
+
+pub const RELEASE: &str = "development";

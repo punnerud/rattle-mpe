@@ -35,7 +35,7 @@ from native.Decide use dec_lt, ℕ_discrete
 from native.List use take
 from RattleIntegers.Integer use ℤ, pos, negsuc
 from Arm64.Execute use reads as reads_at
-from Rattle.arm64_order.specs.Lemmas.ByShape use path_limit, path_register, c_openat, c_chdir, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat,
+from Rattle.arm64_order.specs.Lemmas.ByShape use path_limit, path_register, c_openat, c_chdir, c_fstatat, c_readlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat,
     NamedCall, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_kevent, c_getattrlistbulk, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, part_stored, address_room, address_size, fills_of, sends_of, part_of, parts_of, long_at, int_at
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌∷◌, ◌++◌
@@ -342,6 +342,7 @@ sends_fills : (c : NamedCall) (s : Registers) (buffer : ℕ × ℕ) → sends_of
 sends_fills c_openat _ _ _ = refl
 sends_fills c_chdir _ _ _ = refl
 sends_fills c_fstatat _ _ is = absurd (none-ne-some _ is)
+sends_fills c_readlinkat _ _ is = absurd (none-ne-some _ is)
 sends_fills c_mkdirat _ _ _ = refl
 sends_fills c_unlinkat _ _ _ = refl
 sends_fills c_fchmodat _ _ _ = refl
@@ -410,6 +411,7 @@ first_stores_nothing c_close _ = refl
 first_stores_nothing c_openat _ = refl
 first_stores_nothing c_chdir _ = refl
 first_stores_nothing c_fstatat _ = refl
+first_stores_nothing c_readlinkat _ = refl
 first_stores_nothing c_mkdirat _ = refl
 first_stores_nothing c_unlinkat _ = refl
 first_stores_nothing c_fchmodat _ = refl
@@ -470,6 +472,7 @@ loaded_not_stored c_close _ _ _ _ = refl
 loaded_not_stored c_openat _ _ _ _ = refl
 loaded_not_stored c_chdir _ _ _ _ = refl
 loaded_not_stored c_fstatat _ _ _ _ = refl
+loaded_not_stored c_readlinkat _ _ _ _ = refl
 loaded_not_stored c_mkdirat _ _ _ _ = refl
 loaded_not_stored c_unlinkat _ _ _ _ = refl
 loaded_not_stored c_fchmodat _ _ _ _ = refl
@@ -606,6 +609,7 @@ only_parts : (c : NamedCall) → scans_path c ≡ false → {k : ℕ} → k < pa
 only_parts c_openat never _ = absurd (false≢true (sym never))
 only_parts c_chdir never _ = absurd (false≢true (sym never))
 only_parts c_fstatat never _ = absurd (false≢true (sym never))
+only_parts c_readlinkat never _ = absurd (false≢true (sym never))
 only_parts c_mkdirat never _ = absurd (false≢true (sym never))
 only_parts c_unlinkat never _ = absurd (false≢true (sym never))
 only_parts c_fchmodat never _ = absurd (false≢true (sym never))
@@ -656,6 +660,7 @@ whole_part c_close _ _ = refl
 whole_part c_openat _ _ = refl
 whole_part c_chdir _ _ = refl
 whole_part c_fstatat _ _ = refl
+whole_part c_readlinkat _ _ = refl
 whole_part c_mkdirat _ _ = refl
 whole_part c_unlinkat _ _ = refl
 whole_part c_fchmodat _ _ = refl
@@ -723,11 +728,11 @@ sent_is_loaded (by_call c) s a whole sent =
     let not_early : asks_early c ≡ false =
       by_test (asks_early c)
         (λ early. absurd (false≢true
-          (sym (early_cases (λ (c : NamedCall). is_whole (by_call c) ≡ false) refl c early) ∙ whole)))
+          (sym (early_cases (λ (c : NamedCall). is_whole (by_call c) ≡ false) refl refl c early) ∙ whole)))
         (λ isnt. isnt) in
     let none_part : part_of c 0 s ≡ none =
       by_test (scans_path c)
-        (λ scans. scan_cases (λ (c : NamedCall). part_of c 0 s ≡ none) refl refl refl refl refl refl refl c scans)
+        (λ scans. scan_cases (λ (c : NamedCall). part_of c 0 s ≡ none) refl refl refl refl refl refl refl refl c scans)
         (λ unscans.
           let no_parts : parts_of c ≡ 0 = grind only (whole, unscans) in
           whole_part c s no_parts) in
@@ -814,7 +819,7 @@ whole_kind _ by_report _ _ _ = refl
 whole_kind _ (by_call c) _ early _ =
     by_test (asks_early c)
       (λ first. absurd (false≢true
-        (sym early ∙ early_cases (λ (c : NamedCall). is_unheard (by_call c) ≡ true) refl c first)))
+        (sym early ∙ early_cases (λ (c : NamedCall). is_unheard (by_call c) ≡ true) refl refl c first)))
       (λ not_early.
         by_test (scans_path c)
           (λ scans.
@@ -858,19 +863,15 @@ part_first word kind shaped move early unscans =
     let early_ : ltb 0 part ≡ false = grind only (plain, is_late) in
     grind only (early_)
 
--- **A part word that says something is its call's first, of every call but `fstatat`**, which says its events at the word
--- that loads its path whole. So `run_call`, `said_of_two` and `said_of_loads`, which take a part word's buffer at the word's own
+-- **A part word that says something is its call's first, of every call but the two that say
+-- their events at the word that loads their path whole** (`fstatat` and `readlinkat`, `asks_early`). So `run_call`, `said_of_two` and `said_of_loads`, which take a part word's buffer at the word's own
 -- index, say of every other call what they would say of the first word's buffer.
 pub said_is_first : (word : ℕ) (kind : MoveKind) → is_part word ≡ true → move_of word ≡ some kind → is_unheard kind ≡ false
-    → ¬ (part_call word ≡ c_fstatat) → part_index word ≡ 0
+    → asks_early (part_call word) ≡ false → part_index word ≡ 0
 said_is_first word kind shaped move early other =
     by_test (scans_path (part_call word))
       (λ scans.
-        let not_early : asks_early (part_call word) ≡ false =
-          by_test (asks_early (part_call word))
-            (λ it. absurd (other (early_cases (λ (c : NamedCall). c ≡ c_fstatat) refl (part_call word) it)))
-            (λ isnt. isnt) in
-        absurd (false≢true (sym early ∙ silent not_early scans)))
+        absurd (false≢true (sym early ∙ silent other scans)))
       (λ unscans. part_first word kind shaped move early unscans)
   where
     -- A word of a call with a path, but of one with a word more, counts the path: it says nothing.
@@ -959,6 +960,7 @@ sends_moved c_close _ = refl
 sends_moved c_openat _ = refl
 sends_moved c_chdir _ = refl
 sends_moved c_fstatat _ = refl
+sends_moved c_readlinkat _ = refl
 sends_moved c_mkdirat _ = refl
 sends_moved c_unlinkat _ = refl
 sends_moved c_fchmodat _ = refl
@@ -1306,6 +1308,9 @@ said_of_loads word_at g r is_run high in_parts rest t i n shaped ran is_rest =
                     early_cases
                       (λ (c : NamedCall). in_ranges (called_of c s).sent a ≡ true
                           → in_ranges (call_filled (part_of c (suc path_limit) s)) a ≡ true)
+                      (λ it.
+                        let as_said : in_range (range (s.x 1 % 2 ^ 64) (s.x 116 % 2 ^ 64)) a || false ≡ true = it in
+                        grind_qf only (as_said))
                       (λ it.
                         let as_said : in_range (range (s.x 1 % 2 ^ 64) (s.x 116 % 2 ^ 64)) a || false ≡ true = it in
                         grind_qf only (as_said))

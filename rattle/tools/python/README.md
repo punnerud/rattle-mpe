@@ -167,9 +167,11 @@ waits for a lock at that moment. Other libraries go on working.
 - If you need the memory back, or the library again, use [isolated calls](#isolated-calls): a new worker has both.
 - A panic still ends the process, with SIGILL, on a thread that Rattle started, and in a call that came from
   a callback of another Rattle call.
-- Nothing about this is proved.
-- It adds about 0.08 µs to a call (Apple M3 Pro). `build(..., catch_panics=False)`, or `catch_panics = false`
-  in pyproject.toml, leaves it out. Then every panic ends the process.
+- **The default build has unproved C and assembly of ours** (`catch.c`, `catch.s` and generated stubs), which turns a
+  panic into the exception. Nothing about this is proved. `build(..., catch_panics=False)`, or `catch_panics = false`
+  in pyproject.toml, builds without it. Then a panic says its message on standard error and ends the process, with
+  SIGILL; no `RattlePanic` is raised.
+- It adds about 0.08 µs to a call (Apple M3 Pro).
 
 ### Isolated calls
 

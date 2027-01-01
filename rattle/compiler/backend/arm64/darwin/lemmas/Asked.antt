@@ -7,7 +7,8 @@
 from RattleDenotation.Platform use Footprint
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ
-from Rattle.arm64_darwin.specs.Behaves use find_of_row, may_ask_row
+from Rattle.arm64_darwin.specs.Behaves use find_of_row, may_ask_row, operands_of_row
+from Rattle.runtime_theory.specs.Lemmas.SystemCalls use buffers_lend
 from Rattle.arm64_darwin.specs.Chip use Quiet, darwin_chip
 from Rattle.arm64_darwin.specs.Lemmas.Carried use carried
 from Rattle.arm64_darwin.specs.Lemmas.Matching use is_matched, passes
@@ -51,6 +52,7 @@ mod _ {quiet : Quiet} {interface : Interface}
       → (find : (ℕ → ℕ) → Option Transfer)
       → ((bytes : ℕ → ℕ) (it : Transfer) → find_of_row row held bytes ≡ some it → find bytes ≡ some it)
       → (may_ask_row row held ≡ true
+          → buffers_lend (operands_of_row row held (λ _. 0)) ≡ true
           → (matched : (footprint : Footprint) × ((bytes : ℕ → ℕ)
               → (meaning row).accepts (sent_from bytes (transfer_of row.name footprint)) ≡ true
               → find_of_row row held bytes ≡ some (transfer_of row.name footprint)))
@@ -75,9 +77,9 @@ mod _ {quiet : Quiet} {interface : Interface}
       (λ _ never. cc only never,
         λ header _ _. (λ _ never. cc only never,
           λ listed footprint _ found.
-            let (may, shared, matched) =
+            let (may, shared, lent, matched) =
               is_matched row operands header listed footprint (passes row member) found
                 known.memory held holds in
             inr (refl, shared.0, shared.1, none, λ _ never. cc only never, [], λ _. 0,
               λ _ never. absurd (cc only never), find,
-              λ bytes _ _ _ accepted. finds bytes _ (matched bytes accepted), asks may (footprint, matched))))
+              λ bytes _ _ _ accepted. finds bytes _ (matched bytes accepted), asks may lent (footprint, matched))))

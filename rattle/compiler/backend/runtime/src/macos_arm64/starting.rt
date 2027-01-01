@@ -1,0 +1,214 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Starting the runtime of a library for C (see `library.sh` in tools/rattle-mac): the one thread that starts it, the
+//! threads that wait for it, and the thread that runs `main` and stays. `start.c` finds the other libraries of the
+//! process and calls `rattle_library_start_this` of each.
+//!
+//! Three words of eight bytes are shared, all of this object:
+//!
+//! - `_library_once`, 0 at first. The thread that gets 0 back when it swaps 1 in is the one that starts.
+//! - `_library_state`, `NOT_STARTED` at first, then `STARTED` or `FAILED` for good. It is stored by `STLR`, and read by
+//!   `LDR` with a `DMB ISH` after it.
+//! - `_library_error`, the error. It is stored before the state, and read only after a state other than `NOT_STARTED`.
+
+ghost { use Rattle.runtime.specs.Darwin as parts };
+ghost { from Rattle.runtime.specs.Words use IsWhole, view };
+
+use super::words::{LR, SP, Jump, Target, Words};
+use runtime_words::{self, block};
+
+/// library/library.h, and `panicking.rt`, which reads the state's low byte.
+const STARTED: u32 = 1;
+const NOT_STARTED: u32 = 2;
+const FAILED: u32 = 3;
+
+/// `EIO`, the error when `main` returns before it has parked.
+const INPUT_OUTPUT: u32 = 5;
+
+/// `UL_COMPARE_AND_WAIT64`, which compares all eight bytes, and `ULF_WAKE_ALL` with it. `__ulock_wait2` with them isn't
+/// a cancellation point: XNU calls `__pthread_testcancel` only with `ULF_WAIT_CANCEL_POINT` (`bsd/kern/sys_ulock.c`).
+const COMPARE_AND_WAIT_64: u32 = 5;
+const WAKE_ALL_64: u32 = 0x105;
+
+/// `rattle_library_start_this`: `int (*)(void)`, which starts this library if no thread has, waits until it has started
+/// or failed to, and answers 0 or the error. After those words stands the start routine of the thread that it makes,
+/// `void *(*)(void *)`: it calls `rattle_build_start` with the program's arguments, which returns only if `main` did.
+pub fn start() -> Words
+    ensures { IsWhole result × (view result ≡ parts.library_start) }
+{
+    let mut w = Words::new();
+    let started = w.label();
+    let wait = w.label();
+    let done = w.label();
+    let thread = w.label();
+
+    w.put(runtime_words::sub_imm(SP, SP, 32));
+    w.put(runtime_words::str_x(LR, SP, 24));
+    w.address(9, Target::Constant("_library_once"));
+    w.put(runtime_words::movz(8, 1, 0));
+    w.put(runtime_words::swpal(8, 10, 9));
+    w.jump(Jump::Cbnz(10), wait);
+
+    w.put(runtime_words::add_imm(0, SP, 0));
+    w.put(runtime_words::movz(1, 0, 0));
+    w.jump(Jump::Adr(2), thread);
+    w.put(runtime_words::movz(3, 0, 0));
+    w.call(Target::Foreign("pthread_create"));
+    // The answer is an `int`.
+    w.put(runtime_words::mov_w(0, 0));
+    w.jump(Jump::Cbz(0), started);
+    w.call(Target::Foreign("rattle_library_finish"));
+    w.jump(Jump::B, wait);
+    w.bind(started);
+    w.put(runtime_words::ldr_x(0, SP, 0));
+    w.call(Target::Foreign("pthread_detach"));
+
+    // Each return from the wait, for whatever reason, reads the state again.
+    w.bind(wait);
+    w.address(1, Target::Constant("_library_state"));
+    w.put(runtime_words::ldr_x(8, 1, 0));
+    w.put(runtime_words::dmb_ish());
+    w.put(runtime_words::sub_imm(9, 8, NOT_STARTED));
+    w.jump(Jump::Cbnz(9), done);
+    w.put(runtime_words::movz(0, COMPARE_AND_WAIT_64, 0));
+    w.put(runtime_words::movz(2, NOT_STARTED, 0));
+    w.put(runtime_words::movz(3, 0, 0));
+    w.put(runtime_words::movz(4, 0, 0));
+    w.call(Target::Foreign("__ulock_wait2"));
+    w.jump(Jump::B, wait);
+
+    w.bind(done);
+    w.address(9, Target::Constant("_library_error"));
+    w.put(runtime_words::ldr_x(0, 9, 0));
+    w.put(runtime_words::ldr_x(LR, SP, 24));
+    w.put(runtime_words::add_imm(SP, SP, 32));
+    w.put(runtime_words::RET);
+
+    w.bind(thread);
+    w.put(runtime_words::sub_imm(SP, SP, 32));
+    w.put(runtime_words::str_x(LR, SP, 24));
+    // `argc` is an `int`, so four of its bytes are copied over a zero.
+    w.put(runtime_words::movz(8, 0, 0));
+    w.put(runtime_words::str_x(8, SP, 0));
+    w.call(Target::Foreign("_NSGetArgc"));
+    w.put(runtime_words::mov_reg(1, 0));
+    w.put(runtime_words::add_imm(0, SP, 0));
+    w.put(runtime_words::movz(2, 4, 0));
+    w.call(Target::Foreign("memcpy"));
+    w.call(Target::Foreign("_NSGetArgv"));
+    w.put(runtime_words::ldr_x(8, 0, 0));
+    w.put(runtime_words::str_x(8, SP, 8));
+    w.call(Target::Foreign("_NSGetEnviron"));
+    w.put(runtime_words::ldr_x(2, 0, 0));
+    w.put(runtime_words::ldr_x(1, SP, 8));
+    w.put(runtime_words::ldr_x(0, SP, 0));
+    w.call(Target::Foreign("rattle_build_start"));
+    w.put(runtime_words::movz(0, INPUT_OUTPUT, 0));
+    w.call(Target::Foreign("rattle_library_finish"));
+    w.put(runtime_words::movz(0, 0, 0));
+    w.put(runtime_words::ldr_x(LR, SP, 24));
+    w.put(runtime_words::add_imm(SP, SP, 32));
+    w.put(runtime_words::RET);
+    w.finish();
+    w
+}
+
+/// `rattle_library_finish`: `void (*)(int)`. If the error isn't 0, it says so by one `writev`: a prefix, the library's
+/// path, cut to 1024 bytes, what is between, the error's text and a newline. Then it stores the error and the state, and
+/// wakes every thread that waits. The frame has, from SP, five `iovec`s, a `Dl_info` at 80, the error at 112 and LR
+/// at 120.
+pub fn finish() -> Words
+    ensures { IsWhole result × (view result ≡ parts.library_finish) }
+{
+    let mut w = Words::new();
+    let unnamed = w.label();
+    let named = w.label();
+    let store = w.label();
+    let failed = w.label();
+    let publish = w.label();
+
+    w.put(runtime_words::sub_imm(SP, SP, 128));
+    w.put(runtime_words::str_x(0, SP, 112));
+    w.put(runtime_words::str_x(LR, SP, 120));
+    w.jump(Jump::Cbz(0), store);
+    w.address(0, Target::Foreign("rattle_library_finish"));
+    w.put(runtime_words::add_imm(1, SP, 80));
+    w.call(Target::Foreign("dladdr"));
+    w.put(runtime_words::mov_w(0, 0));
+    w.jump(Jump::Cbz(0), unnamed);
+    w.put(runtime_words::ldr_x(0, SP, 80));
+    w.jump(Jump::B, named);
+    w.bind(unnamed);
+    w.address(0, Target::Constant("_library_unnamed"));
+
+    w.bind(named);
+    w.put(runtime_words::str_x(0, SP, 16));
+    w.put(runtime_words::movz(1, 1024, 0));
+    w.call(Target::Foreign("strnlen"));
+    w.put(runtime_words::str_x(0, SP, 24));
+    w.address(9, Target::Constant("_library_runtime_of"));
+    w.put(runtime_words::str_x(9, SP, 0));
+    w.put(runtime_words::movz(9, 23, 0));
+    w.put(runtime_words::str_x(9, SP, 8));
+    w.address(9, Target::Constant("_library_failed_to_start"));
+    w.put(runtime_words::str_x(9, SP, 32));
+    w.put(runtime_words::movz(9, 18, 0));
+    w.put(runtime_words::str_x(9, SP, 40));
+    w.put(runtime_words::ldr_x(0, SP, 112));
+    w.call(Target::Foreign("strerror"));
+    w.put(runtime_words::str_x(0, SP, 48));
+    w.put(runtime_words::movz(1, 1024, 0));
+    w.call(Target::Foreign("strnlen"));
+    w.put(runtime_words::str_x(0, SP, 56));
+    w.address(9, Target::Constant("_library_newline"));
+    w.put(runtime_words::str_x(9, SP, 64));
+    w.put(runtime_words::movz(9, 1, 0));
+    w.put(runtime_words::str_x(9, SP, 72));
+    w.put(runtime_words::movz(0, 2, 0));
+    w.put(runtime_words::add_imm(1, SP, 0));
+    w.put(runtime_words::movz(2, 5, 0));
+    w.call(Target::Foreign("writev"));
+
+    w.bind(store);
+    w.put(runtime_words::ldr_x(8, SP, 112));
+    w.address(9, Target::Constant("_library_error"));
+    w.put(runtime_words::str_x(8, 9, 0));
+    w.jump(Jump::Cbnz(8), failed);
+    w.put(runtime_words::movz(8, STARTED, 0));
+    w.jump(Jump::B, publish);
+    w.bind(failed);
+    w.put(runtime_words::movz(8, FAILED, 0));
+    w.bind(publish);
+    w.address(1, Target::Constant("_library_state"));
+    w.put(runtime_words::stlr_x(8, 1));
+    w.put(runtime_words::movz(0, WAKE_ALL_64, 0));
+    w.put(runtime_words::movz(2, 0, 0));
+    w.call(Target::Foreign("__ulock_wake"));
+    w.put(runtime_words::ldr_x(LR, SP, 120));
+    w.put(runtime_words::add_imm(SP, SP, 128));
+    w.put(runtime_words::RET);
+    w.finish();
+    w
+}
+
+/// `rattle_build_park`, which a library's `main` ends in: it says that the library has started, and stays, since
+/// returning would end the process. It waits for a change of `_library_once`, which never changes again.
+pub fn park() -> Words
+    ensures { IsWhole result × (view result ≡ parts.library_park) }
+{
+    let mut w = Words::new();
+    let stays = w.label();
+    w.put(runtime_words::movz(0, 0, 0));
+    w.call(Target::Foreign("rattle_library_finish"));
+    w.bind(stays);
+    w.put(runtime_words::movz(0, COMPARE_AND_WAIT_64, 0));
+    w.address(1, Target::Constant("_library_once"));
+    w.put(runtime_words::movz(2, 1, 0));
+    w.put(runtime_words::movz(3, 0, 0));
+    w.put(runtime_words::movz(4, 0, 0));
+    w.call(Target::Foreign("__ulock_wait2"));
+    w.jump(Jump::B, stays);
+    w.finish();
+    w
+}

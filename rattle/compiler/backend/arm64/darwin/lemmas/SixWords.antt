@@ -112,6 +112,14 @@ find_in row bytes operands =
     let it = transfer_with itself row.name operands in
     only_if (all (is_lendable itself) operands && (meaning row).accepts (sent_from bytes it)) it
 
+-- Both read the same operands.
+pub same_operands : (row : Table.Row) → row ∈ Table.rows
+    → (x y : ℕ → ℕ) → ((i : ℕ) → ltb i 6 ≡ true → x i ≡ y i)
+    → (bytes : ℕ → ℕ) → operands_of_row row x bytes ≡ operands_of_row row y bytes
+same_operands row member x y agree bytes =
+    ap (map (resolved itself))
+      (from_here row.kinds x y bytes agree 0 row.kinds (of_member row_reads Table.rows member every_row_reads))
+
 -- **The six words**: for every row of the table.
 pub six_words : (row : Table.Row) → row ∈ Table.rows
     → (x y : ℕ → ℕ) → ((i : ℕ) → ltb i 6 ≡ true → x i ≡ y i)

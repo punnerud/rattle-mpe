@@ -28,7 +28,7 @@
 #   c         the runtime's C half (shim.c, threads.c): clang -arch arm64 -mcpu=apple-m1, macOS 13.0
 #   cc        cc -arch arm64 rattle.o shim.o threads.o librattle_image.a -l... -dead_strip -S: seconds, ad hoc
 #             signed (DIR/cc.cmd; the same inputs and output file name give the same bytes)
-#   check     codesign -v, `--help` exit 0
+#   check     codesign -v, `--help` exit 0, and `--version` says what was asked for (tests/rattle-mac/version.sh)
 #   bundle    the library bundle: tools/rattle-mac/build.sh of a hello program with the new rattle and no bundle,
 #             in CACHE/lib-store (keyed by the rattle's sha256, so nothing stale is reused); the 7 library
 #             crates' entries and the C half are packed by pack-lib.py, deterministically (skip with --no-bundle)
@@ -36,6 +36,9 @@
 # Options:
 #   --work DIR          the work folder (required); DIR/tree must not exist
 #   --compiler PATH     the native bootstrap compiler (required; copied to DIR/stage1/bootstrap)
+#   --release DATE      for a release: `rattle --version` names DATE (2026-12-31) and the commit. Without it the
+#                       build says `development`: the commit is in the compiler's bytes, and the proof and build
+#                       caches are keyed on those, so only a release has it
 #   --commit REV        what to build (default HEAD); --repo DIR the repository (default: this script's)
 #   --cache DIR         the keyed caches (default ~/Library/Caches/rattle-release): store/, image/, cargo/, antt/
 #   --antt PATH         a host antt for generate.sh (default: built from the archive's antt/ into CACHE/antt/TREE)
@@ -59,13 +62,14 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 usage() { sed -n '5,/^# The caller/p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
-repo= commit=HEAD work= compiler= cache=${RATTLE_RELEASE_CACHE:-$HOME/Library/Caches/rattle-release}
+repo= commit=HEAD work= release= compiler= cache=${RATTLE_RELEASE_CACHE:-$HOME/Library/Caches/rattle-release}
 antt= seed_cargo= seed_commit= jobs=4 cargo_jobs=4 slot= cargo_slot= bundle=1 compact=0 quick_arm64=0 m6_arm64=0 proved=1 proved_quick=0
 while [ $# -gt 0 ]; do
   case $1 in
     --work) work=$2; shift 2 ;;
     --compiler) compiler=$2; shift 2 ;;
     --commit) commit=$2; shift 2 ;;
+    --release) release=$2; shift 2 ;;
     --repo) repo=$2; shift 2 ;;
     --cache) cache=$2; shift 2 ;;
     --antt) antt=$2; shift 2 ;;
@@ -121,6 +125,10 @@ full=$(git -C "$repo" rev-parse --verify "$commit^{commit}")
 mkdir -p "$work/tree"
 git -C "$repo" archive --format=tar "$full" | tar -x -C "$work/tree"
 R=$work/tree/rattle
+version="Rattle MPE development for aarch64-macos"
+if [ -n "$release" ]; then
+  version="$(sh "$R/tools/release/stamp-version.sh" "$R" "$release" "$full") for aarch64-macos" || die "can't stamp the release"
+fi
 mkdir -p "$work/stage1"
 install -m 755 "$compiler" "$work/stage1/bootstrap"    # stage1/bootstrap: quiet.sh's name for a compiler
 cc1=$work/stage1/bootstrap
@@ -349,7 +357,11 @@ end "$(wc -c < "$work/out/rattle" | tr -d ' ') bytes"
 begin check
 codesign -v "$work/out/rattle" || die "codesign -v rejects the executable"
 "$work/out/rattle" --help > "$work/out/help.txt" 2>&1 || die "rattle --help: exit $?"
-end "codesign ok; --help exit 0, $(wc -l < "$work/out/help.txt" | tr -d ' ') lines"
+if [ -f "$R/tests/rattle-mac/version.sh" ]; then
+  sh "$R/tests/rattle-mac/version.sh" "$work/out/rattle" "$version" > "$work/out/version.txt" 2>&1 ||
+    die "rattle --version: $(cat "$work/out/version.txt")"
+fi
+end "codesign ok; --help exit 0, $(wc -l < "$work/out/help.txt" | tr -d ' ') lines; $version"
 
 mkdir -p "$work/dist"
 install -m 755 "$work/out/rattle" "$work/dist/rattle-aarch64-macos"
@@ -382,6 +394,7 @@ fi
 (cd "$work/dist" && shasum -a 256 rattle-aarch64-macos $( [ $bundle = 0 ] || echo rattle-lib-aarch64-macos.tar.gz ) > SHA256SUMS)
 { echo "commit $full"
   echo "compiler_source $source_hash"
+  echo "version $version"
   echo "compact_baseline $compact"
   echo "proved_generator_and_encoder $proved"
   echo "proved_quick $proved_quick"

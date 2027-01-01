@@ -11,7 +11,7 @@ from Arm64.Richer use Richer
 from Prim.Native.Nat use bit_and, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.arm64_darwin.specs.Lemmas.Chosen use called_word, chosen, first_high, later_call, later_call_is, later_call_not, last_call, last_call_is, last_call_not, later_high, LaterOf, said_quiet
 from Rattle.arm64_order.specs.Lemmas.ByShape use
-    NamedCall, c_getsockname, c_getsockopt, c_poll, c_openat, c_chdir, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket,
+    NamedCall, c_getsockname, c_getsockopt, c_poll, c_openat, c_chdir, c_fstatat, c_readlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket,
     c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect
 from Rattle.arm64_order.specs.Lemmas.Calls use
     to_stop,
@@ -108,6 +108,7 @@ call_has_no_pages c_poll = refl
 call_has_no_pages c_openat = refl
 call_has_no_pages c_chdir = refl
 call_has_no_pages c_fstatat = refl
+call_has_no_pages c_readlinkat = refl
 call_has_no_pages c_mkdirat = refl
 call_has_no_pages c_unlinkat = refl
 call_has_no_pages c_fchmodat = refl

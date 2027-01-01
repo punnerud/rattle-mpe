@@ -659,7 +659,7 @@ Rattle-arm64_darwin-specs.Assumed.IsAssumedOfMacos	1b6397fc7faaaa46
 Rattle-arm64_darwin-specs.Behaves.Behaves	34cb3ffbbad9da69
 Rattle-arm64_darwin-specs.Behaves.answer_of_row	6a7364dc40b3e0bd
 Rattle-arm64_darwin-specs.Behaves.find_of_row	a9474928c5a0e33c
-Rattle-arm64_darwin-specs.Behaves.is_covered	64b394596faf548d
+Rattle-arm64_darwin-specs.Behaves.is_covered	177871f7ac346d26
 Rattle-arm64_darwin-specs.Behaves.may_ask_row	a01efb01ab957196
 Rattle-arm64_darwin-specs.Behaves.operands_of_row	c089bc77b9d77c67
 Rattle-arm64_darwin-specs.Behaves.row_named	043b662964b4500d
@@ -766,7 +766,7 @@ Rattle-arm64_darwin-specs.Lemmas.Answering.Described	2e37aade1a0defe2
 Rattle-arm64_darwin-specs.Lemmas.Answering.IsAt	965e3b5e1394e66b
 Rattle-arm64_darwin-specs.Lemmas.Answers	0965c118cb8922c2
 Rattle-arm64_darwin-specs.Lemmas.ApartNames	439a8ed584b93bc6
-Rattle-arm64_darwin-specs.Lemmas.Asked	651114d5f7c09063
+Rattle-arm64_darwin-specs.Lemmas.Asked	c8f541ddbac96f0d
 Rattle-arm64_darwin-specs.Lemmas.Asked.IsCalledAs	e019ad482e069607
 Rattle-arm64_darwin-specs.Lemmas.Asking	ff59aba10c440d00
 Rattle-arm64_darwin-specs.Lemmas.Asking.Answered	916890401242c868
@@ -793,7 +793,7 @@ Rattle-arm64_darwin-specs.Lemmas.Begun.Described_later	57cee291e0e181bc
 Rattle-arm64_darwin-specs.Lemmas.Begun.Entry	5f9ee24754798984
 Rattle-arm64_darwin-specs.Lemmas.Begun.Goal	9a042c66f701ec9d
 Rattle-arm64_darwin-specs.Lemmas.Begun.Reaches_main	f7190bc4f1e77173
-Rattle-arm64_darwin-specs.Lemmas.Behaved	56f9242a76074b3b
+Rattle-arm64_darwin-specs.Lemmas.Behaved	4117075363b3d052
 Rattle-arm64_darwin-specs.Lemmas.Behaved.Back	1080471b5da16a60
 Rattle-arm64_darwin-specs.Lemmas.Behaved.IsAway	8e7497c2c6d2d951
 Rattle-arm64_darwin-specs.Lemmas.Behaved.Rest	63fd71ff0abb56aa
@@ -814,7 +814,7 @@ Rattle-arm64_darwin-specs.Lemmas.Bridged.MadeHere	cd76d1ac0a85d019
 Rattle-arm64_darwin-specs.Lemmas.Bridged.StartedHere	1eb3917c9f680d1a
 Rattle-arm64_darwin-specs.Lemmas.Bridged.WordedRun	29aa5e37eeb1a89a
 Rattle-arm64_darwin-specs.Lemmas.Bytes.AreBytes	c244fd71fe7f2580
-Rattle-arm64_darwin-specs.Lemmas.CalledByRow	52de1c85c553f307
+Rattle-arm64_darwin-specs.Lemmas.CalledByRow	9557e395f0ef6ab6
 Rattle-arm64_darwin-specs.Lemmas.CalledByRow.FcntlCommand	30f6c8dbf29f92f3
 Rattle-arm64_darwin-specs.Lemmas.CalledByRow.FoundAs	377f04352f34bdc2
 Rattle-arm64_darwin-specs.Lemmas.CalledByRow.InShape	13b6be85482d8167
@@ -1001,7 +1001,7 @@ Rattle-arm64_darwin-specs.Lemmas.Mapping.HasPointed	03c930ca014b448e
 Rattle-arm64_darwin-specs.Lemmas.Mapping.IsReady	59efc66e316dad98
 Rattle-arm64_darwin-specs.Lemmas.Mapping.Waits	0ce6b1a6d726616d
 Rattle-arm64_darwin-specs.Lemmas.Masks	16fff2d299918743
-Rattle-arm64_darwin-specs.Lemmas.Matching	66dc822500e10274
+Rattle-arm64_darwin-specs.Lemmas.Matching	7cffe721627b0353
 Rattle-arm64_darwin-specs.Lemmas.MemorySide	59add9c777f713fe
 Rattle-arm64_darwin-specs.Lemmas.Moving	bebf486537a8832b
 Rattle-arm64_darwin-specs.Lemmas.Named	994a829d03e687be
@@ -1024,7 +1024,7 @@ Rattle-arm64_darwin-specs.Lemmas.NamedLinkedPages	d108583e36a43095
 Rattle-arm64_darwin-specs.Lemmas.NamedListed	3e2fa54768a00626
 Rattle-arm64_darwin-specs.Lemmas.NamedListed.IsCalledAs	a4d3d38aeda514ca
 Rattle-arm64_darwin-specs.Lemmas.NamedMade	3ded66896e4f049a
-Rattle-arm64_darwin-specs.Lemmas.NamedMoves	9b3565ee4c419b7e
+Rattle-arm64_darwin-specs.Lemmas.NamedMoves	83702e029501b767
 Rattle-arm64_darwin-specs.Lemmas.NamedMoves.IsCalledAs	b265d83cd88cc6e1
 Rattle-arm64_darwin-specs.Lemmas.NamedPages	cf291dc324d5261d
 Rattle-arm64_darwin-specs.Lemmas.NamedPages.HasAsks	b6a35e103bd8b5a5
@@ -1043,9 +1043,9 @@ Rattle-arm64_darwin-specs.Lemmas.NamedReport.IsSaved	c4b7186c9ae41a98
 Rattle-arm64_darwin-specs.Lemmas.NamedReport.L	694cb888bd80fb7b
 Rattle-arm64_darwin-specs.Lemmas.NamedReport.Result	f112d6e9d22e1056
 Rattle-arm64_darwin-specs.Lemmas.NamedReport.Then	f10395d8470b8214
-Rattle-arm64_darwin-specs.Lemmas.NamedRows	7122c5123e351c86
+Rattle-arm64_darwin-specs.Lemmas.NamedRows	01c37b98f2a3a2fd
 Rattle-arm64_darwin-specs.Lemmas.NamedRows.IsCalledAs	d702cfa4610f8e98
-Rattle-arm64_darwin-specs.Lemmas.NamedServing	d028a5acfedddc37
+Rattle-arm64_darwin-specs.Lemmas.NamedServing	59460314dafdb103
 Rattle-arm64_darwin-specs.Lemmas.NamedServing.DoesNamed	43ed5690539602a0
 Rattle-arm64_darwin-specs.Lemmas.NamedServing.Follows	f74a113187c737ec
 Rattle-arm64_darwin-specs.Lemmas.NamedServing.Good	a1267a9f80a1a0d2
@@ -1123,7 +1123,7 @@ Rattle-arm64_darwin-specs.Lemmas.Refusing.IsJump	8e1741dd6a89c194
 Rattle-arm64_darwin-specs.Lemmas.Remapping	ccf0bac7ea85bfb6
 Rattle-arm64_darwin-specs.Lemmas.Remapping.HasNull	d77220ceecea29d2
 Rattle-arm64_darwin-specs.Lemmas.Remapping.Plain	4ab122d53f5e3a66
-Rattle-arm64_darwin-specs.Lemmas.Replying	c9e6044918b3d581
+Rattle-arm64_darwin-specs.Lemmas.Replying	05576993b84527ee
 Rattle-arm64_darwin-specs.Lemmas.Replying.HasMoveRows	942deaf01f48f624
 Rattle-arm64_darwin-specs.Lemmas.Replying.IsAnswer	655c19ea6665ae94
 Rattle-arm64_darwin-specs.Lemmas.Replying.IsBounded	9203b4ce02b1fe01
@@ -1139,7 +1139,7 @@ Rattle-arm64_darwin-specs.Lemmas.Shadow.Dressing	fb0add8aaf480b4e
 Rattle-arm64_darwin-specs.Lemmas.Silent	c01ebbcda9369688
 Rattle-arm64_darwin-specs.Lemmas.Silent.RunsSilently	bc66659b9d80d2e8
 Rattle-arm64_darwin-specs.Lemmas.Silent.StepsSilently	d8adb3af9de71ddf
-Rattle-arm64_darwin-specs.Lemmas.SixWords	a00b29126be22203
+Rattle-arm64_darwin-specs.Lemmas.SixWords	c61f939d4c71d57e
 Rattle-arm64_darwin-specs.Lemmas.SixWords.Agree	a1a5d21367ed8a1e
 Rattle-arm64_darwin-specs.Lemmas.Sleeping	31c86acc4c0a8f87
 Rattle-arm64_darwin-specs.Lemmas.Sleeping.Asks	1a913fdf36e5f801
@@ -1178,7 +1178,7 @@ Rattle-arm64_darwin-specs.Lemmas.StartLinking.IsStartName	62aa0a4ee683d5cd
 Rattle-arm64_darwin-specs.Lemmas.StartLinking.IsStartTarget	b1056042cc09b9f7
 Rattle-arm64_darwin-specs.Lemmas.StartPlaced	565a292465192e47
 Rattle-arm64_darwin-specs.Lemmas.StartReturns	dd223fc09035315f
-Rattle-arm64_darwin-specs.Lemmas.Starting	393dd5dc5fd72222
+Rattle-arm64_darwin-specs.Lemmas.Starting	d6f850b39a082669
 Rattle-arm64_darwin-specs.Lemmas.Starting.AtClose	b7f59025d844ded4
 Rattle-arm64_darwin-specs.Lemmas.Starting.AtMap	6bb991295089610a
 Rattle-arm64_darwin-specs.Lemmas.Starting.AtMapping	dcb1a8cb82ee7c6c
@@ -1191,7 +1191,7 @@ Rattle-arm64_darwin-specs.Lemmas.Starting.HasCallForm	d627a9274b92bda2
 Rattle-arm64_darwin-specs.Lemmas.Starting.HasNamedForm	c5f9583448ee3a08
 Rattle-arm64_darwin-specs.Lemmas.Starting.HasReportForm	684c2f9ad734b95d
 Rattle-arm64_darwin-specs.Lemmas.Starting.HasStartForm	e2d88f91423ff6a7
-Rattle-arm64_darwin-specs.Lemmas.Strict	748f581434661fba
+Rattle-arm64_darwin-specs.Lemmas.Strict	82a50e2d8ba83d55
 Rattle-arm64_darwin-specs.Lemmas.Strings	e6f0c0bf00f9d2bb
 Rattle-arm64_darwin-specs.Lemmas.Stub	2154e0663cb31974
 Rattle-arm64_darwin-specs.Lemmas.Stub.Done	c5a82bf165bc3f2e
@@ -1288,7 +1288,7 @@ Rattle-arm64_darwin-specs.Spoken.answered	3543ab7ebd369090
 Rattle-arm64_darwin-specs.Spoken.but_exit	7dd6b4342e9d2135
 Rattle-arm64_darwin-specs.Spoken.entered	12d98eb33c72d32a
 Rattle-arm64_darwin-specs.Spoken.guarded	92bcd4b4d9f2ad1d
-Rattle-arm64_darwin-specs.Spoken.guarded_texts	ed7cf63c856a5f04
+Rattle-arm64_darwin-specs.Spoken.guarded_texts	48e47f9ff82e14bf
 Rattle-arm64_darwin-specs.Spoken.is_listed	f3457ada09b33b10
 Rattle-arm64_darwin-specs.Spoken.libc_exit	449c0be246748fc7
 Rattle-arm64_darwin-specs.Spoken.same_codes	f7caa58c7fafcfe2
@@ -1403,7 +1403,7 @@ Rattle-arm64_order-specs.Lemmas.Agree.Rank	371a468da7c53f79
 Rattle-arm64_order-specs.Lemmas.Agree.Ready	3dd6478745cd0656
 Rattle-arm64_order-specs.Lemmas.Agree.WritesRight	fd022b6f1288d2ec
 Rattle-arm64_order-specs.Lemmas.Agree.still_right.@where.Goal	b0b36fcc772f344f
-Rattle-arm64_order-specs.Lemmas.Barred	209d4314fca11cd6
+Rattle-arm64_order-specs.Lemmas.Barred	2a24e2e8e2571c04
 Rattle-arm64_order-specs.Lemmas.Barred.Bad	c650506b16492888
 Rattle-arm64_order-specs.Lemmas.Barred.Behind	2ea5ef809a397034
 Rattle-arm64_order-specs.Lemmas.Barred.Clear	2d4b1c9c2c78d674
@@ -1412,13 +1412,13 @@ Rattle-arm64_order-specs.Lemmas.Barred.IsFirst	bbf33879d5cc912d
 Rattle-arm64_order-specs.Lemmas.Barred.IsOpen	80f63bc700a23d96
 Rattle-arm64_order-specs.Lemmas.Barred.Returns	cccf71f767a6e256
 Rattle-arm64_order-specs.Lemmas.Barred.starts_open.@where.by	2a266b47021b1c60
-Rattle-arm64_order-specs.Lemmas.ByShape	8802f2bd6ebd1272
+Rattle-arm64_order-specs.Lemmas.ByShape	968b5650ce0b0e1f
 Rattle-arm64_order-specs.Lemmas.ByShape.GetOption	552b43f0ae215d7c
 Rattle-arm64_order-specs.Lemmas.ByShape.Gives	0f5a02612f9da25e
-Rattle-arm64_order-specs.Lemmas.ByShape.NamedCall	7b02b090cb3b0504
+Rattle-arm64_order-specs.Lemmas.ByShape.NamedCall	05304a8ef31e9f51
 Rattle-arm64_order-specs.Lemmas.ByShape.Shape	a4b95ad8c032d1a5
 Rattle-arm64_order-specs.Lemmas.ByShape.SocketOption	836bf52d70911bce
-Rattle-arm64_order-specs.Lemmas.ByTurns	bdbf1afaf7bd36e7
+Rattle-arm64_order-specs.Lemmas.ByTurns	9d4d41332d547a2d
 Rattle-arm64_order-specs.Lemmas.ByTurns.ReadsAcc	1525da68fe4b44c6
 Rattle-arm64_order-specs.Lemmas.ByTurns.loads_keep.@where.kept.@where.by_command	e7be9879bf2fc7ac
 Rattle-arm64_order-specs.Lemmas.ByTurns.loads_keep.@where.kept.@where.by_null	8adb6ab3a4c3ed26
@@ -1427,7 +1427,7 @@ Rattle-arm64_order-specs.Lemmas.ByWords.ByWords	e9e761f545abfdb8
 Rattle-arm64_order-specs.Lemmas.ByWords.HasWordsDependencies	f204b3354cc7ace3
 Rattle-arm64_order-specs.Lemmas.ByWords.ReadsOwn	166c792bccdc84e3
 Rattle-arm64_order-specs.Lemmas.ByWords.WordsThere	05b75ea49ad70fbe
-Rattle-arm64_order-specs.Lemmas.Calls	1ce9e82c8aa0c0ec
+Rattle-arm64_order-specs.Lemmas.Calls	e176ed18f1b540c2
 Rattle-arm64_order-specs.Lemmas.Calls.MapStep	33aefccda57cd489
 Rattle-arm64_order-specs.Lemmas.Calls.Op	7a2008c84555957e
 Rattle-arm64_order-specs.Lemmas.Calls.PageStep	f5c77c83ada05f07
@@ -1492,7 +1492,7 @@ Rattle-arm64_order-specs.Lemmas.Earlier.Since	15f3f370f35ca2c0
 Rattle-arm64_order-specs.Lemmas.Feels	06531bd2e312bfce
 Rattle-arm64_order-specs.Lemmas.Feels.Agree	ebb382f39935ff2e
 Rattle-arm64_order-specs.Lemmas.Feels.Feels	629792320ea2cc1c
-Rattle-arm64_order-specs.Lemmas.Fenced	6133b2a0eb9fc84b
+Rattle-arm64_order-specs.Lemmas.Fenced	47ae8d7e5198bc74
 Rattle-arm64_order-specs.Lemmas.Fenced.AreTwo	a85a667472df6a75
 Rattle-arm64_order-specs.Lemmas.Fenced.Begins	1a1aab74352dc31d
 Rattle-arm64_order-specs.Lemmas.Fenced.Between	15cd66665186765b
@@ -1599,7 +1599,7 @@ Rattle-arm64_order-specs.Lemmas.Near.FromRight	7922951693baf733
 Rattle-arm64_order-specs.Lemmas.Near.Near	172ea46d7db08c5c
 Rattle-arm64_order-specs.Lemmas.Near.Right	5433b4aa6945d0c1
 Rattle-arm64_order-specs.Lemmas.Near.SyncsRight	89caf481adab2e2b
-Rattle-arm64_order-specs.Lemmas.Needed	f083e6a3a2628676
+Rattle-arm64_order-specs.Lemmas.Needed	c56fbebc36964814
 Rattle-arm64_order-specs.Lemmas.Needed.IsOne	c1fda3c4f7464e65
 Rattle-arm64_order-specs.Lemmas.Needed.IsOwn	95e6c9ee55c17d97
 Rattle-arm64_order-specs.Lemmas.Needed.Need	02d543a3ba2448a7
@@ -1640,7 +1640,7 @@ Rattle-arm64_order-specs.Lemmas.OfRun.Kept	8b931fe2ea797e14
 Rattle-arm64_order-specs.Lemmas.OfRun.Run	3739d027ca8e3e27
 Rattle-arm64_order-specs.Lemmas.OfRun.SameCall	31376bc590ea4bc5
 Rattle-arm64_order-specs.Lemmas.OfRun.Telling	10626c911e161943
-Rattle-arm64_order-specs.Lemmas.OnArm64	9e5b59bfeaece519
+Rattle-arm64_order-specs.Lemmas.OnArm64	9ab31f3147c1c633
 Rattle-arm64_order-specs.Lemmas.OnArm64.in_calls.@where.of_pages.@where.by_answer	4a6d9e563314d067
 Rattle-arm64_order-specs.Lemmas.OnArm64.named_remakes_nothing.@where.by_command	b5095fc2291b2588
 Rattle-arm64_order-specs.Lemmas.OnArm64.named_remakes_nothing.@where.by_null	cf314a6eb993ea6b
@@ -1676,7 +1676,7 @@ Rattle-arm64_order-specs.Lemmas.Renamed.Looked	6db286de4bdc5f17
 Rattle-arm64_order-specs.Lemmas.Rooted	2672df4f701018bd
 Rattle-arm64_order-specs.Lemmas.Rooted.Root	7e25301f210fa5bf
 Rattle-arm64_order-specs.Lemmas.Routine	04da6fae1dd80cef
-Rattle-arm64_order-specs.Lemmas.Settled	18f4b19f07926473
+Rattle-arm64_order-specs.Lemmas.Settled	fda83ecaa660e1e6
 Rattle-arm64_order-specs.Lemmas.Settled.Bare	56c7c56d10ccd389
 Rattle-arm64_order-specs.Lemmas.Settled.Below	61f8cccd2a703971
 Rattle-arm64_order-specs.Lemmas.Settled.Far	9833cf953789f737
@@ -1688,9 +1688,11 @@ Rattle-arm64_order-specs.Lemmas.Settled.WayBare	da74c43ecb7b89a8
 Rattle-arm64_order-specs.Lemmas.Settled.WayBelow	19502e92df01b9cc
 Rattle-arm64_order-specs.Lemmas.Settled.WayRight	1cbc6056319e8c76
 Rattle-arm64_order-specs.Lemmas.Settled.kevent_part_long.@where.by_form.@where.by_null	b7f49eccd4b6a8fa
-Rattle-arm64_order-specs.Lemmas.Settled.same_access.@where.same_byte	c3739e8d233be432
+Rattle-arm64_order-specs.Lemmas.Settled.same_access.@where.by_whole	960431a0f1867d49
+Rattle-arm64_order-specs.Lemmas.Settled.same_access.@where.same_byte	64e6f17143db7de9
 Rattle-arm64_order-specs.Lemmas.Settled.same_access.@where.same_room	3c50404700dbaa08
-Rattle-arm64_order-specs.Lemmas.Settled.same_empty.@where.at_none	6081a1f9f2ce9e3b
+Rattle-arm64_order-specs.Lemmas.Settled.same_empty.@where.at_none	8e10b83a5f7e8e75
+Rattle-arm64_order-specs.Lemmas.Settled.same_empty.@where.by_whole	03a75cbbde013bf4
 Rattle-arm64_order-specs.Lemmas.Spawned	8288843de061d453
 Rattle-arm64_order-specs.Lemmas.Spawned.InTurnsToo	e3eb6cdc4641f828
 Rattle-arm64_order-specs.Lemmas.Staged	13206a227d7c78e4
@@ -2201,7 +2203,7 @@ Rattle-arm64_theorems-specs.Lemmas.Freed.HasMovedWith	7640b8742a4fca56
 Rattle-arm64_theorems-specs.Lemmas.Granted	a673c6b1154bfedb
 Rattle-arm64_theorems-specs.Lemmas.Granted.HasGot	5199c6e50f2dd147
 Rattle-arm64_theorems-specs.Lemmas.Holding	9e60c6c4c33c4355
-Rattle-arm64_theorems-specs.Lemmas.InProcess	afc9bb83bb7bf1a6
+Rattle-arm64_theorems-specs.Lemmas.InProcess	3fee5e62e7afc7d4
 Rattle-arm64_theorems-specs.Lemmas.InProcess.Acted	e0f0f54ffd5ead3f
 Rattle-arm64_theorems-specs.Lemmas.InProcess.Agrees	fe67e9115bc83d49
 Rattle-arm64_theorems-specs.Lemmas.InProcess.AnswersFit	d83ac63caf4e28fe
@@ -17622,8 +17624,8 @@ Rattle-runtime_theory-specs.Lemmas.Starting.IsDone	b08914dba7b8f41f
 Rattle-runtime_theory-specs.Lemmas.Starting.IsIdle	583cb42eaf5bbf00
 Rattle-runtime_theory-specs.Lemmas.Starting.IsSafeForTables	24173d23be81142a
 Rattle-runtime_theory-specs.Lemmas.Starting.IsWaiting	135c13ecfae2c696
-Rattle-runtime_theory-specs.Lemmas.SystemCalls	4d63071807af91a6
-Rattle-runtime_theory-specs.Lemmas.SystemCalls.Agree	1a70b865280d59ef
+Rattle-runtime_theory-specs.Lemmas.SystemCalls	ed7bc52541d5ef8e
+Rattle-runtime_theory-specs.Lemmas.SystemCalls.Agree	d0668d2a8d5af5a3
 Rattle-runtime_theory-specs.Lemmas.SystemCalls.AreFrom	1ab7d264e9d4f0ec
 Rattle-runtime_theory-specs.Lemmas.SystemCalls.AreHeld	dcd2b9dd5ceeb1e7
 Rattle-runtime_theory-specs.Lemmas.SystemCalls.Derived	8ee4b1a1149e39b6
@@ -17634,7 +17636,7 @@ Rattle-runtime_theory-specs.Lemmas.SystemCalls.HoldsCounts	ce13e3bf729f30d1
 Rattle-runtime_theory-specs.Lemmas.SystemCalls.HoldsFirst	313a7d24e3ebba16
 Rattle-runtime_theory-specs.Lemmas.SystemCalls.IsExit	e3083fc8bff8d090
 Rattle-runtime_theory-specs.Lemmas.SystemCalls.IsHeldAs	14055df6ac767254
-Rattle-runtime_theory-specs.Lemmas.SystemCalls.IsReading	85d3c69a0ee7776a
+Rattle-runtime_theory-specs.Lemmas.SystemCalls.IsReading	dab481cf6c606992
 Rattle-runtime_theory-specs.Lemmas.Theorem.Backend	02ca574b720c04c4
 Rattle-runtime_theory-specs.Lemmas.Theorem.Backend.HasStatics	47d6e27450af9764
 Rattle-runtime_theory-specs.Lemmas.Theorem.Compiled	e23d290296648925

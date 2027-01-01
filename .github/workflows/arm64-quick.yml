@@ -39,6 +39,7 @@ on:
       - 'rattle/tests/rattle-mac/interpret*'
       - 'rattle/tests/rattle-mac/interpret/**'
       - 'rattle/tests/rattle-mac/overflow_trap.py'
+      - 'rattle/tests/rattle-mac/prove-root-name.sh'
       - 'rattle/tests/rattle-mac/callbacks*'
       - 'rattle/tests/rattle-mac/inputs*'
       - 'rattle/tests/rattle-mac/inputs/**'
@@ -253,6 +254,12 @@ jobs:
         run: |
           export RATTLE_BIN="$RUNNER_TEMP/clean/dist/rattle-aarch64-macos"
           /opt/homebrew/bin/bash rattle/tests/rattle-mac/bundle-moved.sh
+      - name: Hand the proof driver a root file of any name
+        id: prove-root-name
+        if: ${{ !cancelled() && steps.quick.outcome == 'success' }}
+        run: |
+          export RATTLE_BIN="$RUNNER_TEMP/clean/dist/rattle-aarch64-macos"
+          /opt/homebrew/bin/bash rattle/tests/rattle-mac/prove-root-name.sh
       - name: Install Quick and compare a Rattle program calling C
         id: install
         if: ${{ !cancelled() && steps.quick.outcome == 'success' }}
@@ -421,5 +428,5 @@ jobs:
           STEPS: ${{ toJSON(steps) }}
         run: |
           python3 -B rattle/tools/release/ci-steps.py regression target narrow o3-leaves shifts immediate \
-            archives bundle-moved install ready-slot linker-names errno-numbers routine-words own-words retry-loop overflow-trap over callbacks inputs locks macho-link near-words named-object self-link \
+            archives bundle-moved prove-root-name install ready-slot linker-names errno-numbers routine-words own-words retry-loop overflow-trap over callbacks inputs locks macho-link near-words named-object self-link \
             imports development-baseline development incremental quick-script cache-script stack-setting linked-folder interpret

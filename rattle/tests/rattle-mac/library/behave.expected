@@ -1,0 +1,21 @@
+== many: exit 0
+many: all 0, later 0
+== nothread: exit 0
+rattle: the runtime of behave failed to start: Resource temporarily unavailable
+nothread: all 35, later 35
+== fails: exit 0
+rattle: the runtime of behave failed to start: Input/output error
+fails: all 5, later 5
+== again: exit 142
+from the start thread:
+== cancel: exit 0
+cancel: first 0, second 0, later 0
+== fork-before: exit 0
+fork-before: child answered 0
+parent 0
+== fork-during: exit 0
+fork-during: child ended by signal 14
+parent 0
+== fork-after: exit 0
+fork-after: child answered 0
+parent 0

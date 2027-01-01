@@ -1,6 +1,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel:rules.bzl", "rattle_library")
 load("//bazel:rules.bzl", "rattle_test")
 load("//tests:defs.bzl", "theorem_test")
@@ -30,4 +31,12 @@ rattle_test(
     const_eval = True,
     crate = ":files_tests",
     proved = False,
+)
+
+sh_test(
+    name = "record_test",
+    size = "small",
+    srcs = ["record.sh"],
+    args = ["$(rootpath //compiler/driver/files:src/disk.rt)"],
+    data = ["//compiler/driver/files:src/disk.rt"],
 )

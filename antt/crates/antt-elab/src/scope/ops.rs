@@ -47,17 +47,19 @@ impl<'a, 't> Scoper<'a, 't> {
         read
     }
 
-    /// Whether `name` (written `text`, ending at `first` in `table`) begins an operator: the table has no `first`, but has operators that begin so. If so, records them for the rest of the
+    /// Whether `name` (ending at `first` in `table`) begins an operator: the table has no `first`, but has operators that begin so. If so, records them for the rest of the
     /// sequence.
     #[inline(never)]
     pub(super) fn begins_an_operator(
         &mut self,
-        (name, text, span): (Dotted<'_>, &str, Span),
+        (name, span): (Dotted<'_>, Span),
         (table, first): (&ModuleExports, &str),
+        beside: Option<GlobalId>,
     ) -> SResult<bool> {
         if first.contains('.') || self.asked.has_a_row(table, first) {
             return Ok(false);
         }
+        let text = name.to_string();
         if (self.qualified.0[self.qualified.1..].iter()).any(|it| it.first().1 == text) {
             return Ok(true);
         }
@@ -73,8 +75,26 @@ impl<'a, 't> Scoper<'a, 't> {
         };
         let near = from(first.to_string()).chain(from(format!("{}{first}", atoms::HOLE)));
         let mut rows = Vec::from_iter(near.filter(begins_so));
+        if let Some(item) = beside
+            && let Some(row) = rows.iter().find(|row| self.covers(item, row))
+        {
+            return self.finds_cold(span, |s| {
+                let owner_names =
+                    name.names[..name.names.len() - first.len()].trim_end_matches('.');
+                crate::matter::scope::Finding::CoveredModuleOperator {
+                    written: Self::dotted_name(name),
+                    owner: Box::new(Self::dotted_name(Dotted {
+                        names: owner_names,
+                        ..name
+                    })),
+                    operator: Box::new(Self::name_spelling(&row.spelling)),
+                    of_type: Box::new(s.item_by_its_own_name(item)),
+                }
+            });
+        }
         rows.dedup_by_key(|row| &row.spelling);
-        let module = &text[..text.len() - first.len()];
+        let dot = text.rfind('.').expect("a qualified operator has a dot");
+        let module = &text[..=dot];
         let before = &name.names[..name.names.len() - first.len()];
         for row in &rows {
             let recorded = self.resolutions.len();
@@ -91,7 +111,7 @@ impl<'a, 't> Scoper<'a, 't> {
             };
             let mut pattern = fixity::pattern(&row.spelling);
             let at = usize::from(pattern[0] == fixity::PatElem::Hole);
-            pattern[at] = fixity::PatElem::Part(text.to_string());
+            pattern[at] = fixity::PatElem::Part(text.clone());
             self.qualified.0.push(Qualified {
                 name: format!("{module}{}", row.spelling),
                 path: (!name.rooted).then(|| format!("{before}{}", row.spelling)),

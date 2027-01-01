@@ -227,6 +227,12 @@ moves_mark : (is_counted : Bool) (before it : Footprint)
 moves_mark true _ _ = refl
 moves_mark false before it = rw (append_assoc before.arguments [ 1 ] it.arguments)
 
+-- The buffers among these operands may be lent. A path's length is read from memory, so it isn't one of them.
+abbrev pub buffers_lend : List (Operand ℕ) → Bool
+buffers_lend [] = true
+buffers_lend (Operand.a_path _ _ ∷ rest) = buffers_lend rest
+buffers_lend (first ∷ rest) = is_lendable itself first && buffers_lend rest
+
 mod _ (operands : List Value) where
   abbrev pub HasAt : (index : ℕ) → Value → Type 0
   HasAt index value = get_elem? operands index ≡ some value
@@ -581,6 +587,8 @@ mod _ (operands : List Value) where
           has_forms params (sent_from bytes (transfer_of "" it)) ≡ true
           → (sent_by itself held ≡ (transfer_of "" it).sent)
             × (all (is_lendable itself) held ≡ true)
+      -- Every real buffer is lendable, whatever the bytes are.
+      lends : buffers_lend held ≡ true
       shared : AllShared memory it.sent × AllShared memory it.filled
 
     holds_buffer : (i : ℕ) (extent : Extent) (it : Buffer)
@@ -634,6 +642,7 @@ mod _ (operands : List Value) where
       arguments = refl;
       rooms = refl;
       if_accepted = λ _. (refl, refl);
+      lends = refl;
       shared = (λ _ _ never. cc only never, λ _ _ never. cc only never);
     }
     agrees {i} (by_int n found rest) passed =
@@ -643,6 +652,7 @@ mod _ (operands : List Value) where
           arguments = λ k. new k ∷ old.arguments k;
           rooms = old.rooms;
           if_accepted = old.if_accepted;
+          lends = old.lends;
           shared = old.shared;
         }
     agrees {i} (by_long n found rest) passed =
@@ -652,6 +662,7 @@ mod _ (operands : List Value) where
           arguments = λ k. new k ∷ old.arguments k;
           rooms = old.rooms;
           if_accepted = old.if_accepted;
+          lends = old.lends;
           shared = old.shared;
         }
     agrees {i} (by_path buffer found rest) passed =
@@ -671,6 +682,7 @@ mod _ (operands : List Value) where
                 ap (ltb 0) size
                 ∙ path_has_bytes bytes address buffer.size (grind_qf only accepted) in
               (λ k. range (start.0 k) (size k) ∷ others.0 k, λ k. has_bytes k && others.1 k);
+          lends = old.lends;
           shared = (one_more_shared memory buffer _ start.1 old.shared.0, old.shared.1);
         }
     agrees {i} (by_input {extent} {is_counted} buffer found rest) passed =
@@ -685,6 +697,7 @@ mod _ (operands : List Value) where
             if_accepted = λ accepted.
                 let others = old.if_accepted accepted in
                 (λ k. new.0 k ∷ others.0 k, λ k. new.1 k && others.1 k);
+            lends = λ k. new.1 k && old.lends k;
             shared = (one_more_shared memory buffer _ new.2 old.shared.0, old.shared.1);
           })
     agrees {i} (by_no_input {extent} {rest = later} p found rest) passed =
@@ -696,6 +709,7 @@ mod _ (operands : List Value) where
             arguments = λ k. is_zero k ∷ old.arguments k;
             rooms = old.rooms;
             if_accepted = λ _. old.if_accepted (no_paths later _ (grind_qf only passed));
+            lends = old.lends;
             shared = old.shared;
           })
     agrees {i} (by_output {extent} {is_counted} buffer found rest) passed =
@@ -709,6 +723,7 @@ mod _ (operands : List Value) where
             rooms = λ k. new.0 k ∷ old.rooms k;
             if_accepted = λ accepted.
                 let others = old.if_accepted accepted in (others.0, λ k. new.1 k && others.1 k);
+            lends = λ k. new.1 k && old.lends k;
             shared = (old.shared.0, one_more_shared memory buffer _ new.2 old.shared.1);
           })
     agrees {i} (by_updated {extent} {form} buffer found rest) passed =
@@ -723,6 +738,7 @@ mod _ (operands : List Value) where
             if_accepted = λ accepted.
                 let others = old.if_accepted (grind_qf only accepted) in
                 (λ k. new.0 k ∷ others.0 k, λ k. new.1 k && others.1 k);
+            lends = λ k. new.1 k && old.lends k;
             shared = (one_more_shared memory buffer _ new.2 old.shared.0,
                 one_more_shared memory buffer _ new.2 old.shared.1);
           })
@@ -735,6 +751,7 @@ mod _ (operands : List Value) where
             arguments = λ k. is_zero k ∷ old.arguments k;
             rooms = old.rooms;
             if_accepted = λ _. old.if_accepted (no_paths later _ (grind_qf only passed));
+            lends = old.lends;
             shared = old.shared;
           })
     agrees {i} (by_no_output {extent} {rest = later} p found rest) passed =
@@ -746,6 +763,7 @@ mod _ (operands : List Value) where
             arguments = λ k. is_zero k ∷ old.arguments k;
             rooms = old.rooms;
             if_accepted = old.if_accepted;
+            lends = old.lends;
             shared = old.shared;
           })
 
@@ -759,6 +777,9 @@ mod _ (operands : List Value) where
     pub stays_held : (memory : Memory) (word : ℕ → ℕ)
         → HoldsFirst most memory word
         → HoldsFirst most memory (counts_in kinds word)
+    pub lends : (memory : Memory) (word : ℕ → ℕ)
+        → HoldsFirst most memory word
+        → buffers_lend (held_by kinds word λ _. 0) ≡ true
     pub is_read : (memory : Memory) (word : ℕ → ℕ)
         → HoldsFirst most memory word
         → (arguments_of itself (held_by kinds word λ _. 0) ≡ footprint.arguments)
@@ -787,6 +808,9 @@ mod _ (operands : List Value) where
       let gives = subst (Gives 0 count kinds) derived.2 derived.1 in
       record {
         stays_held = λ memory word holds. still_held most memory word holds gives;
+        lends = λ memory word holds.
+            (agrees most memory word (λ _. 0) holds kinds
+              (holds_counts most memory word holds gives) gives passed).lends;
         is_read = λ memory word holds.
             let any_bytes =
               agrees most memory word (λ _. 0) holds kinds

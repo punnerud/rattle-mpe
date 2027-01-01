@@ -6,10 +6,11 @@
 #
 # The rattle of DIR/dist (A) compiles the compiler's crates with `object -O3` and links them with `--c-entry` and the
 # same Rust library, with no shim.o and threads.o (B). B does the same again (C). B and C have to be the same bytes,
-# every crate has to be at -O3, and C of ours in the file stops the build. B goes to DIR/dist, and BUILDINFO and
-# SHA256SUMS say how it was made.
+# every crate has to be at -O3, and C of ours in the file stops the build. B goes to DIR/dist, as three files of its
+# own: rattle-aarch64-macos-fast, its checksum in rattle-aarch64-macos-fast.sha256, and BUILDINFO-fast, which says how
+# it was made. BUILDINFO and SHA256SUMS stay as build-native.sh wrote them: a release is the same with and without it.
 #
-# The compiler's crates aren't verified, and no theorem covers this file. That it builds itself to the same bytes
+# It is built from the same sources as A, but its machine code isn't proved. That it builds itself to the same bytes
 # proves nothing about it. It is for those who want a faster compiler; A stays the ordinary one.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -50,14 +51,17 @@ route=$(python3 -B "$tree/tools/rattle-mac/c_halves.py" route "$native/out/shim.
   die "c_halves.py could not read $b"
 case $route in *shim.c* | *threads.c*) die "the file has C of ours: $route" ;; esac
 
-install -m 755 "$b" "$dist/rattle-aarch64-macos-fast"
-{ grep -v '^fast' "$dist/BUILDINFO"
+if "$a" --version > /dev/null 2>&1; then
+  [ "$("$a" --version)" = "$("$b" --version)" ] || die "the two compilers' --version differ"
+fi
+
+name=rattle-aarch64-macos-fast
+install -m 755 "$b" "$dist/$name"
+(cd "$dist" && shasum -a 256 "$name" > "$name.sha256")
+{ grep '^commit ' "$dist/BUILDINFO"
+  echo "ordinary_sha256 $(shasum -a 256 "$a" | cut -c 1-64)"
   echo "fast_sha256 $(shasum -a 256 "$b" | cut -c 1-64)"
   echo "fast_made the compiler's crates at object -O3, by the rattle of this build and then by itself, to the same bytes"
-  echo "fast_verified no: the compiler's crates aren't verified, and no theorem covers this file"
-} > "$dist/BUILDINFO.new"
-mv "$dist/BUILDINFO.new" "$dist/BUILDINFO"
-files=(rattle-aarch64-macos rattle-aarch64-macos-fast)
-[ ! -f "$dist/rattle-lib-aarch64-macos.tar.gz" ] || files+=(rattle-lib-aarch64-macos.tar.gz)
-(cd "$dist" && shasum -a 256 "${files[@]}" BUILDINFO > SHA256SUMS)
-cat "$dist/SHA256SUMS"
+  echo "fast_proved no: built from the same sources as rattle, but its machine code isn't proved"
+} > "$dist/BUILDINFO-fast"
+cat "$dist/BUILDINFO-fast" "$dist/$name.sha256"

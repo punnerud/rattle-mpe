@@ -8,8 +8,9 @@
 
 #[cfg(test)]
 mod tests {
-    use files::{Disk, Files, Memory};
+    use files::{edited, Disk, Files, Memory};
     use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::symlink;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
     use std::{env, fs, process};
@@ -56,6 +57,48 @@ mod tests {
                     .is_err_and(|error| error.kind() == ErrorKind::NotFound)
             );
         }
+
+        Ok(fs::remove_dir_all(directory)?)
+    }
+
+    // A link to itself can't be read, by no user, and that isn't "not found".
+    #[unconfined]
+    fn make_unreadable(path: &str) -> Result<(), Error> {
+        symlink(path, path)?;
+        assert!(
+            Disk.read(path)
+                .is_err_and(|error| error.kind() != ErrorKind::NotFound)
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[unconfined]
+    fn a_failed_second_read_is_an_edit() -> Result<(), Error> {
+        let directory = enter_new_directory()?;
+        fs::write("top.rt", "text")?;
+        Disk.read("top.rt")?;
+
+        fs::remove_file("top.rt")?;
+        make_unreadable("top.rt")?;
+        fs::remove_file("top.rt")?;
+        fs::write("top.rt", "text")?;
+        assert_eq!(edited(), Some(String::from("top.rt")));
+
+        Ok(fs::remove_dir_all(directory)?)
+    }
+
+    #[test]
+    #[unconfined]
+    fn a_file_that_becomes_readable_is_an_edit() -> Result<(), Error> {
+        let directory = enter_new_directory()?;
+        make_unreadable("top.rt")?;
+        // It reads as it did, so there is nothing to refuse.
+        assert_eq!(edited(), None);
+
+        fs::remove_file("top.rt")?;
+        fs::write("top.rt", "text")?;
+        assert_eq!(edited(), Some(String::from("top.rt")));
 
         Ok(fs::remove_dir_all(directory)?)
     }

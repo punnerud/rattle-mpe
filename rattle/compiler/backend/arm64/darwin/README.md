@@ -91,6 +91,7 @@ libSystem. It stands where upstream has the model of Linux.
 | `lemmas/UnmappedHere.antt` | `unmaps_here`: `UnmapPages`, run from its words on any thread, comes back with SP and our registers as they were, if C's `munmap` does what its caller needs. `has_unmap` finds the words in a linked program | proved, on that premise about C |
 | `lemmas/SizedHere.antt` | `sizes_here`: `_borrowed_size`, from hosted's own instructions, answers the length of a spare pair. `frees`: all that a thread asks of both routines to free its memory (`FreesDo`) | proved, on premises about `munmap` and memory |
 | `lemmas/LibraryPanic.antt` | `explains`, `panics`: the written words of a library's panic routine come back as a function does, or never, at the trap, and write only in their frame and C's memory, if `dladdr`, `strnlen` and `writev` come back as functions do. What is printed isn't stated. `LibraryPanicInstance.antt` shows that the premises hold together | proved |
+| `lemmas/LibraryStart.antt` | The written words that start a library's runtime, wait for it, park its main thread and finish: `opens`, `swaps`, `loses`, `wins`, `runs_rounds`, `runs_main`, `parks_enters`, `parks_round`, `reports`, `skips`, `publishes`. Each is of one thread's own steps, with C's functions as premises. `LibraryStartInstance.antt` shows that the premises hold together | proved |
 | `lemmas/Checked.antt` | `panics_is_outside`: a program that writes a message before it aborts is outside the theorem if it has no routine for `write`, because the check refuses it | proved |
 
 The routine of `SpawnCode.antt` (177 words, with its stubs inside) is not what the compiler writes today: 128 words
@@ -435,7 +436,8 @@ leaves by `exit`, so it never returns to C.
   `SaysBorrowedSize` (`abi/ffi/hosted/specs/Entry.antt`), which `hosted` proves of its code. `ending_rests_on_c` and `running_frees` (`AskingC.antt`) put this into both routines of a thread.
 - **Premises about memory there** (`HasSpares`, `CFrees`): the settings still have the default size of a stack that a spare pair was made
   with, each of the pair is `borrowed_size` long, it has 1 MiB below it and lies below 2^47, and the end of ours says where C's starts. A
-  record on a stack has 0 as its size. That `adapters` makes a pair so isn't proved here.
+  record on a stack has 0 as its size. The settings and the pair may be read by the thread as it is once the key has 0 (`Keeps`). Its
+  rights to its own stack wouldn't do: with those alone it may read neither. That `adapters` makes a pair so isn't proved here.
 - **The wrong variants of these**: 6, all refused. 2 change the code, in `variants.py`: the size is taken from another register, or rounded
   to 8 KiB. 2 change what the size is said to be. The other 2 let `munmap` write the way back, or C's spare stack start without 1 MiB below it,
   and show only that these premises are used.
@@ -757,7 +759,7 @@ following.
     row's test (`Calls.antt`) asks for at least one entry, and nothing is assumed or said of such a call. `std` calls
     `poll` with one entry alone (`becomes_writable` in `library/third_party/rust/std/src/net/socket.rt`).
 
-30. **`openat`, `mkdirat`, `unlinkat`, `fchmodat`, `fchownat`, `chdir` and `fstatat` read no byte of the path after its first zero.** It is
+30. **`openat`, `mkdirat`, `unlinkat`, `fchmodat`, `fchownat`, `chdir`, `fstatat` and `readlinkat` read no byte of the path after its first zero.** It is
     assumed of each that of the program's memory macOS reads
     nothing but the path at X1 (X0 for `chdir`), from its first byte up to and including the first zero, and writes nothing. Where Apple's
     published kernel does this: `bsd/vfs/vfs_lookup.c` (`namei` copies the path in with `copyinstr`), `osfmk/arm64/copyio.c`
@@ -765,7 +767,9 @@ following.
     stops after the zero). No order of the accesses is assumed. **A real kernel may read the path once or more, at any time
     before the call returns.** The call holds those bytes until it returns, so no thread of a safe program writes them
     meanwhile and every such read finds what the model's word loaded. (`fstatat`'s 144 bytes at X2 are what the row fills;
-    that macOS writes no byte beyond them is what the row says, as of each buffer that a row fills.) (A remark, which nothing rests on: macOS also copies no
+    that macOS writes no byte beyond them is what the row says, as of each buffer that a row fills. `readlinkat` fills the
+    array at X2, of as many bytes as X3 says, in the same way. A `readlinkat` into no bytes at a pointer other than 1 isn't
+    covered, so nothing is assumed of macOS there; no program makes one.) (A remark, which nothing rests on: macOS also copies no
     more than 1024 bytes, `MAXPATHLEN`, unless the process has asked for long paths.)
 
     **The model's kernel is given more than macOS looks at.** The stand-in reads the path up to its zero, or 4096 bytes where
@@ -774,6 +778,17 @@ following.
     lets it, and the row allows every error below 4095, `ENAMETOOLONG` (63) among them; a scan stores nothing; and that the
     bytes after the 1024th aren't written by another thread during the call asks more of a program, never less (`std`
     borrows the path for the call).
+
+    **A path that can't be read, or has no zero within 4096 bytes.** For each call whose row has a path, `Behaves`
+    says of this what it says of every call: at which registers the thread is at the function, which service that is, and
+    that a thread that is resumed has the registers that the row says (`RowReturns`). It says nothing of memory. The
+    service that the model then gets is a transfer of nothing, and the model's kernel has no answer for it. No program
+    that the theorem speaks of gets there: the row finds its transfer at every call that a source program can make, and
+    the theorem shows that no thread is at a path where it doesn't. So of macOS only this much is assumed here, that a
+    return from such a call is an ordinary return. Tried on 31 December on the M3 Pro (macOS 26.7.2) and the M1
+    (26.7.1), with `openat`, `fstatat`, `readlinkat`, `mkdirat`, `unlinkat`, `fchmodat`, `fchownat` and `chdir`: a path
+    in a page that may not be read and one that runs into such a page give -1 and `EFAULT`, one with no zero gives -1 and
+    `ENAMETOOLONG`, and in all of them the program's memory is as it was.
 
     **Where the path is.** A path that runs to 2^47 or beyond is ruled out in two places: a path outside what the program
     owns by the call's own condition (the source of a safe program can't name one), and a path inside what is loaded or

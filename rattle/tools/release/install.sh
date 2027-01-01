@@ -17,8 +17,10 @@
 #   --from DIR       take the assets from DIR (a downloaded release, or build-native.sh's dist/), no download
 #   --sha256 HEX     also require this sha256 of rattle-aarch64-macos (pin it from the release notes)
 #   --quick          also install checked metadata for experimental --quick builds
-#   --fast           also install PREFIX/bin/rattle-fast, the -O3-built compiler: the same output, faster, and its
-#                    crates aren't verified. RATTLE_FAST=1 makes rattle-mac/build.sh and rattle-prove use it
+#   --fast           also install PREFIX/bin/rattle-fast, a faster compiler: built from the same sources as rattle,
+#                    but its machine code isn't proved. Its asset is checked against its own .sha256 file, rattle
+#                    stays the ordinary one, and only RATTLE_FAST=1 makes rattle-mac/build.sh and rattle-prove use it.
+#                    The library bundle is rattle's, so rattle-fast's first build compiles core..std itself
 #   --no-lib         install the executable only (also what happens, with a note, for a release without a bundle)
 # Downloads use `gh release download` when gh is installed and logged in, else curl.
 set -euo pipefail
@@ -50,14 +52,15 @@ major=$(sw_vers -productVersion | cut -d. -f1)
 bin=rattle-aarch64-macos bundle=rattle-lib-aarch64-macos.tar.gz
 assets=("$bin" SHA256SUMS); [ $lib = 0 ] || assets+=("$bundle")
 [ "$quick" = 0 ] || assets+=(BUILDINFO)
-[ "$fast" = 0 ] || assets+=("$bin-fast")
+[ "$fast" = 0 ] || assets+=("$bin-fast" "$bin-fast.sha256")
 dl=$(mktemp -d "${TMPDIR:-/tmp}/rattle-install.XXXXXX")
 trap 'rm -rf "$dl"' EXIT
 
 # --- fetch ---------------------------------------------------------------------------------------------
 if [ -n "$from" ]; then
   for a in "${assets[@]}"; do
-    if [ "$a" = "$bundle" ] && [ ! -f "$from/$a" ]; then continue; fi
+    # A missing -O3-built compiler gets its own message below.
+    case $a in "$bundle" | "$bin-fast" | "$bin-fast.sha256") [ -f "$from/$a" ] || continue ;; esac
     cp "$from/$a" "$dl/$a" || die "no $a in $from"
   done
   say "assets from $from"
@@ -77,18 +80,23 @@ else
 fi
 
 # --- check ---------------------------------------------------------------------------------------------
+if [ "$fast" = 1 ] && { [ ! -f "$dl/$bin-fast" ] || [ ! -f "$dl/$bin-fast.sha256" ]; }; then
+  die "this release has no $bin-fast and $bin-fast.sha256: leave out --fast, or name a release that has them"
+fi
 # A release made before the bundle existed has none: install the executable alone.
 if [ $lib = 1 ] && { [ ! -f "$dl/$bundle" ] || ! awk -v f="$bundle" '$2 == f || $2 == "*" f { found = 1 } END { exit !found }' "$dl/SHA256SUMS"; }; then
   say "this release has no $bundle: installing the executable only (build.sh then compiles core..std once, 10-20 min)"
   lib=0 assets=("$bin" SHA256SUMS)
   [ "$quick" = 0 ] || assets+=(BUILDINFO)
-  [ "$fast" = 0 ] || assets+=("$bin-fast")
+  [ "$fast" = 0 ] || assets+=("$bin-fast" "$bin-fast.sha256")
 fi
 (cd "$dl" && for a in "${assets[@]}"; do
-   [ "$a" = SHA256SUMS ] && continue
-   line=$(awk -v f="$a" '$2 == f || $2 == "*" f' SHA256SUMS)
-   [ -n "$line" ] || { echo "error: install.sh: SHA256SUMS has no line for $a" >&2; exit 1; }
-   echo "$line" | shasum -a 256 -c - >&2 || { echo "error: install.sh: $a does not match SHA256SUMS" >&2; exit 1; }
+   case $a in SHA256SUMS | *.sha256) continue ;; esac
+   sums=SHA256SUMS
+   [ "$a" != "$bin-fast" ] || sums=$a.sha256
+   line=$(awk -v f="$a" '$2 == f || $2 == "*" f' "$sums")
+   [ -n "$line" ] || { echo "error: install.sh: $sums has no line for $a" >&2; exit 1; }
+   echo "$line" | shasum -a 256 -c - >&2 || { echo "error: install.sh: $a does not match $sums" >&2; exit 1; }
  done) || exit 1
 if [ -n "$pin" ]; then
   got=$(shasum -a 256 "$dl/$bin" | cut -c 1-64)
@@ -101,6 +109,11 @@ for a in "${assets[@]}"; do xattr -d com.apple.quarantine "$dl/$a" 2> /dev/null 
 chmod 755 "$dl/$bin"
 codesign -v "$dl/$bin" || die "codesign -v rejects $bin"
 "$dl/$bin" --help > /dev/null 2>&1 || die "$bin --help failed (exit $?)"
+if [ "$fast" = 1 ]; then  # before anything is installed
+  chmod 755 "$dl/$bin-fast"
+  codesign -v "$dl/$bin-fast" || die "codesign -v rejects $bin-fast"
+  "$dl/$bin-fast" --help > /dev/null 2>&1 || die "$bin-fast --help failed (exit $?)"
+fi
 
 # --- install -------------------------------------------------------------------------------------------
 if [ "$quick" = 1 ]; then
@@ -109,15 +122,18 @@ if [ "$quick" = 1 ]; then
   meta=$prefix/share/rattle/quick
   mkdir -p "$meta"
   install -m 644 "$dl/BUILDINFO" "$dl/SHA256SUMS" "$meta/"
+  # build.sh --quick looks for the running compiler's sum here.
+  [ "$fast" = 0 ] || cat "$dl/$bin-fast.sha256" >> "$meta/SHA256SUMS"
 fi
 mkdir -p "$prefix/bin"
 install -m 755 "$dl/$bin" "$prefix/bin/rattle.new" && mv -f "$prefix/bin/rattle.new" "$prefix/bin/rattle"
 say "installed $prefix/bin/rattle (sha256 $(shasum -a 256 "$prefix/bin/rattle" | cut -c 1-16)...)"
 if [ "$fast" = 1 ]; then
-  chmod 755 "$dl/$bin-fast"
-  codesign -v "$dl/$bin-fast" || die "codesign -v rejects $bin-fast"
   install -m 755 "$dl/$bin-fast" "$prefix/bin/rattle-fast.new" && mv -f "$prefix/bin/rattle-fast.new" "$prefix/bin/rattle-fast"
-  say "installed $prefix/bin/rattle-fast (its crates aren't verified): RATTLE_FAST=1 uses it"
+  say "installed $prefix/bin/rattle-fast: it is built from the same sources as rattle, but its machine code isn't proved."
+  say "rattle stays the one that is used; RATTLE_FAST=1 uses rattle-fast"
+elif [ -e "$prefix/bin/rattle-fast" ]; then
+  say "note: $prefix/bin/rattle-fast is from an earlier install: run again with --fast to renew it, or remove it"
 fi
 if [ $lib = 1 ]; then
   share=$prefix/share/rattle

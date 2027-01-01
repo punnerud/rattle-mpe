@@ -12,7 +12,7 @@ from Arm64.Decode use
 from Arm64.Execute use Access, byte_count, reads, updates, writes
 from Arm64.Richer use load, load_acquire, load_signed, load_signed_32, moves, moves_vector, pair, pair_vector, store, store_release
 from Arm64.State use Registers
-from Rattle.arm64_order.specs.Lemmas.ByShape use c_openat, c_chdir, path_or_whole, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, path_ended, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_getattrlistbulk, int_at, part_of, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, c_fcntl, command_of
+from Rattle.arm64_order.specs.Lemmas.ByShape use c_openat, c_chdir, path_or_whole, c_fstatat, c_readlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, path_ended, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_getattrlistbulk, int_at, part_of, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, c_fcntl, command_of
 from Rattle.arm64_order.specs.Lemmas.Calls use
     call_access, sent_access,
     Op, Sizes, accesses_of, answer, carries_out, chip, clears, creates, gives, only_returns, op_of, pages, sets, tells, macos, tiny, spoils, table_at, table_size, takes, silently, closes,
@@ -372,6 +372,7 @@ same_access (answers c_accept) s u it size = same_stores (answers c_accept) s u 
 same_access (answers c_openat) s u it size = same_loads (answers c_openat) s u _ _ _ _ refl refl it size
 same_access (answers c_chdir) s u it size = same_loads (answers c_chdir) s u _ _ _ _ refl refl it size
 same_access (answers c_fstatat) s u it size = same_stores (answers c_fstatat) s u _ _ _ _ refl refl it size
+same_access (answers c_readlinkat) s u it size = same_stores (answers c_readlinkat) s u _ _ _ _ refl refl it size
 same_access (answers c_mkdirat) s u it size = same_loads (answers c_mkdirat) s u _ _ _ _ refl refl it size
 same_access (answers c_unlinkat) s u it size = same_loads (answers c_unlinkat) s u _ _ _ _ refl refl it size
 same_access (answers c_fchmodat) s u it size = same_loads (answers c_fchmodat) s u _ _ _ _ refl refl it size
@@ -380,6 +381,7 @@ same_access (answers _) _ _ _ _ = refl
 same_access (reads_part c_openat zero) _ _ _ _ = refl
 same_access (reads_part c_chdir zero) _ _ _ _ = refl
 same_access (reads_part c_fstatat zero) _ _ _ _ = refl
+same_access (reads_part c_readlinkat zero) _ _ _ _ = refl
 same_access (reads_part c_mkdirat zero) _ _ _ _ = refl
 same_access (reads_part c_unlinkat zero) _ _ _ _ = refl
 same_access (reads_part c_fchmodat zero) _ _ _ _ = refl
@@ -454,6 +456,35 @@ same_access (reads_part c_fstatat (suc k)) s u it size =
         let access_ : (r : Registers) → accesses_of (reads_part c_fstatat (suc k)) r ≡ some (reads (r.x 1 % 2 ^ 64) (r.x 116 % 2 ^ 64)) =
           λ r. ap (λ (b : Bool). call_access none (path_or_whole b k r)) last in
         same_loads (reads_part c_fstatat (suc k)) s u _ _ _ _ (access_ s) (access_ u) it size
+    by_whole false early = same_byte early (path_ended s) (path_ended u) refl refl it size
+same_access (reads_part c_readlinkat (suc k)) s u it size =
+    by_whole (eqb k 4096) refl
+  where
+    same_byte : eqb k 4096 ≡ false → (ended other : Bool) → path_ended s ≡ ended → path_ended u ≡ other
+        → address_of_it (reads_part c_readlinkat (suc k)) s ≡ address_of_it (reads_part c_readlinkat (suc k)) u
+        → size_of_it (reads_part c_readlinkat (suc k)) s ≡ size_of_it (reads_part c_readlinkat (suc k)) u
+        → does (some (reads_part c_readlinkat (suc k))) s ≡ does (some (reads_part c_readlinkat (suc k))) u
+    same_byte early true true one two _ _ = rw (early, one, two) refl
+    same_byte early false false one two it _ =
+        let address_s : address_of_it (reads_part c_readlinkat (suc k)) s ≡ (s.x 1 % 2 ^ 64 + k) % 2 ^ 64 = rw (early, one) refl in
+        let address_u : address_of_it (reads_part c_readlinkat (suc k)) u ≡ (u.x 1 % 2 ^ 64 + k) % 2 ^ 64 = rw (early, two) refl in
+        let at : (s.x 1 % 2 ^ 64 + k) % 2 ^ 64 ≡ (u.x 1 % 2 ^ 64 + k) % 2 ^ 64 = sym address_s ∙ it ∙ address_u in
+        rw (early, one, two, at) refl
+    same_byte early true false one two _ size =
+        let none_ : size_of_it (reads_part c_readlinkat (suc k)) s ≡ 0 = rw (early, one) refl in
+        let some_ : size_of_it (reads_part c_readlinkat (suc k)) u ≡ 1 % 2 ^ 64 = rw (early, two) refl in
+        absurd (omega only (none_, some_, size))
+    same_byte early false true one two _ size =
+        let none_ : size_of_it (reads_part c_readlinkat (suc k)) u ≡ 0 = rw (early, two) refl in
+        let some_ : size_of_it (reads_part c_readlinkat (suc k)) s ≡ 1 % 2 ^ 64 = rw (early, one) refl in
+        absurd (omega only (none_, some_, size))
+
+    by_whole : (whole : Bool) → eqb k 4096 ≡ whole
+        → does (some (reads_part c_readlinkat (suc k))) s ≡ does (some (reads_part c_readlinkat (suc k))) u
+    by_whole true last =
+        let access_ : (r : Registers) → accesses_of (reads_part c_readlinkat (suc k)) r ≡ some (reads (r.x 1 % 2 ^ 64) (r.x 116 % 2 ^ 64)) =
+          λ r. ap (λ (b : Bool). call_access none (path_or_whole b k r)) last in
+        same_loads (reads_part c_readlinkat (suc k)) s u _ _ _ _ (access_ s) (access_ u) it size
     by_whole false early = same_byte early (path_ended s) (path_ended u) refl refl it size
 same_access (reads_part c_mkdirat (suc k)) s u it size =
     same_byte (path_ended s) (path_ended u) refl refl it size
@@ -855,6 +886,7 @@ same_empty (answers c_openat) s u one other =
 same_empty (answers c_chdir) s u one other =
     empty_loads (answers c_chdir) s _ _ refl one ∙ sym (empty_loads (answers c_chdir) u _ _ refl other)
 same_empty (answers c_fstatat) s u it _ = absurd (omega only it)
+same_empty (answers c_readlinkat) s u one other = rw (one, other) refl
 same_empty (answers c_mkdirat) s u one other =
     empty_loads (answers c_mkdirat) s _ _ refl one ∙ sym (empty_loads (answers c_mkdirat) u _ _ refl other)
 same_empty (answers c_unlinkat) s u one other =
@@ -867,6 +899,7 @@ same_empty (answers _) _ _ _ _ = refl
 same_empty (reads_part c_openat zero) _ _ _ _ = refl
 same_empty (reads_part c_chdir zero) _ _ _ _ = refl
 same_empty (reads_part c_fstatat zero) _ _ _ _ = refl
+same_empty (reads_part c_readlinkat zero) _ _ _ _ = refl
 same_empty (reads_part c_mkdirat zero) _ _ _ _ = refl
 same_empty (reads_part c_unlinkat zero) _ _ _ _ = refl
 same_empty (reads_part c_fchmodat zero) _ _ _ _ = refl
@@ -915,6 +948,27 @@ same_empty (reads_part c_fstatat (suc k)) s u one other = by_whole (eqb k 4096) 
           λ r. ap (λ (b : Bool). call_access none (path_or_whole b k r)) last in
         empty_loads (reads_part c_fstatat (suc k)) s _ _ (access_ s) one
         ∙ sym (empty_loads (reads_part c_fstatat (suc k)) u _ _ (access_ u) other)
+    by_whole false early = at_none early s one ∙ sym (at_none early u other)
+same_empty (reads_part c_readlinkat (suc k)) s u one other = by_whole (eqb k 4096) refl
+  where
+    at_none : eqb k 4096 ≡ false → (t : Registers) → size_of_it (reads_part c_readlinkat (suc k)) t ≡ 0
+        → bare (does (some (reads_part c_readlinkat (suc k))) t) ≡ bare (in_kind (reads_part c_readlinkat (suc k)) none)
+    at_none early t = by_ended (path_ended t) refl
+      where
+        by_ended : (ended : Bool) → path_ended t ≡ ended → size_of_it (reads_part c_readlinkat (suc k)) t ≡ 0
+            → bare (does (some (reads_part c_readlinkat (suc k))) t) ≡ bare (in_kind (reads_part c_readlinkat (suc k)) none)
+        by_ended true is _ = rw (early, is) refl
+        by_ended false is empty =
+            let size_t : size_of_it (reads_part c_readlinkat (suc k)) t ≡ 1 % 2 ^ 64 = rw (early, is) refl in
+            absurd (omega only (size_t, empty))
+
+    by_whole : (whole : Bool) → eqb k 4096 ≡ whole
+        → bare (does (some (reads_part c_readlinkat (suc k))) s) ≡ bare (does (some (reads_part c_readlinkat (suc k))) u)
+    by_whole true last =
+        let access_ : (r : Registers) → accesses_of (reads_part c_readlinkat (suc k)) r ≡ some (reads (r.x 1 % 2 ^ 64) (r.x 116 % 2 ^ 64)) =
+          λ r. ap (λ (b : Bool). call_access none (path_or_whole b k r)) last in
+        empty_loads (reads_part c_readlinkat (suc k)) s _ _ (access_ s) one
+        ∙ sym (empty_loads (reads_part c_readlinkat (suc k)) u _ _ (access_ u) other)
     by_whole false early = at_none early s one ∙ sym (at_none early u other)
 same_empty (reads_part c_mkdirat (suc k)) s u one other = at_none s one ∙ sym (at_none u other)
   where

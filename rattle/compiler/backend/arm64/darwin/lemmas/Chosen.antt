@@ -26,7 +26,7 @@ from Rattle.arm64_order.specs.Lemmas.Calls use
     to_create, to_tell, to_stop, number_of, number_small, same_call, to_call, call_is_for, is_answered,
     first_word_of, to_part, part_call, part_index, is_part, part_is, part_true, part_numbers, numbered, call_numbered
 from Rattle.arm64_order.specs.Lemmas.ByShape use
-    NamedCall, c_openat, c_chdir, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, parts_of
+    NamedCall, c_openat, c_chdir, c_fstatat, c_readlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, c_close, c_lseek, c_fsync, c_ftruncate, c_flock, c_dup2, c_fchmod, c_fchown, c_fchdir, c_fcntl, c_socket, c_listen, c_shutdown, c_kqueue, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_fstat, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, c_kevent, c_setsockopt, c_futimens, c_sigprocmask, c_ioctl, c_bind, c_connect, parts_of
 from Rattle.arm64_order.specs.Lemmas.Calls use scans_path
 from Rattle.arm64_order.specs.Lemmas.ByShape use path_limit
 from Rattle.arm64_order.specs.Lemmas.Calls use to_part
@@ -218,6 +218,7 @@ call_unpaged : (c : NamedCall) → is_for_pages (first_word_of c) ≡ false
 call_unpaged c_openat = refl
 call_unpaged c_chdir = refl
 call_unpaged c_fstatat = refl
+call_unpaged c_readlinkat = refl
 call_unpaged c_mkdirat = refl
 call_unpaged c_unlinkat = refl
 call_unpaged c_fchmodat = refl
@@ -268,6 +269,7 @@ call_unsilent : (c : NamedCall) → is_silent (first_word_of c) ≡ false
 call_unsilent c_openat = refl
 call_unsilent c_chdir = refl
 call_unsilent c_fstatat = refl
+call_unsilent c_readlinkat = refl
 call_unsilent c_mkdirat = refl
 call_unsilent c_unlinkat = refl
 call_unsilent c_fchmodat = refl
@@ -1674,7 +1676,7 @@ mod _ (image : Image) (is_unmap is_map is_other is_create is_close is_mapping is
 
     replies_high : (c : NamedCall) → 0x100000200 ≤ replies_word c
     replies_high c = by_bool (asks_early c)
-        (λ early. early_cases (λ (c : NamedCall). 0x100000200 ≤ replies_word c) omega c early)
+        (λ early. early_cases (λ (c : NamedCall). 0x100000200 ≤ replies_word c) omega omega c early)
         (λ not_early.
           by_bool (scans_path c)
             (λ is.

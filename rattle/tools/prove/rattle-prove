@@ -705,7 +705,7 @@ $(get "$name" proofs)"
   # proofs.bzl: outside the library, a large crate's theorem has 4 threads, since each takes memory.
   threads_here=$threads
   [ "$(get "$name" large)" = 1 ] && [ "$(get "$name" library)" = 0 ] && [ "$threads" -gt 4 ] && threads_here=4
-  theorem_words=(--crate-name "$name" ${libraries[@]+"${libraries[@]}"} --output "$dir/$name.theorem"
+  theorem_words=(--then-typing --crate-name "$name" ${libraries[@]+"${libraries[@]}"} --output "$dir/$name.theorem"
     --threads "$threads_here" "${logic_common[@]}" ${limits_proved[@]+"${limits_proved[@]}"} ${interfaces[@]+"${interfaces[@]}"}
     ${proof_codegen[@]+"${proof_codegen[@]}"} ${own_contracts[@]+"${own_contracts[@]}"} --contracts "$dir/$name.contracts"
     ${selection[@]+"${selection[@]}"} ${proofs[@]+"${proofs[@]}"} ${untracked_words[@]+"${untracked_words[@]}"} "$root")

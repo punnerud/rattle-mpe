@@ -7,7 +7,7 @@ from native.Bool use ltb
 from RattleLinux.Translation use Kind
 from RattleCallTable.Linux.External.Signature use Result, Extent
 from native.Bool use eqb
-from Rattle.arm64_darwin.specs.Behaves use find_of_row, may_ask_row
+from Rattle.arm64_darwin.specs.Behaves use find_of_row, may_ask_row, operands_of_row
 from RattleThreads.Kernel use sent_from
 from Arm64.State use Registers
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌*◌
@@ -40,7 +40,7 @@ from Rattle.arm64_darwin.specs.System use IsDarwin, MayCall, break_word, exits, 
 from Rattle.arm64_theory.specs.Chip use HasWord
 from Rattle.assembler.specs.Lemmas.Running use processor_of
 from Rattle.x64_refinement.specs.Interface use Interface, abi_for
-from Rattle.runtime_theory.specs.Lemmas.SystemCalls use same_front
+from Rattle.runtime_theory.specs.Lemmas.SystemCalls use buffers_lend, same_front
 from RattleDenotation.Operations use Builtin
 from RattleDenotation.Platform use Event, Exchange, SystemCall, Footprint
 from RattleFunction.Operations use IsRoutine
@@ -234,6 +234,27 @@ lends_proc_pidpath word matched = by_test (eqb (word 1) 1)
         let zero_ : word 2 % 2 ^ 32 ≡ 0 = grind only (none_) in
         let nothing : find_of_row proc_pidpath_row word (λ _. 0) ≡ none = rw (zero_, not_one) refl in
         absurd (none-ne-some (transfer_of proc_pidpath_row.name matched.0) (sym nothing ∙ found)))
+      (λ some_. rw (not_one, some_) refl))
+
+-- The row of `readlinkat` (`CalledByRow.readlinkat_is`).
+abbrev pub readlinkat_row : Table.Row
+readlinkat_row = record {
+  name = "readlinkat"; symbol = "readlinkat"; fixed = none; result = Result.wide;
+  kinds = [ Kind.narrow, Kind.path, Kind.output (Extent.items 3 1) true, Kind.wide ]; test = Table.Test.anything;
+}
+
+-- A `readlinkat` that a program can make is one that `Behaves` covers. Its path is read from memory, so that its row
+-- finds no transfer at some bytes says nothing here; that the array may be lent is a fact of the source's memory.
+lends_readlinkat : (word : ℕ → ℕ)
+    → buffers_lend (operands_of_row readlinkat_row word (λ _. 0)) ≡ true
+    → not (same_name readlinkat_row.name "readlinkat" && not (eqb (word 2) 1) && eqb (word 3) 0) ≡ true
+lends_readlinkat word lent = by_test (eqb (word 2) 1)
+    (λ one. rw (one) refl)
+    (λ not_one. by_test (eqb (word 3) 0)
+      (λ none_.
+        let zero_ : word 3 ≡ 0 = grind only (none_) in
+        let nothing : buffers_lend (operands_of_row readlinkat_row word (λ _. 0)) ≡ false = rw (zero_, not_one) refl in
+        absurd (false≢true (sym nothing ∙ lent)))
       (λ some_. rw (not_one, some_) refl))
 
 -- The row of `getattrlistbulk` (`CalledByRow.getattrlistbulk_is`).
@@ -670,11 +691,12 @@ mod _ {quiet : Quiet} {interface : Interface}
           let its_name : row.name ≡ name = path_by_compare row.name name (grind_qf only is_its) in
           let (base, entry, aligned, low, code) = rows name row is_called of_name in
             let covered : (word : ℕ → ℕ) → may_ask_row row word ≡ true
+                → buffers_lend (operands_of_row row word (λ _. 0)) ≡ true
                 → ((footprint : Footprint) × ((bytes : ℕ → ℕ)
                     → (meaning row).accepts (sent_from bytes (transfer_of row.name footprint)) ≡ true
                     → find_of_row row word bytes ≡ some (transfer_of row.name footprint)))
                 → is_covered row word ≡ true =
-            λ word _ matched.
+            λ word _ lent matched.
               let lends : not (same_name row.name "getentropy" && not (eqb (word 0) 0) && not (eqb (word 0) 1) && eqb (word 1) 0) ≡ true =
                 by_test (same_name row.name "getentropy")
                   (λ is.
@@ -768,6 +790,17 @@ mod _ {quiet : Quiet} {interface : Interface}
                         → not (same_name r.name "proc_pidpath" && not (eqb (word 1) 1) && eqb (word 2 % 2 ^ 32) 0) ≡ true)
                       which (lends_proc_pidpath word) matched)
                   (λ isnt. rw (isnt) refl) in
+              let lends_links : not (same_name row.name "readlinkat" && not (eqb (word 2) 1) && eqb (word 3) 0) ≡ true =
+                by_test (same_name row.name "readlinkat")
+                  (λ is.
+                    let which : readlinkat_row ≡ row =
+                      some-injective _ _
+                        (ap row_of (sym (path_by_compare row.name "readlinkat" (grind_qf only (is))) ∙ its_name) ∙ of_name) in
+                    subst (λ (r : Table.Row).
+                        buffers_lend (operands_of_row r word (λ _. 0)) ≡ true
+                        → not (same_name r.name "readlinkat" && not (eqb (word 2) 1) && eqb (word 3) 0) ≡ true)
+                      which (lends_readlinkat word) lent)
+                  (λ isnt. rw (isnt) refl) in
               let lends_getattrlistbulks : not (same_name row.name "getattrlistbulk" && not (eqb (word 2) 0) && not (eqb (word 2) 1) && eqb (word 3) 0) ≡ true =
                 by_test (same_name row.name "getattrlistbulk")
                   (λ is.
@@ -828,6 +861,8 @@ mod _ {quiet : Quiet} {interface : Interface}
                   its_name lends_connects,
                 subst (λ (own : String). not (same_name own "proc_pidpath" && not (eqb (word 1) 1) && eqb (word 2 % 2 ^ 32) 0) ≡ true)
                   its_name lends_paths,
+                subst (λ (own : String). not (same_name own "readlinkat" && not (eqb (word 2) 1) && eqb (word 3) 0) ≡ true)
+                  its_name lends_links,
                 subst (λ (own : String). not (same_name own "getattrlistbulk" && not (eqb (word 2) 0) && not (eqb (word 2) 1) && eqb (word 3) 0) ≡ true)
                   its_name lends_getattrlistbulks,
                 subst (λ (own : String). not (same_name own "kevent" && not (eqb (word 1) 0) && eqb (word 2 % 2 ^ 32) 0) ≡ true)

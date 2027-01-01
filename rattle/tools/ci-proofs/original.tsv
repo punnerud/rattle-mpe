@@ -19,9 +19,9 @@ crate	library/*/tests:* library/*/tests/*	123	open	Tests of the library, which a
 crate	library/*	10	part:x86-library	The library's x86-64 theorems, without the modules that their build files list as unproved
 crate	examples/* tests/* tools/*	160	open	Proved when they are built
 sh_test	compiler:*	1	part:x86	`lemmas_test`, that no spec names a lemma module. `lemmas.py` runs it for x86-64 and for ARM64
-program_test	tests/*	794	hand	On a Mac, see ../arm64-port/upstream-tests/COUNTS.md for the compilers and the counts. A rule in a loop makes many targets, so the counts there are higher
+program_test	tests/*	799	hand	On a Mac, see ../arm64-port/upstream-tests/COUNTS.md for the compilers and the counts. A rule in a loop makes many targets, so the counts there are higher
 errors_test	tests/*	32	hand	The same
-logic_test	tests/*	33	hand	The same
+logic_test	tests/*	34	hand	The same
 rattle_test	tests/*	9	hand	The same
 sh_test	tests/*	8	hand	The same
 imports_test	tests/*	1	hand	The same
@@ -33,7 +33,7 @@ printing_test	*	204	open	The compiler's tests of what it prints
 rattle_test	*	67	open	Tests of the compiler and the tools. `//compiler:runs` has most
 errors_test	*	17	open	Refusals that the compiler and the library have to give
 logic_test	*	4	open	Tests of the prover's steps
-sh_test	*	6	open	Tests of tools, examples and the linked runtime
+sh_test	*	7	open	Tests of tools, examples and the linked runtime
 stack_test	*	6	open	Tests of `stack-depth`
 rust_test	*	3	open	The memory and allocator of the image, and AnTT's part of the compiler
 trusted_test	*	1	part:x86	That the trusted definitions stay apart from the lemmas. `trusted.py` does what the rule does

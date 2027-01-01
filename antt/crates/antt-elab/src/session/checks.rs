@@ -1435,7 +1435,10 @@ fn write_parts(
         rested_on: &|session, own, passed_on| resting.of_a_module(session, own, passed_on),
         name: &|k| names[k].to_string(),
         content: &|k| {
-            let rests_on = reports.get(names[k]).map_or(&[][..], |m| &m.rests_on);
+            // (as the file states it: what a module passes on whole is added to the list that is read, and the hash does not move for it)
+            let rests_on = reports.get(names[k]).map_or(&[][..], |m| {
+                m.rests_on_as_written.as_deref().unwrap_or(&m.rests_on)
+            });
             below::Stated::tie(contents[k].as_deref().unwrap_or_default(), rests_on)
         },
         encode: opts.item_encoder,
@@ -1955,8 +1958,17 @@ fn check_modules_once(
             _ = met.texts.set(graph.texts_read(&idle, resolve));
         }
     }
-    have_stayed(&table, &graph.below).inspect_err(|_| {
-        (opts.cache.iter()).for_each(|cache| _ = below::remove_the_parts(&cache.dir));
+    have_stayed(&table, &graph.below).map_err(|refused| {
+        let Some(cache) = &opts.cache else {
+            return refused;
+        };
+        match below::remove_the_parts(&cache.dir) {
+            Ok(()) => refused,
+            Err(e) => SessionRefused::NotApart(format!(
+                "{refused}. The parts that this check wrote cannot be moved away either ({e}), and a check above would read them: remove {}",
+                cache.dir.join(below::CARRIED).display()
+            )),
+        }
     })?;
     // (Nothing reads these now, and the `imports` below need the room. Threads are worth starting only for a large graph.)
     let done = std::mem::take(&mut graph.done);
@@ -2802,6 +2814,9 @@ pub(crate) fn check_entry_file(
     };
     admit.settle_depends_on_holes(0, None);
     let rests_on = admit.axioms_under_its_own(from, &|of| of == module, &passed_on);
+    // (what it passes on whole is not among its items: C104)
+    let passes_whole: Vec<String> = modules_passed_on.iter().map(|(_, m)| m.clone()).collect();
+    let rests_on = rests::with_what_is_passed_on_whole(&modules, module, rests_on, &passes_whole);
     #[cfg(test)]
     {
         let spoiled = admit.cx().faulted(FaultAt::PackNotReadBack, module);

@@ -101,7 +101,7 @@ def theorem(proof, prove, crate):
     if not empty and crate not in prove.LIBRARY: return proof.theorem(crate)  # with `typing` after it
     depth, unproved, sliced = ([], [], False) if empty else options(prove, crate)
     own = [] if empty else ["--contracts", f"{proof.out}/{crate}.contracts"]
-    proof.must(crate, "theorem", [*depth, *unproved, *proof.words(crate), *own, *proof.antt(crate, "proofs", ""),
+    proof.must(crate, "theorem", ["--then-typing", *depth, *unproved, *proof.words(crate), *own, *proof.antt(crate, "proofs", ""),
                                   *(["--sliced"] if sliced else []), "--untracked", proof.source(crate)], crate + ".theorem")
     if not empty and not sliced: proof.typing(crate)  # a slice's typing is checked again by the verdict
 
@@ -194,7 +194,7 @@ def one_wrong(tree, proof, prove, layers, variant, accepted_in):
             order.remove(owner)
             order.insert(len(order) - 1, owner)
         else:
-            wrong.must(owner, "theorem", [*words, *wrong.words(owner), "--contracts", f"{keep}/{owner}.contracts",
+            wrong.must(owner, "theorem", ["--then-typing", *words, *wrong.words(owner), "--contracts", f"{keep}/{owner}.contracts",
                                           *wrong.antt(owner, "proofs", ""), "--untracked", wrong.source(owner)], owner + ".theorem")
         code, said, _, _ = verdict(wrong, prove, layers, root, order)
         if not code: raise prove.Surprise(f"{name}: the verdict accepted it")

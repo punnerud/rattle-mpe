@@ -19,7 +19,7 @@ FILES = {"--interface", "--codegen-interface", "--contracts", "--checked-logic",
 NAMED = {"--antt", "--logic"}
 PLAIN = {"--target", "--max-type-depth", "--library-crates", "--crate-name", "--only", "--feature", "--no-debug-assertions", "--edition", "--env",
          "--axiom", "--processor", "--unproved-module"}
-ALONE = {"--untracked", "--trial", "--no-callees", "--sliced"}
+ALONE = {"--untracked", "--trial", "--no-callees", "--sliced", "--then-typing"}
 IGNORED = {"--threads"}  # changes the time only
 OUTPUTS = {"--output", "--codegen-output"}
 WAIT = float(os.environ.get("RATTLE_STORE_WAIT", "30"))  # seconds, for another run that has a lock, as it may be paused

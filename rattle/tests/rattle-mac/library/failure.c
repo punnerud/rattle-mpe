@@ -7,8 +7,8 @@
 static int starts;
 
 #ifdef NO_THREAD
-// Compiled with -Dpthread_create=fail_create, including the runtime adapter.
-int fail_create(pthread_t *thread, const pthread_attr_t *attr,
+// panic.o's words, which start the thread, call this one instead of libSystem's.
+int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
                 void *(*entry)(void *), void *arg) {
     ++starts;
     return EAGAIN;

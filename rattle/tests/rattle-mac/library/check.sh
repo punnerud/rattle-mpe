@@ -51,13 +51,24 @@ ar x "$lib" panic.o
 for failure in early_return create_failure; do
     flags=(-arch arm64)
     if [ "$failure" = create_failure ]; then
-        flags+=(-DNO_THREAD -Dpthread_create=fail_create)
+        flags+=(-DNO_THREAD)
     fi
     clang -Wall -Werror -I"$OUT_DIR" "${flags[@]}" \
         "$mac/library/start.c" panic.o "$testdir/failure.c" -o "$failure"
     perl -e 'alarm 10; exec @ARGV or die $!' "./$failure"
     echo "$failure passed"
 done
+
+# The hard cases of a start do what they did when start.c was all C.
+clang -arch arm64 -Wall -Werror -I"$OUT_DIR" "$mac/library/start.c" panic.o "$testdir/behave.c" -o behave
+for how in many nothread fails again cancel fork-before fork-during fork-after; do
+    got=0
+    said=$(./behave $how 2>&1) || got=$?
+    echo "== $how: exit $got"
+    echo "$said" | sed 's|/private/[^ ]*/||'
+done >behaved
+diff "$testdir/behave.expected" behaved
+echo "behave passed"
 
 clang -arch arm64 -Wall -Werror -I"$OUT_DIR" "$mac/library/count.c" "$lib" -o count
 test "$(./count 'one two  three')" = 3
@@ -109,7 +120,7 @@ if nm -gUj "$dyn/libkit.dylib" | grep -Ev '^_(kit_.*|rattle_library_init)$'; the
 fi
 # What start.c and panic.o share stays the library's, though `panic.o`'s are in an object of the compiler's.
 nm -m "$dyn/libkit.dylib" >names
-for name in explain panic state; do
+for name in explain panic finish start_this; do
     grep -Eq "non-external \(was a private external\) _rattle_library_$name$" names
 done
 perl -e 'alarm 30; exec @ARGV or die $!' ./dynamic-c

@@ -53,7 +53,7 @@ pub enum Target {
     DropLocals,
     /// A routine of a program that calls C or that C calls, by hosted's name for it.
     Hosted(&'static str),
-    /// A constant of the object that `link --panic-object` writes. It is data, so no function's symbol.
+    /// A constant or variable of the object that `link --panic-object` writes. It is data, so no function's symbol.
     Constant(&'static str),
 }
 

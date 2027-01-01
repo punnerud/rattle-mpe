@@ -13,6 +13,7 @@ load(":checked.bzl", "CHECKED_ATTRIBUTES", "actions_for")
 load(":limits.bzl", "limit_words")
 load(":logic.bzl", "LogicInfo", unchecked_logic = "logic")
 load(":malloc.bzl", "MALLOC_TUNING")
+load(":words.bzl", "named")
 
 ProofInfo = provider(
     doc = "A proved crate.",
@@ -131,7 +132,7 @@ def _prover_action(ctx, step, logic, output, threads, arguments, inputs, other_o
     common.add_all(axiom_words(ctx))
     common.add("--logic-hashes", logic.hashes)
     for name, root in logic.roots.items():
-        common.add("--logic", "%s=%s" % (name, root.dirname))
+        common.add("--logic", named(name, root.dirname))
 
     return dict(
         arguments = [common] + arguments,
@@ -206,7 +207,7 @@ def if_io_tests(ctx, interfaces):
     return [word for file in interfaces for word in ["--if-io-tests", file.path]] if is_io_harness(ctx) else []
 
 def _antt_files(ctx, option, folder, files):
-    return [word for file in files for word in [option, "%s=%s" % (antt_name(ctx, folder, file), file.path)]]
+    return [word for file in files for word in [option, named(antt_name(ctx, folder, file), file.path)]]
 
 def _run_crate_step(ctx, step, interfaces, codegen_interfaces, contracts, options, other_inputs, other_outputs = [], extension = None):
     arguments = ctx.actions.args()
@@ -257,9 +258,11 @@ def prove_crate(ctx, interfaces, codegen_interfaces, is_shared):
 
         # A harness reads the contracts, so its verdict needs a theorem that has their records.
         if ctx.attr.keeps_tests:
-            linked = _run_crate_step(ctx, "theorem", interfaces, codegen_interfaces, direct + [contracts], options, passed + [passed_on, records] + proofs, extension = "linked-theorem")
+            linked = _run_crate_step(ctx, "theorem", interfaces, codegen_interfaces, direct + [contracts], options + ["--then-typing"], passed + [passed_on, records] + proofs, extension = "linked-theorem")
     else:
+        # The typing step follows.
         options += ["--sliced"] if ctx.attr.sliced else []
+        options += ["--then-typing"]
         untyped = _run_crate_step(ctx, "theorem", interfaces, codegen_interfaces, direct + [contracts], options, passed + [passed_on, records] + proofs)
         arguments = ctx.actions.args().add_all(below, before_each = "--contracts").add(untyped)
         arguments.add_all(["--sliced"] if ctx.attr.sliced else [])

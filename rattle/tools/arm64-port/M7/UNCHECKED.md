@@ -67,13 +67,35 @@ Libraries that a program links (libSystem, and C of its own) are not ours and ar
   `spawn_itself` of a Rattle-only program.
 - **A library** (`library.sh`, and `rattle-build` for cargo) is outside the claim of M7.6:
   `tools/rattle-mac/library/start.c`; a dylib also has an object from `rattle link --pin-object` (tested, not proved); with `--catch-panics` also `catch.c`,
-  `catch.s` and a generated `stubs.s`. None is proved. Unproved code of ours in it: that `rattle_library_init` finds the
+  `catch.s` and a generated `stubs.s`. None is proved. **With `--catch-panics`, `catch.c`, `catch.s` and the generated
+  stubs are our unproved code, and the lemmas of `panic.o` don't describe that build**: its object's panic routine and
+  imports are changed. The Python package builds with it unless `catch_panics=False`. Unproved code of ours in it: that `rattle_library_init` finds the
   other Rattle libraries of the process and starts them (a dyld callback and a list, in `start.c`).
-  `NAME_library_init` starts one library without any of that, so it is the call that a proof can cover first. The panic routine and what it says before the start are written
-  words (`panic.o`, `link --panic-object`), with a lemma (`darwin/lemmas/LibraryPanic.antt`): it never comes back to its
-  caller and writes only in its frame and in C's memory. **What it prints isn't stated** (`messages.c` compares it), what
-  `dladdr`, `strnlen` and `writev` do is a premise, and that `ld` turns the GOT load of the state's address into `ADRP`
-  and `ADD` is tested (`check.sh`), not proved. `darwin/threads.c` and `darwin/shim.c` are no longer in a library.
+  The panic routine, and how a library's runtime is started, waited for, parked and finished, are written words
+  (`panic.o`, `link --panic-object`), with lemmas (`darwin/lemmas/LibraryPanic.antt` and `LibraryStart.antt`). **What
+  isn't stated of them:**
+  - **Every lemma is of one thread's own steps.** Shared words may hold anything at each call that blocks. No theorem
+    says that at most one thread makes the start thread, that a thread which reads a state other than "not started" also
+    sees the error that was stored before it, or that a waiter is always woken. The words are written for that (`SWPAL`;
+    `STR` of the error before `STLR` of the state; `DMB ISH` after the load; `__ulock_wait2` compares the value), and
+    the tests run it, but nothing proves it.
+  - **The claim is three lemmas, joined by hand.** `opens` ends before the `SWPAL`, `swaps` is that one access,
+    `loses` and `wins` go on from the word after it. The joint takes for granted that nothing but this thread changes its
+    registers and its frame between them. What other threads may do there: change the once word before the access
+    (`swaps` is for whatever it holds) and the state and error words at any time (read only later). No lemma says that
+    the thread which got 0 is the only one that did.
+  - **A run of the wait needn't end.** `runs_rounds` says for every `n` that it has returned or made `n` rounds.
+  - **What C's functions do is a premise**, `pthread_create`, `pthread_detach`, `__ulock_wait2`, `__ulock_wake`,
+    `_NSGetArgc`, `_NSGetArgv`, `_NSGetEnviron`, `memcpy`, `dladdr`, `strnlen`, `strerror`, `writev` and
+    `rattle_build_start` among them: each comes back as a function does.
+  - **What is printed isn't stated**, by the panic nor by a start that fails; tests compare it.
+  - **The entry of a failed or finished start is in pieces**: `reports` and `skips` end where `publishes` begins. They
+    aren't one lemma.
+  - **The GOT.** `panic` and `finish` hand `dladdr` their own address, which the object asks for through the GOT; that
+    `ld` makes `ADRP` and `ADD` of it, as the lemmas have it, is tested (`check.sh`), not proved. The shared words are
+    reached by `ADRP` and `ADD` as written.
+  - That the built object has these words, except where the linker fills them in, is tested (`routine_words.py`), not
+    proved. `darwin/threads.c` and `darwin/shim.c` are no longer in a library.
 - **`build.sh --o3` and `--unproved-o3`** (LLVM) are outside the claim: `tools/variant-b-llvm/rt/rt.c`, `sys_darwin.c`, a
   generated `.sys.c` and `darwin/shim.c`, and LLVM itself. That route alone still links `shim.c`.
 - The C files of `darwin/` stay in the tree: the runtime of the older encoder, which the compiler's own binary has, names
@@ -427,6 +449,9 @@ bytes that no word has stored yet. The path stays held until the call returns: a
 that time is a data race in the model (`sends_are_pinned`), so the theorem about a safe program's runs has none. A part
 word's buffer is now said at the word's own index (`run_call`, `said_of_two`, `said_of_loads`); of every other call a word
 that says anything is the first (`said_is_first`), so what they say of those is what they said.
+**`readlinkat`** is the 82nd, and 13 names are not followed. Its stand-in is `fstatat`'s, with a fill of as many bytes as
+the call asks, and its result is a whole register. What is said above of the reply that is on the trace before a byte is
+stored, and of the path that stays held, is true of it too. `std::fs::read_link` and, at a link, `canonicalize` call it.
 For the four after `openat`, one program whose thread calls each of them by its name in `std::os::macos` was built with
 `--prove` on 30 December: at `-O3` and `--baseline` the build said "covered by the theorem: yes", and it ran. The same
 with `std::fs::create_dir` and `remove_file` was covered "in part", up to the first call of `fstatat`. There is no kernel
@@ -457,7 +482,9 @@ such buffer, so they find no transfer there, and `Behaves` assumes nothing of it
 buffer is of 0 bytes with a pointer other than 1, or whose address is of 0 bytes with a pointer that is neither null nor 1
 (`lends_sendto`, `darwin/lemmas/NamedServing.antt`). And for a `bind` or a `connect` whose address is of 0 bytes with a
 pointer that is neither null nor 1 (`lends_bind`, `lends_connect`); `std` never makes one (`Socket::bind` and `try_connect`
-refuse an address of 0 bytes). And for a `proc_pidpath` of no bytes at a pointer other than 1 (`lends_proc_pidpath`). And for a `getattrlistbulk` with a
+refuse an address of 0 bytes). And for a `proc_pidpath` of no bytes at a pointer other than 1 (`lends_proc_pidpath`).
+And for a `readlinkat` into no bytes at a pointer other than 1 (`lends_readlinkat`), which no program makes: every
+buffer of a source program may be lent (`IsReading.lends`, `runtime/theory/lemmas/SystemCalls.antt`). And for a `getattrlistbulk` with a
 buffer of no bytes at a pointer that is neither null nor 1 (`lends_getattrlistbulk`): a program with threads is followed only
 up to a call of `getattrlistbulk` with an empty buffer at another address than 1 or null. And for a `kevent` that is
 given no change but a pointer to a list of changes that isn't null, or room for no event (`lends_kevent_changes`,
@@ -475,9 +502,9 @@ with no change and room for no event, used as a sleep, is one of them.
 What it takes, and what the theorem about threads has of it from
 the build:
 
-- **Assumed of macOS (`dyld` and libSystem): `GuardedAlone`** (`arm64/darwin/specs/Spoken.antt`). `dyld` gives fifty-seven functions
+- **Assumed of macOS (`dyld` and libSystem): `GuardedAlone`** (`arm64/darwin/specs/Spoken.antt`). `dyld` gives fifty-eight functions
   that the proofs need to have alone (`mmap`, `mprotect`, `munmap`, `pthread_create`, `write`, `read`, `__ulock_wait2`,
-  `__ulock_wake`, `sched_yield`, `_kernelrpc_mach_vm_map_trap`, `write$NOCANCEL`, the fifteen calls by name above, `getentropy`, `clock_gettime`, `pread`, `pwrite`, `sendto`, `nanosleep`, `__fcntl`, `setsockopt`, `futimens`, `sigprocmask`, `__ioctl`, `bind`, `connect`, `fstat`, `pipe`, `socketpair`, `proc_pidpath`, `fcopyfile`, `getattrlistbulk`, `kevent`, `getsockname`, `getpeername`, `accept`, `__openat`, `mkdirat`, `unlinkat`, `fchmodat`, `fchownat`, `chdir` and `fstatat`) and our `mapping_place` addresses of their own, apart from
+  `__ulock_wake`, `sched_yield`, `_kernelrpc_mach_vm_map_trap`, `write$NOCANCEL`, the fifteen calls by name above, `getentropy`, `clock_gettime`, `pread`, `pwrite`, `sendto`, `nanosleep`, `__fcntl`, `setsockopt`, `futimens`, `sigprocmask`, `__ioctl`, `bind`, `connect`, `fstat`, `pipe`, `socketpair`, `proc_pidpath`, `fcopyfile`, `getattrlistbulk`, `kevent`, `getsockname`, `getpeername`, `accept`, `__openat`, `mkdirat`, `unlinkat`, `fchmodat`, `fchownat`, `chdir`, `fstatat` and `readlinkat`) and our `mapping_place` addresses of their own, apart from
   those of the other functions that the proofs ask about. Not of every name: macOS exports `__mprotect` at `mprotect`'s
   address. `arm64/darwin/tests/guarded_alone.py` asks a Mac's `dlsym`, in the `hardware` job. It passed on macOS 26 (M3 and
   M1, ten names; `write$NOCANCEL`, the eleventh, on the M3 with macOS 26.7.2 alone; macOS 26.7.1 on the M1, with its Python 3.9).

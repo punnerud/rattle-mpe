@@ -136,6 +136,9 @@ pub mod CEntry
 -- What a library says and how it ends when a panic reaches it.
 pub mod LibraryPanic
 pub mod LibraryPanicInstance
+-- How a library's runtime is started, waited for and kept.
+pub mod LibraryStart
+pub mod LibraryStartInstance
 pub mod NewThread
 pub mod KeepingBytes
 pub mod JoinedThread

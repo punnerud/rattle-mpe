@@ -24,7 +24,7 @@ from std.List use all
 from std.Option use none-ne-some
 from std.Bool use not
 from X86.Std.List use ◌∈◌
-from Rattle.arm64_darwin.specs.Lemmas.NamedServing use getentropy_row, pread_row, pwrite_row, sendto_row, bind_row, connect_row
+from Rattle.arm64_darwin.specs.Lemmas.NamedServing use getentropy_row, pread_row, pwrite_row, readlinkat_row, sendto_row, bind_row, connect_row
 from RattleLinux.Translation use may_lend
 from RattleLanguage.Options use only_if
 use RattleLanguage.Options
@@ -42,7 +42,7 @@ from Rattle.arm64_order.specs.Lemmas.ByShape use
     fcntl_fills,
     long_at, part_of, sends_of,
     NamedCall, Gives, Shape, arguments_of_call, as_int, as_long, as_unsigned, as_length, is_failed, c_close, c_dup2, c_fchdir, c_fchmod, c_fchown, c_fcntl,
-    fills_of, c_flock, c_fsync, c_ftruncate, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_openat, c_chdir, c_fstatat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_fstat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, parts_of, part_stored, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, int_at, kevent_name, kevent_arguments, kevent_part, kevent_fills, kevent_shape, events_shape, c_kevent, c_kqueue, c_listen, c_lseek, c_shutdown, c_socket, command_of, count_of,
+    fills_of, c_flock, c_fsync, c_ftruncate, c_getpid, c_getuid, c_getentropy, c_clock_gettime, c_pread, c_pwrite, c_sendto, c_nanosleep, c_openat, c_chdir, c_fstatat, c_readlinkat, c_mkdirat, c_unlinkat, c_fchmodat, c_fchownat, c_fstat, c_getsockname, c_getsockopt, c_poll, c_getpeername, c_accept, parts_of, part_stored, c_pipe, c_socketpair, c_proc_pidpath, c_fcopyfile, c_getattrlistbulk, int_at, kevent_name, kevent_arguments, kevent_part, kevent_fills, kevent_shape, events_shape, c_kevent, c_kqueue, c_listen, c_lseek, c_shutdown, c_socket, command_of, count_of,
     error_of, fcntl_arguments, fcntl_name, fcntl_shape, is_failure, kept_word, low_of, name_of, result_of, shape_of, small_shape,
     unsigned_shape, wide_shape, zero_shape
 from RattleCallTable.Linux.External.Signature use Result
@@ -425,6 +425,17 @@ shape_is c_poll _ = record { fits = omega; some_success = omega; some_error = om
 shape_is c_openat _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
 shape_is c_chdir _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
 shape_is c_fstatat _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
+shape_is c_readlinkat s =
+    by_test (ltb (long_at s 3) (2 ^ 63))
+      (λ is.
+        let below : long_at s 3 < 2 ^ 63 = grind only (is) in
+        subst⁻¹ (λ (top : ℕ). IsShape record { gives = as_long; limit = top; errors = 4095 })
+          (ap (λ (b : Bool). cond b (long_at s 3 + 1) (2 ^ 63)) is)
+          (record { fits = omega only (below); some_success = omega; some_error = omega; errors_fit = omega }))
+      (λ isnt.
+        subst⁻¹ (λ (top : ℕ). IsShape record { gives = as_long; limit = top; errors = 4095 })
+          (ap (λ (b : Bool). cond b (long_at s 3 + 1) (2 ^ 63)) isnt)
+          (record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }))
 shape_is c_mkdirat _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
 shape_is c_unlinkat _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
 shape_is c_fchmodat _ = record { fits = omega; some_success = omega; some_error = omega; errors_fit = omega }
@@ -491,6 +502,7 @@ function_of c_poll = 95 ∷ codes "poll"
 function_of c_openat = 95 ∷ (codes "__" ++ codes "openat")
 function_of c_chdir = 95 ∷ (codes "chdir")
 function_of c_fstatat = 95 ∷ (codes "fstatat")
+function_of c_readlinkat = 95 ∷ (codes "readlinkat")
 function_of c_mkdirat = 95 ∷ (codes "mkdirat")
 function_of c_unlinkat = 95 ∷ (codes "unlinkat")
 function_of c_fchmodat = 95 ∷ (codes "fchmodat")
@@ -564,6 +576,7 @@ abbrev pub has_room : NamedCall → (word : ℕ → ℕ) → Bool
 has_room c_getentropy word = eqb (word 0) 0 || eqb (word 0) 1 || ltb 0 (word 1)
 has_room c_pread word = eqb (word 1) 1 || ltb 0 (word 2)
 has_room c_pwrite word = eqb (word 1) 1 || ltb 0 (word 2)
+has_room c_readlinkat word = eqb (word 2) 1 || ltb 0 (word 3)
 has_room c_sendto word =
     (eqb (word 1) 1 || ltb 0 (word 2)) && (eqb (word 4) 0 || eqb (word 4) 1 || ltb 0 (word 5 % 2 ^ 32))
 has_room c_nanosleep word = ltb 0 (word 0)
@@ -1344,6 +1357,56 @@ pread_is s = record {
               ap (λ (b : Bool). cond b (s.x 2 % 2 ^ 64 + 1) (2 ^ 63)) isnt in
             let under : count < 2 ^ 63 = subst (λ (top : ℕ). count < top) limit small in
             let big : ¬ (s.x 2 % 2 ^ 64 < 2 ^ 63) = λ low. absurd (false≢true (sym isnt ∙ grind_qf only (low))) in
+            done trace memory count (omega only (under, big)) under)
+    go _ _ (negsuc error) small =
+        let below : ltb error 4095 ≡ true = grind_qf only (small) in
+        grind_qf only (below)
+
+-- The same for `readlinkat`: the path as of `fstatat`, and the target in the buffer at X2, as `pread` fills one.
+pub readlinkat_is : (s : Registers) → IsRowOf c_readlinkat s readlinkat_row
+readlinkat_is s = record {
+      named = refl;
+      function = refl;
+      transfers = λ _ bytes.
+          let size : ℕ = path_length (path_from c_readlinkat bytes s) in
+          let small : size ≤ path_limit = (length_is_path (path_from c_readlinkat bytes s)).within in
+          let small_word : size % 2 ^ 64 ≡ size = omega only (small) in
+          let read : path_size bytes 4096 (s.x 1 % 2 ^ 64) ≡ size % 2 ^ 64 =
+            sym (path_read c_readlinkat bytes s) ∙ sym small_word in
+          let whole : (s.x 3 % 2 ^ 64) * 1 ≡ s.x 3 % 2 ^ 64 = omega only [] in
+          rw (whole)
+            (ap (λ (read_ : ℕ). record {
+              name = "readlinkat"; arguments = [ s.x 0 % 2 ^ 64 % 2 ^ 32, s.x 3 % 2 ^ 64 ];
+              sent = [ range (s.x 1 % 2 ^ 64) read_ ]; unshown = 0; filled = [ range (s.x 2 % 2 ^ 64) (s.x 3 % 2 ^ 64) ];
+              lent = none;
+            }) read);
+      allows = λ trace result memory within. go trace memory result within;
+    }
+  where
+    done : (trace : List Event) (memory : ℕ → ℕ) (count : ℕ) → count ≤ s.x 3 % 2 ^ 64 → count < 2 ^ 63
+        → (meaning readlinkat_row).allows trace record { request = request_for (asked_by c_readlinkat s) (sent_from memory (asked_by c_readlinkat s)); received = received_of (asked_by c_readlinkat s) s; result = pos count } ≡ true
+    done trace memory count within_ low =
+        let is = succeeds count (2 ^ 63) low (omega only []) in
+        let from : ℕ = s.x 2 % 2 ^ 64 in
+        let enough : leb (count * 1) (length (bytes_in (λ a. kept_byte s (a - from)) from (s.x 3 % 2 ^ 64))) ≡ true =
+          subst⁻¹ (λ (n : ℕ). leb (count * 1) n ≡ true) (buffer_length (λ a. kept_byte s (a - from)) from (s.x 3 % 2 ^ 64))
+            (grind_qf only (within_)) in
+        rw (is.0, enough) refl
+    go : (trace : List Event) (memory : ℕ → ℕ) (result : ℤ) → InShape (shape_of c_readlinkat s) result
+        → (meaning readlinkat_row).allows trace record { request = request_for (asked_by c_readlinkat s) (sent_from memory (asked_by c_readlinkat s)); received = received_of (asked_by c_readlinkat s) s; result = result } ≡ true
+    go trace memory (pos count) small =
+        by_test (ltb (s.x 3 % 2 ^ 64) (2 ^ 63))
+          (λ is.
+            let limit : (shape_of c_readlinkat s).limit ≡ s.x 3 % 2 ^ 64 + 1 =
+              ap (λ (b : Bool). cond b (s.x 3 % 2 ^ 64 + 1) (2 ^ 63)) is in
+            let below : s.x 3 % 2 ^ 64 < 2 ^ 63 = grind only (is) in
+            let under : count < s.x 3 % 2 ^ 64 + 1 = subst (λ (top : ℕ). count < top) limit small in
+            done trace memory count (omega only (under)) (omega only (under, below)))
+          (λ isnt.
+            let limit : (shape_of c_readlinkat s).limit ≡ 2 ^ 63 =
+              ap (λ (b : Bool). cond b (s.x 3 % 2 ^ 64 + 1) (2 ^ 63)) isnt in
+            let under : count < 2 ^ 63 = subst (λ (top : ℕ). count < top) limit small in
+            let big : ¬ (s.x 3 % 2 ^ 64 < 2 ^ 63) = λ low. absurd (false≢true (sym isnt ∙ grind_qf only (low))) in
             done trace memory count (omega only (under, big)) under)
     go _ _ (negsuc error) small =
         let below : ltb error 4095 ≡ true = grind_qf only (small) in
@@ -2461,6 +2524,7 @@ base_row c_poll = poll_row
 base_row c_openat = openat_row
 base_row c_chdir = chdir_row
 base_row c_fstatat = fstatat_row
+base_row c_readlinkat = readlinkat_row
 base_row c_mkdirat = mkdirat_row
 base_row c_unlinkat = unlinkat_row
 base_row c_fchmodat = fchmodat_row
@@ -2510,6 +2574,7 @@ plain_row c_poll _ = poll_row
 plain_row c_openat _ = openat_row
 plain_row c_chdir _ = chdir_row
 plain_row c_fstatat _ = fstatat_row
+plain_row c_readlinkat _ = readlinkat_row
 plain_row c_mkdirat _ = mkdirat_row
 plain_row c_unlinkat _ = unlinkat_row
 plain_row c_fchmodat _ = fchmodat_row
@@ -2561,6 +2626,7 @@ has_row_for c_poll _ = true
 has_row_for c_openat _ = true
 has_row_for c_chdir _ = true
 has_row_for c_fstatat _ = true
+has_row_for c_readlinkat _ = true
 has_row_for c_mkdirat _ = true
 has_row_for c_unlinkat _ = true
 has_row_for c_fchmodat _ = true
@@ -2610,6 +2676,7 @@ known_of_room c_poll _ _ = refl
 known_of_room c_openat _ _ = refl
 known_of_room c_chdir _ _ = refl
 known_of_room c_fstatat _ _ = refl
+known_of_room c_readlinkat _ _ = refl
 known_of_room c_mkdirat _ _ = refl
 known_of_room c_unlinkat _ _ = refl
 known_of_room c_fchmodat _ _ = refl
@@ -2661,6 +2728,7 @@ known_moved c_poll _ _ _ _ = refl
 known_moved c_openat _ _ _ _ = refl
 known_moved c_chdir _ _ _ _ = refl
 known_moved c_fstatat _ _ _ _ = refl
+known_moved c_readlinkat _ _ _ _ = refl
 known_moved c_mkdirat _ _ _ _ = refl
 known_moved c_unlinkat _ _ _ _ = refl
 known_moved c_fchmodat _ _ _ _ = refl
@@ -2722,6 +2790,7 @@ plain_is c_poll s _ = poll_is s
 plain_is c_openat s _ = openat_is s
 plain_is c_chdir s _ = chdir_is s
 plain_is c_fstatat s _ = fstatat_is s
+plain_is c_readlinkat s _ = readlinkat_is s
 plain_is c_mkdirat s _ = mkdirat_is s
 plain_is c_unlinkat s _ = unlinkat_is s
 plain_is c_fchmodat s _ = fchmodat_is s
@@ -2848,6 +2917,7 @@ by_bytes c_poll = true
 by_bytes c_openat = true
 by_bytes c_chdir = true
 by_bytes c_fstatat = true
+by_bytes c_readlinkat = true
 by_bytes c_mkdirat = true
 by_bytes c_unlinkat = true
 by_bytes c_fchmodat = true
@@ -3030,6 +3100,7 @@ served c_poll _ _ one = absurd (false≢true (sym one))
 served c_openat _ _ one = absurd (false≢true (sym one))
 served c_chdir _ _ one = absurd (false≢true (sym one))
 served c_fstatat _ _ one = absurd (false≢true (sym one))
+served c_readlinkat _ _ one = absurd (false≢true (sym one))
 served c_mkdirat _ _ one = absurd (false≢true (sym one))
 served c_unlinkat _ _ one = absurd (false≢true (sym one))
 served c_fchmodat _ _ one = absurd (false≢true (sym one))
@@ -3135,6 +3206,7 @@ same_asked c_poll _ _ _ zero one two _ _ _ = rw (zero, one, two) refl
 same_asked c_openat _ _ _ zero one two three _ _ = rw (zero, one, two, three) refl
 same_asked c_chdir _ _ _ zero _ _ _ _ _ = rw (zero) refl
 same_asked c_fstatat _ _ _ zero one two three _ _ = rw (zero, one, two, three) refl
+same_asked c_readlinkat _ _ _ zero one two three _ _ = rw (zero, one, two, three) refl
 same_asked c_mkdirat _ _ _ zero one two _ _ _ = rw (zero, one, two) refl
 same_asked c_unlinkat _ _ _ zero one two _ _ _ = rw (zero, one, two) refl
 same_asked c_fchmodat _ _ _ zero one two three _ _ = rw (zero, one, two, three) refl
@@ -3165,7 +3237,7 @@ same_asked c_accept _ _ _ zero one two _ _ _ = rw (zero, one, two) refl
 -- The call whose row has this name, and `fcntl` of any other name.
 abbrev pub call_of_name : String → NamedCall
 call_of_name name =
-    cond (same_name name "openat") c_openat (cond (same_name name "mkdirat") c_mkdirat (cond (same_name name "unlinkat") c_unlinkat (cond (same_name name "fchmodat") c_fchmodat (cond (same_name name "fchownat") c_fchownat (cond (same_name name "chdir") c_chdir (cond (same_name name "fstatat") c_fstatat (cond (same_name name "poll") c_poll (cond (same_name name "getsockname") c_getsockname (cond (same_name name "getsockopt_error") c_getsockopt (cond (same_name name "getsockopt_broadcast") c_getsockopt (cond (same_name name "getsockopt_rcvtimeo") c_getsockopt (cond (same_name name "getsockopt_sndtimeo") c_getsockopt (cond (same_name name "getsockopt_nodelay") c_getsockopt (cond (same_name name "getsockopt_ip_ttl") c_getsockopt (cond (same_name name "getsockopt_ip_multicast_ttl") c_getsockopt (cond (same_name name "getsockopt_ip_multicast_loop") c_getsockopt (cond (same_name name "getsockopt_ipv6_multicast_loop") c_getsockopt (cond (same_name name "getpeername") c_getpeername (cond (same_name name "accept") c_accept (cond (same_name name "close") c_close (cond (same_name name "lseek") c_lseek (cond (same_name name "fsync") c_fsync (cond (same_name name "ftruncate") c_ftruncate (cond (same_name name "flock") c_flock (cond (same_name name "dup2") c_dup2 (cond (same_name name "fchmod") c_fchmod (cond (same_name name "fchown") c_fchown (cond (same_name name "fchdir") c_fchdir (cond (same_name name "socket") c_socket (cond (same_name name "listen") c_listen (cond (same_name name "shutdown") c_shutdown (cond (same_name name "kqueue") c_kqueue (cond (same_name name "getpid") c_getpid (cond (same_name name "getuid") c_getuid (cond (same_name name "getentropy") c_getentropy ((cond (same_name name "clock_gettime") c_clock_gettime (cond (same_name name "pread") c_pread (cond (same_name name "pwrite") c_pwrite (cond (same_name name "sendto") c_sendto (cond (same_name name "nanosleep") c_nanosleep (cond (same_name name "setsockopt_reuseaddr") c_setsockopt (cond (same_name name "setsockopt_broadcast") c_setsockopt (cond (same_name name "setsockopt_nosigpipe") c_setsockopt (cond (same_name name "setsockopt_rcvtimeo") c_setsockopt (cond (same_name name "setsockopt_sndtimeo") c_setsockopt (cond (same_name name "setsockopt_nodelay") c_setsockopt (cond (same_name name "setsockopt_ip_ttl") c_setsockopt (cond (same_name name "setsockopt_ip_multicast_ttl") c_setsockopt (cond (same_name name "setsockopt_ip_multicast_loop") c_setsockopt (cond (same_name name "setsockopt_ip_add_membership") c_setsockopt (cond (same_name name "setsockopt_ip_drop_membership") c_setsockopt (cond (same_name name "setsockopt_ipv6_v6only") c_setsockopt (cond (same_name name "setsockopt_ipv6_multicast_loop") c_setsockopt (cond (same_name name "setsockopt_ipv6_add_membership") c_setsockopt (cond (same_name name "setsockopt_ipv6_drop_membership") c_setsockopt (cond (same_name name "futimens") c_futimens (cond (same_name name "sigprocmask_block") c_sigprocmask (cond (same_name name "ioctl_tiocgeta") c_ioctl (cond (same_name name "ioctl_fionbio") c_ioctl (cond (same_name name "bind") c_bind (cond (same_name name "connect") c_connect (cond (same_name name "fstat") c_fstat (cond (same_name name "pipe") c_pipe (cond (same_name name "socketpair") c_socketpair (cond (same_name name "proc_pidpath") c_proc_pidpath (cond (same_name name "fcopyfile_data") c_fcopyfile (cond (same_name name "getattrlistbulk") c_getattrlistbulk (cond (same_name name "kevent") c_kevent (cond (same_name name "kevent_change") c_kevent c_fcntl))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+    cond (same_name name "readlinkat") c_readlinkat (cond (same_name name "openat") c_openat (cond (same_name name "mkdirat") c_mkdirat (cond (same_name name "unlinkat") c_unlinkat (cond (same_name name "fchmodat") c_fchmodat (cond (same_name name "fchownat") c_fchownat (cond (same_name name "chdir") c_chdir (cond (same_name name "fstatat") c_fstatat (cond (same_name name "poll") c_poll (cond (same_name name "getsockname") c_getsockname (cond (same_name name "getsockopt_error") c_getsockopt (cond (same_name name "getsockopt_broadcast") c_getsockopt (cond (same_name name "getsockopt_rcvtimeo") c_getsockopt (cond (same_name name "getsockopt_sndtimeo") c_getsockopt (cond (same_name name "getsockopt_nodelay") c_getsockopt (cond (same_name name "getsockopt_ip_ttl") c_getsockopt (cond (same_name name "getsockopt_ip_multicast_ttl") c_getsockopt (cond (same_name name "getsockopt_ip_multicast_loop") c_getsockopt (cond (same_name name "getsockopt_ipv6_multicast_loop") c_getsockopt (cond (same_name name "getpeername") c_getpeername (cond (same_name name "accept") c_accept (cond (same_name name "close") c_close (cond (same_name name "lseek") c_lseek (cond (same_name name "fsync") c_fsync (cond (same_name name "ftruncate") c_ftruncate (cond (same_name name "flock") c_flock (cond (same_name name "dup2") c_dup2 (cond (same_name name "fchmod") c_fchmod (cond (same_name name "fchown") c_fchown (cond (same_name name "fchdir") c_fchdir (cond (same_name name "socket") c_socket (cond (same_name name "listen") c_listen (cond (same_name name "shutdown") c_shutdown (cond (same_name name "kqueue") c_kqueue (cond (same_name name "getpid") c_getpid (cond (same_name name "getuid") c_getuid (cond (same_name name "getentropy") c_getentropy ((cond (same_name name "clock_gettime") c_clock_gettime (cond (same_name name "pread") c_pread (cond (same_name name "pwrite") c_pwrite (cond (same_name name "sendto") c_sendto (cond (same_name name "nanosleep") c_nanosleep (cond (same_name name "setsockopt_reuseaddr") c_setsockopt (cond (same_name name "setsockopt_broadcast") c_setsockopt (cond (same_name name "setsockopt_nosigpipe") c_setsockopt (cond (same_name name "setsockopt_rcvtimeo") c_setsockopt (cond (same_name name "setsockopt_sndtimeo") c_setsockopt (cond (same_name name "setsockopt_nodelay") c_setsockopt (cond (same_name name "setsockopt_ip_ttl") c_setsockopt (cond (same_name name "setsockopt_ip_multicast_ttl") c_setsockopt (cond (same_name name "setsockopt_ip_multicast_loop") c_setsockopt (cond (same_name name "setsockopt_ip_add_membership") c_setsockopt (cond (same_name name "setsockopt_ip_drop_membership") c_setsockopt (cond (same_name name "setsockopt_ipv6_v6only") c_setsockopt (cond (same_name name "setsockopt_ipv6_multicast_loop") c_setsockopt (cond (same_name name "setsockopt_ipv6_add_membership") c_setsockopt (cond (same_name name "setsockopt_ipv6_drop_membership") c_setsockopt (cond (same_name name "futimens") c_futimens (cond (same_name name "sigprocmask_block") c_sigprocmask (cond (same_name name "ioctl_tiocgeta") c_ioctl (cond (same_name name "ioctl_fionbio") c_ioctl (cond (same_name name "bind") c_bind (cond (same_name name "connect") c_connect (cond (same_name name "fstat") c_fstat (cond (same_name name "pipe") c_pipe (cond (same_name name "socketpair") c_socketpair (cond (same_name name "proc_pidpath") c_proc_pidpath (cond (same_name name "fcopyfile_data") c_fcopyfile (cond (same_name name "getattrlistbulk") c_getattrlistbulk (cond (same_name name "kevent") c_kevent (cond (same_name name "kevent_change") c_kevent c_fcntl)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
 fcntl_decoded : (command : ℕ) → (call_of_name (fcntl_name command) ≡ c_fcntl) × (same_name (fcntl_name command) "report" ≡ false)
 fcntl_decoded command =
@@ -3241,6 +3313,7 @@ decoded c_poll _ = refl
 decoded c_openat _ = refl
 decoded c_chdir _ = refl
 decoded c_fstatat _ = refl
+decoded c_readlinkat _ = refl
 decoded c_mkdirat _ = refl
 decoded c_unlinkat _ = refl
 decoded c_fchmodat _ = refl
@@ -3290,6 +3363,7 @@ not_report c_poll _ = refl
 not_report c_openat _ = refl
 not_report c_chdir _ = refl
 not_report c_fstatat _ = refl
+not_report c_readlinkat _ = refl
 not_report c_mkdirat _ = refl
 not_report c_unlinkat _ = refl
 not_report c_fchmodat _ = refl
@@ -3330,7 +3404,7 @@ served_names find other bytes one two same first second =
 
 abbrev pub is_named : Name → Bool
 is_named name =
-    same_list (function_of c_mkdirat) name || (same_list (function_of c_unlinkat) name || (same_list (function_of c_fchmodat) name || (same_list (function_of c_fchownat) name || (same_list (function_of c_chdir) name || (same_list (function_of c_fstatat) name || (same_list (function_of c_openat) name || (same_list (function_of c_poll) name || (same_list (function_of c_getsockname) name || (same_list (function_of c_getpeername) name || (same_list (function_of c_accept) name || (same_list (function_of c_getsockopt) name || (same_list (function_of c_close) name || (same_list (function_of c_lseek) name || (same_list (function_of c_fsync) name || (same_list (function_of c_ftruncate) name || (same_list (function_of c_flock) name || (same_list (function_of c_dup2) name || (same_list (function_of c_fchmod) name || (same_list (function_of c_fchown) name || (same_list (function_of c_fchdir) name || (same_list (function_of c_socket) name || (same_list (function_of c_listen) name || (same_list (function_of c_shutdown) name || (same_list (function_of c_kqueue) name || (same_list (function_of c_getpid) name || (same_list (function_of c_getuid) name || ((same_list (function_of c_getentropy) name || same_list (function_of c_clock_gettime) name || same_list (function_of c_pread) name || same_list (function_of c_pwrite) name || (same_list (function_of c_sendto) name) || (same_list (function_of c_nanosleep) name) || (same_list (function_of c_fcntl) name) || (same_list (function_of c_setsockopt) name) || (same_list (function_of c_futimens) name) || (same_list (function_of c_sigprocmask) name) || (same_list (function_of c_ioctl) name) || (same_list (function_of c_bind) name) || (same_list (function_of c_connect) name) || (same_list (function_of c_fstat) name) || (same_list (function_of c_pipe) name) || (same_list (function_of c_socketpair) name) || (same_list (function_of c_proc_pidpath) name) || (same_list (function_of c_fcopyfile) name) || (same_list (function_of c_getattrlistbulk) name) || (same_list (function_of c_kevent) name) || (false)))))))))))))))))))))))))))))
+    same_list (function_of c_readlinkat) name || (same_list (function_of c_mkdirat) name || (same_list (function_of c_unlinkat) name || (same_list (function_of c_fchmodat) name || (same_list (function_of c_fchownat) name || (same_list (function_of c_chdir) name || (same_list (function_of c_fstatat) name || (same_list (function_of c_openat) name || (same_list (function_of c_poll) name || (same_list (function_of c_getsockname) name || (same_list (function_of c_getpeername) name || (same_list (function_of c_accept) name || (same_list (function_of c_getsockopt) name || (same_list (function_of c_close) name || (same_list (function_of c_lseek) name || (same_list (function_of c_fsync) name || (same_list (function_of c_ftruncate) name || (same_list (function_of c_flock) name || (same_list (function_of c_dup2) name || (same_list (function_of c_fchmod) name || (same_list (function_of c_fchown) name || (same_list (function_of c_fchdir) name || (same_list (function_of c_socket) name || (same_list (function_of c_listen) name || (same_list (function_of c_shutdown) name || (same_list (function_of c_kqueue) name || (same_list (function_of c_getpid) name || (same_list (function_of c_getuid) name || ((same_list (function_of c_getentropy) name || same_list (function_of c_clock_gettime) name || same_list (function_of c_pread) name || same_list (function_of c_pwrite) name || (same_list (function_of c_sendto) name) || (same_list (function_of c_nanosleep) name) || (same_list (function_of c_fcntl) name) || (same_list (function_of c_setsockopt) name) || (same_list (function_of c_futimens) name) || (same_list (function_of c_sigprocmask) name) || (same_list (function_of c_ioctl) name) || (same_list (function_of c_bind) name) || (same_list (function_of c_connect) name) || (same_list (function_of c_fstat) name) || (same_list (function_of c_pipe) name) || (same_list (function_of c_socketpair) name) || (same_list (function_of c_proc_pidpath) name) || (same_list (function_of c_fcopyfile) name) || (same_list (function_of c_getattrlistbulk) name) || (same_list (function_of c_kevent) name) || (false))))))))))))))))))))))))))))))
 
 pub named_is : (c : NamedCall) → is_named (function_of c) ≡ true
 named_is c_close = refl
@@ -3376,6 +3450,7 @@ named_is c_poll = refl
 named_is c_openat = refl
 named_is c_chdir = refl
 named_is c_fstatat = refl
+named_is c_readlinkat = refl
 named_is c_mkdirat = refl
 named_is c_unlinkat = refl
 named_is c_fchmodat = refl
@@ -3468,6 +3543,7 @@ table_answers c_poll = refl
 table_answers c_openat = refl
 table_answers c_chdir = refl
 table_answers c_fstatat = refl
+table_answers c_readlinkat = refl
 table_answers c_mkdirat = refl
 table_answers c_unlinkat = refl
 table_answers c_fchmodat = refl
@@ -3587,6 +3663,7 @@ by_bytes_or c_poll = inl (inr (inr (inr (inr (inl refl)))))
 by_bytes_or c_openat = inl (inr (inr (inr (inr (inr refl)))))
 by_bytes_or c_chdir = inl (inr (inr (inr (inr (inr refl)))))
 by_bytes_or c_fstatat = inl (inr (inr (inr (inr (inr refl)))))
+by_bytes_or c_readlinkat = inl (inr (inr (inr (inr (inr refl)))))
 by_bytes_or c_mkdirat = inl (inr (inr (inr (inr (inr refl)))))
 by_bytes_or c_unlinkat = inl (inr (inr (inr (inr (inr refl)))))
 by_bytes_or c_fchmodat = inl (inr (inr (inr (inr (inr refl)))))
@@ -3713,6 +3790,46 @@ fstatat_as s room = record {
       rw (read, lent) refl;
 }
 
+readlinkat_as : (s : Registers) → has_room c_readlinkat (argument s) ≡ true → FoundAs c_readlinkat s
+readlinkat_as s room =
+    let whole : (s.x 3 % 2 ^ 64) * 1 ≡ s.x 3 % 2 ^ 64 = omega only [] in
+    by_test (ltb 0 (s.x 3 % 2 ^ 64))
+      (λ long.
+        let some_ : eqb (s.x 3 % 2 ^ 64) 0 ≡ false = grind only (long) in
+        by_test (eqb (s.x 2 % 2 ^ 64) 1)
+          (λ at_one. record { called = refl; covered = rw (at_one) refl; finds = λ bytes.
+              let size : ℕ = path_length (path_from c_readlinkat bytes s) in
+              let small : size ≤ path_limit = (length_is_path (path_from c_readlinkat bytes s)).within in
+              let small_word : size % 2 ^ 64 ≡ size = omega only (small) in
+              let some_ : 0 < size = (length_is_path (path_from c_readlinkat bytes s)).some_ in
+              let read : path_size bytes 4096 (s.x 1 % 2 ^ 64) ≡ size % 2 ^ 64 =
+                sym (path_read c_readlinkat bytes s) ∙ sym small_word in
+              let kept : 0 < size % 2 ^ 64 = omega only (small, some_) in
+              let lent : ltb 0 (size % 2 ^ 64) ≡ true = grind_qf only (kept) in
+              rw (read, lent, whole, long) refl; })
+          (λ elsewhere. record { called = refl; covered = rw (elsewhere, some_) refl; finds = λ bytes.
+              let size : ℕ = path_length (path_from c_readlinkat bytes s) in
+              let small : size ≤ path_limit = (length_is_path (path_from c_readlinkat bytes s)).within in
+              let small_word : size % 2 ^ 64 ≡ size = omega only (small) in
+              let some_ : 0 < size = (length_is_path (path_from c_readlinkat bytes s)).some_ in
+              let read : path_size bytes 4096 (s.x 1 % 2 ^ 64) ≡ size % 2 ^ 64 =
+                sym (path_read c_readlinkat bytes s) ∙ sym small_word in
+              let kept : 0 < size % 2 ^ 64 = omega only (small, some_) in
+              let lent : ltb 0 (size % 2 ^ 64) ≡ true = grind_qf only (kept) in
+              rw (read, lent, whole, long) refl; }))
+      (λ short.
+        let one : eqb (s.x 2 % 2 ^ 64) 1 ≡ true = grind only (room, short) in
+        record { called = refl; covered = rw (one) refl; finds = λ bytes.
+              let size : ℕ = path_length (path_from c_readlinkat bytes s) in
+              let small : size ≤ path_limit = (length_is_path (path_from c_readlinkat bytes s)).within in
+              let small_word : size % 2 ^ 64 ≡ size = omega only (small) in
+              let some_ : 0 < size = (length_is_path (path_from c_readlinkat bytes s)).some_ in
+              let read : path_size bytes 4096 (s.x 1 % 2 ^ 64) ≡ size % 2 ^ 64 =
+                sym (path_read c_readlinkat bytes s) ∙ sym small_word in
+              let kept : 0 < size % 2 ^ 64 = omega only (small, some_) in
+              let lent : ltb 0 (size % 2 ^ 64) ≡ true = grind_qf only (kept) in
+              rw (read, lent, whole, short, one) refl; })
+
 mkdirat_as : (s : Registers) → has_room c_mkdirat (argument s) ≡ true → FoundAs c_mkdirat s
 mkdirat_as s room = record {
   called = refl;
@@ -3782,6 +3899,7 @@ path_as : (s : Registers) (c : NamedCall) → scans_path c ≡ true → has_room
 path_as s c_openat _ room = openat_as s room
 path_as s c_chdir _ room = chdir_as s room
 path_as s c_fstatat _ room = fstatat_as s room
+path_as s c_readlinkat _ room = readlinkat_as s room
 path_as s c_mkdirat _ room = mkdirat_as s room
 path_as s c_unlinkat _ room = unlinkat_as s room
 path_as s c_fchmodat _ room = fchmodat_as s room

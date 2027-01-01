@@ -32,7 +32,7 @@ pub fn explain() -> Words
     let failed = w.label();
     let write = w.label();
 
-    w.address(8, Target::Foreign("rattle_library_state"));
+    w.address(8, Target::Constant("_library_state"));
     w.put(runtime_words::ldrb(8, 8, 0));
     w.put(runtime_words::sub_imm(9, 8, NOT_STARTED));
     w.jump(Jump::Cbz(9), say);

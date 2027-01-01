@@ -10,6 +10,7 @@ use runtime::RuntimeConfig;
 
 pub const USAGE: &str = "\
 usage: rattle STEP --crate-name NAME --output FILE [OPTION]... INPUT...
+       rattle --version    write which release this is and the target it runs on
 
 steps:
   build NAME=ROOT[,DEPENDENCY]...
@@ -72,6 +73,10 @@ options:
                             --no-debug-assertions, --edition and --env too
   --sliced                  let a verdict take only what it reaches; the crates below need it too.
                             The typing step then writes only that it passed
+  --then-typing             let a library's theorem be made, and promise to run the typing step on it;
+                            without this word, a theorem that is given its own contracts, and has a
+                            `lib.rt` or `lib.rs` as its root, is refused, since it isn't proved until
+                            then. A program's verdict does the typing itself.
   --mir                     make a verdict write the MIR that it verified, in place of an executable;
                             `verified compile` reads that file. For aarch64-macos, a verdict takes this
                             or `--baseline --executable`
@@ -233,6 +238,7 @@ pub struct Arguments<'a> {
     pub watches: bool,
     pub is_untracked: bool,
     pub is_sliced: bool,
+    pub then_typing: bool,
     pub is_trial: bool,
     pub skips_callees: bool,
     pub writes_mir: bool,
@@ -311,6 +317,7 @@ impl<'a> Arguments<'a> {
             watches: false,
             is_untracked: false,
             is_sliced: false,
+            then_typing: false,
             profile: None,
             is_trial: false,
             skips_callees: false,
@@ -376,6 +383,8 @@ impl<'a> Arguments<'a> {
                 arguments.tests = Tests::Kept;
             } else if word.as_str() == "--sliced" {
                 arguments.is_sliced = true;
+            } else if word.as_str() == "--then-typing" {
+                arguments.then_typing = true;
             } else if word.as_str() == "--mir" {
                 arguments.writes_mir = true;
             } else if word.as_str() == "--whole-program" {
@@ -464,6 +473,7 @@ impl<'a> Arguments<'a> {
             ("--checked-logic", self.checked_logic.is_some()),
             ("--untracked", self.is_untracked),
             ("--sliced", self.is_sliced),
+            ("--then-typing", self.then_typing),
             ("--contracts", !self.contracts.is_empty()),
             ("--antt", !self.antt_files.is_empty()),
             ("--spec", !self.spec_files.is_empty()),
@@ -913,8 +923,18 @@ fn is_of_a_built_crate(path: &str) -> bool {
     )
 }
 
+/// The name and the path of a NAME=PATH word. A word with a second `=` is refused: it can't be told whether the name or the
+/// path has it, and a name that is read as another one makes the compiler read another file than the one that is shown.
 pub fn name_and_path(word: &str) -> Result<(&str, &str), String> {
-    word.split_once("=").ok_or_else(|| format!("error: expected NAME=PATH, and found `{word}`"))
+    let Some((name, path)) = word.split_once("=") else {
+        return Err(format!("error: expected NAME=PATH, and found `{word}`"));
+    };
+    if path.contains('=') {
+        return Err(format!(
+            "error: `{word}` has more than one `=`, so the name can't be told from the path; rename the file or the folder"
+        ));
+    }
+    Ok((name, path))
 }
 
 fn parse_step(word: &str) -> Result<Step, String> {

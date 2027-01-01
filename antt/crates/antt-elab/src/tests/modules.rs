@@ -16145,7 +16145,9 @@ fn a_name_that_cannot_be_read_by_eye_is_an_error_not_a_skip() {
             "a character that does not show is printed: {e:?}"
         );
     }
-    #[cfg(unix)]
+    // Not on macOS: APFS takes no name that is not UTF-8 ("Illegal byte sequence"), so the file that
+    // this part is about cannot be made there. The rest of the test runs everywhere.
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::ffi::OsStrExt;
         let tree = Tree::new("bytes", &[("src/Two.antt", two)]);

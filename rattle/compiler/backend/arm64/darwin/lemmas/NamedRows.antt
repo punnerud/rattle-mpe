@@ -11,7 +11,7 @@ from Prim.Native.String use String
 from Rattle.arm64_darwin.specs.Chip use Quiet, darwin_chip
 from Rattle.arm64_darwin.specs.Lemmas.Carried use carried
 from Rattle.arm64_darwin.specs.Lemmas.Named use HasNamed, runs_row
-from Rattle.arm64_darwin.specs.Lemmas.SixWords use six_words
+from Rattle.arm64_darwin.specs.Lemmas.SixWords use six_words, same_operands
 from Rattle.arm64_darwin.specs.MachO use Name
 from Rattle.arm64_darwin.specs.System use FindsError, MayCall, argument
 from Rattle.arm64_theory.specs.Lemmas.Follows use arm64_follows
@@ -29,9 +29,10 @@ from native.Bool use ltb
 from native.List use take
 from std.List use List, [], ◌∷◌
 from std.Option use Option, some, some-injective
-from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.runtime_theory.specs.Lemmas.SystemCalls use buffers_lend
 from Rattle.arm64_darwin.specs.Behaves use
-    Behaves, answer_of_row, find_of_row, is_covered, may_ask_row, row_of, symbol_of_row
+    Behaves, operands_of_row, answer_of_row, find_of_row, is_covered, may_ask_row, row_of, symbol_of_row
 from Rattle.arm64_darwin.specs.Lemmas.Asked use does_listed
 use RattleMacos.Calls as Table
 from RattleMacos.SystemCalls use meaning
@@ -60,6 +61,7 @@ mod _ {quiet : Quiet} {interface : Interface}
         → may_call (symbol_of_row row) start.registers.sp ≡ true
         -- `Behaves` covers what the call asks, wherever its row finds the transfer.
         → ((word : ℕ → ℕ) → may_ask_row row word ≡ true
+            → buffers_lend (operands_of_row row word (λ _. 0)) ≡ true
             → ((footprint : Footprint) × ((bytes : ℕ → ℕ)
                 → (meaning row).accepts (sent_from bytes (transfer_of row.name footprint)) ≡ true
                 → find_of_row row word bytes ≡ some (transfer_of row.name footprint)))
@@ -85,7 +87,7 @@ mod _ {quiet : Quiet} {interface : Interface}
         does_listed {quiet = quiet} {interface = interface} build is_for_x86 region known start
           is_region row member operands values same called_as find
           (λ _ _ found. found)
-          λ asks matched.
+          λ asks lent matched.
             runs_row {quiet = quiet} {interface = interface} build region known routine values
               start (has_whole_frame row.name values called_as) called_as.1.lands_back is_for_x86 darwin_finds
               has_room.quietly base aligned low row row.name called address_of may_call behaves
@@ -97,6 +99,7 @@ mod _ {quiet : Quiet} {interface : Interface}
                   agrees (argument registers) held x0 x1 x2 x3 x4 x5 in
                 let same_words = six_words row member (argument registers) held agree in
                 (covered (argument registers) (same_words.0 ∙ asks)
+                  (ap buffers_lend (same_operands row member (argument registers) held agree (λ _. 0)) ∙ lent)
                   (matched.0, λ bytes accepted. same_words.1 bytes ∙ matched.1 bytes accepted), same_words.0 ∙ asks,
                   λ i bytes. same_words.1 bytes i))
               (passings_of values) code

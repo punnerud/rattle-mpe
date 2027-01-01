@@ -10,7 +10,7 @@ from Rattle.runtime.types use
     Panic, PointersEnd, PointersStart, Settings, Start, macos_arm64-words-Target as Target
 from Rattle.runtime.specs.Named use
     add_imm, add_reg, and_align16, and_low_byte, blr, brk, cmp_reg, constant, dmb_ish, ldr_post, ldr_x, ldrb, ldur_x, mov_reg, mov_sp,
-    mov_w, movk, movz, mul, ret, ret_x16, stlr_x, str_pre, str_x, sub_imm, sub_reg, udf, udiv
+    mov_w, movk, movz, mul, ret, ret_x16, stlr_x, str_pre, str_x, sub_imm, sub_reg, swpal, udf, udiv
 from Rattle.runtime.specs.Words use
     View, address, bind, branch, call, finish, fresh, jump, last_label, make_label, put, puts, up_to
 from Rattle.runtime_words.specs.Pairs use ldp, ldp_post, ldp_q, stp, stp_pre, stp_q
@@ -155,6 +155,81 @@ close_pushed it = return_pushed (puts [
 abbrev pub calling_pushed : Target → View
 calling_pushed target = finish (close_pushed (call target (open_pushed fresh)))
 
+-- Starting a library's runtime (`starting.rt`). The thread routine of the one that starts stands after `ret`.
+abbrev pub library_start : View
+library_start =
+    let one = make_label fresh in
+    let two = make_label one in
+    let three = make_label two in
+    let four = make_label three in
+    let started = last_label one in
+    let wait = last_label two in
+    let done = last_label three in
+    let thread = last_label four in
+    let swapped = address 9 (of_constant (codes "_library_once")) (puts [ sub_imm 31 31 32, str_x 30 31 24 ] four) in
+    let chosen = jump (Cbnz 10) wait (puts [ movz 8 1 0, swpal 8 10 9 ] swapped) in
+    let asked = put (movz 3 0 0) (jump (Adr 2) thread (puts [ add_imm 0 31 0, movz 1 0 0 ] chosen)) in
+    let made = jump (Cbz 0) started (put (mov_w 0 0) (call (c_function (codes "pthread_create")) asked)) in
+    let refused = jump B wait (call (c_function (codes "rattle_library_finish")) made) in
+    let detached = call (c_function (codes "pthread_detach")) (put (ldr_x 0 31 0) (bind started refused)) in
+    let read = puts [ ldr_x 8 1 0, dmb_ish, sub_imm 9 8 2 ] (
+        address 1 (of_constant (codes "_library_state")) (bind wait detached)) in
+    let waits = puts [ movz 0 5 0, movz 2 2 0, movz 3 0 0, movz 4 0 0 ] (jump (Cbnz 9) done read) in
+    let again = jump B wait (call (c_function (codes "__ulock_wait2")) waits) in
+    let answered = puts [ ldr_x 0 9 0, ldr_x 30 31 24, add_imm 31 31 32, ret ] (
+        address 9 (of_constant (codes "_library_error")) (bind done again)) in
+    let argc = puts [ sub_imm 31 31 32, str_x 30 31 24, movz 8 0 0, str_x 8 31 0 ] (bind thread answered) in
+    let copied = call (c_function (codes "memcpy")) (puts [ mov_reg 1 0, add_imm 0 31 0, movz 2 4 0 ] (
+        call (c_function (codes "_NSGetArgc")) argc)) in
+    let argv = puts [ ldr_x 8 0 0, str_x 8 31 8 ] (call (c_function (codes "_NSGetArgv")) copied) in
+    let envp = puts [ ldr_x 2 0 0, ldr_x 1 31 8, ldr_x 0 31 0 ] (call (c_function (codes "_NSGetEnviron")) argv) in
+    let ran = put (movz 0 5 0) (call (c_function (codes "rattle_build_start")) envp) in
+    finish (puts [ movz 0 0 0, ldr_x 30 31 24, add_imm 31 31 32, ret ] (
+      call (c_function (codes "rattle_library_finish")) ran))
+
+abbrev pub library_finish : View
+library_finish =
+    let one = make_label fresh in
+    let two = make_label one in
+    let three = make_label two in
+    let four = make_label three in
+    let five = make_label four in
+    let unnamed = last_label one in
+    let named = last_label two in
+    let store = last_label three in
+    let failed = last_label four in
+    let publish = last_label five in
+    let tested = jump (Cbz 0) store (puts [ sub_imm 31 31 128, str_x 0 31 112, str_x 30 31 120 ] five) in
+    let asked = call (c_function (codes "dladdr")) (put (add_imm 1 31 80) (
+        address 0 (c_function (codes "rattle_library_finish")) tested)) in
+    let found = jump B named (put (ldr_x 0 31 80) (jump (Cbz 0) unnamed (put (mov_w 0 0) asked))) in
+    let path = address 0 (of_constant (codes "_library_unnamed")) (bind unnamed found) in
+    let measured = call (c_function (codes "strnlen")) (puts [ str_x 0 31 16, movz 1 1024 0 ] (bind named path)) in
+    let prefix = puts [ str_x 9 31 0, movz 9 23 0, str_x 9 31 8 ] (
+        address 9 (of_constant (codes "_library_runtime_of")) (put (str_x 0 31 24) measured)) in
+    let between = puts [ str_x 9 31 32, movz 9 18 0, str_x 9 31 40, ldr_x 0 31 112 ] (
+        address 9 (of_constant (codes "_library_failed_to_start")) prefix) in
+    let why = put (str_x 0 31 48) (call (c_function (codes "strerror")) between) in
+    let long = call (c_function (codes "strnlen")) (put (movz 1 1024 0) why) in
+    let line = puts [ str_x 9 31 64, movz 9 1 0, str_x 9 31 72, movz 0 2 0, add_imm 1 31 0, movz 2 5 0 ] (
+        address 9 (of_constant (codes "_library_newline")) (put (str_x 0 31 56) long)) in
+    let said = call (c_function (codes "writev")) line in
+    let kept = puts [ str_x 8 9 0 ] (
+        address 9 (of_constant (codes "_library_error")) (put (ldr_x 8 31 112) (bind store said))) in
+    let good = jump B publish (put (movz 8 1 0) (jump (Cbnz 8) failed kept)) in
+    let told = address 1 (of_constant (codes "_library_state")) (bind publish (put (movz 8 3 0) (bind failed good))) in
+    let woken = call (c_function (codes "__ulock_wake")) (puts [ stlr_x 8 1, movz 0 261 0, movz 2 0 0 ] told) in
+    finish (puts [ ldr_x 30 31 120, add_imm 31 31 128, ret ] woken)
+
+abbrev pub library_park : View
+library_park =
+    let one = make_label fresh in
+    let stays = last_label one in
+    let started = call (c_function (codes "rattle_library_finish")) (put (movz 0 0 0) one) in
+    let waits = puts [ movz 2 1 0, movz 3 0 0, movz 4 0 0 ] (
+        address 1 (of_constant (codes "_library_once")) (put (movz 0 5 0) (bind stays started))) in
+    finish (jump B stays (call (c_function (codes "__ulock_wait2")) waits))
+
 -- What a library says why with, and ends by, when a panic or an early call reaches it (`panicking.rt`). The second
 -- returns at once unless the state's low byte is 2 (not started) or 3 (failed).
 abbrev pub library_explain : View
@@ -170,7 +245,7 @@ library_explain =
     let failed = last_label four in
     let write = last_label five in
     let tested = jump (Cbz 9) say (put (sub_imm 9 8 3) (jump (Cbz 9) say (put (sub_imm 9 8 2) (
-        put (ldrb 8 8 0) (address 8 (c_function (codes "rattle_library_state")) five))))) in
+        put (ldrb 8 8 0) (address 8 (of_constant (codes "_library_state")) five))))) in
     let asked = call (c_function (codes "dladdr")) (put (add_imm 1 31 48) (
         address 0 (c_function (codes "rattle_library_explain")) (
           puts [ sub_imm 31 31 96, str_x 8 31 80, str_x 30 31 88 ] (bind say (put ret tested))))) in

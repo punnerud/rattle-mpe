@@ -463,6 +463,25 @@ def of_macos_hash():
         fault("rattle/build/compiler/proving/logic-hashes/src/lib.rt: MACOS_HASHES isn't Linux's list with rattle/logic/macos as its RattleSystem; generate it again")
 
 
+def of_cases():
+    """A Mac's usual disk doesn't tell upper from lower case, so it accepts what Linux refuses, and a checkout there keeps one of two twins."""
+    low = {}
+    for f in files():
+        parts = f.split("/")
+        for end in range(1, len(parts) + 1):  # folders too
+            its = "/".join(parts[:end])
+            low.setdefault(its.lower(), set()).add(its)
+    for twins in low.values():
+        if len(twins) > 1: fault(f"these differ only in the case of letters: {', '.join(sorted(twins))}")
+    for path in (f for f in files() if f.endswith(".antt")):
+        folder = os.path.dirname(path) if os.path.basename(path) == "Lib.antt" else path[:-5]
+        for name in re.findall(r"^(?:pub )?mod (\S+)[ \t]*(?:--.*)?$", text_of(path), re.M):
+            for want in (os.path.join(folder, name + ".antt"), os.path.join(folder, name, "Lib.antt")):
+                has = low.get(want.lower(), {want})
+                if want not in has: fault(f"{path}: mod {name} names {want}, and the file is {min(has)}")
+    count("paths checked for case", len(low))
+
+
 def look():
     import importlib
     brought.clear()
@@ -479,7 +498,7 @@ def look():
         if part not in its: continue
         crates = set(its[part].prove.CRATES)
         of_script(its[part], part, crates); rows(f"{A}{folder}statements.tsv", crates)
-    of_names(); of_darwin(); of_words(); of_routine_words(); entry_points(); of_port(); of_macos_hash()
+    of_names(); of_darwin(); of_words(); of_routine_words(); entry_points(); of_port(); of_macos_hash(); of_cases()
     by_itself("targets.tsv", A + "targets.py")
     if hasattr(ci, "same_unchecked"): by_itself("UNCHECKED.md", "rattle/tools/ci-proofs/ci_proofs.py", "unchecked")
     by_itself("original.tsv", "rattle/tools/ci-proofs/original.py")
