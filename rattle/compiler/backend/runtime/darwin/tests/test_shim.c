@@ -640,6 +640,7 @@ static void test_clocks(void) {
           "woke before the deadline");
     struct timespec bad = {0, 1000000000};
     EQ(L(nanosleep, A(&bad), 0), -22);
+    EQ(L(nanosleep, 0, 0), -14);  // NULL: EFAULT, as on Linux
     // gettimeofday's microseconds are a long.
     int64_t tv[2] = {-1, -1};
     EQ(L(gettimeofday, A(tv), 0), 0);
