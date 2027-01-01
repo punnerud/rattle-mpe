@@ -160,8 +160,9 @@ jobs:
           python3 -B "$SUITES/suite.py" "$RUNNER_TEMP/out" --inventory > /dev/null
           # The proving scripts are given the logic's folders and hashes. rattle-prove lays them out before its first
           # step, so /usr/bin/true stands in for the compiler: nothing is checked or trusted here, and each script has
-          # the compiler under test check the logic itself. The Linux list, since the scripts don't say --system macos.
-          bash rattle/tools/prove/rattle-prove --target x86_64-linux --rattle /usr/bin/true --prove-only \
+          # the compiler under test check the logic itself. The Mac's list: the scripts name no target, so the compiler takes
+          # its host's, and refuses the Linux logic as another than the one it was built with.
+          bash rattle/tools/prove/rattle-prove --target aarch64-macos --rattle /usr/bin/true --prove-only \
             --cache "$RUNNER_TEMP/logic" --work "$RUNNER_TEMP/logic-work" stub=rattle/library/core || true
           logic=$(echo "$RUNNER_TEMP"/logic/logic-*)
           test -s "$logic/logic.hashes"
