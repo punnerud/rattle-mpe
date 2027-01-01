@@ -1,0 +1,12 @@
+// Copyright 2026 Rattle Foundation contributors
+// SPDX-License-Identifier: Apache-2.0
+#![dialect(Rust)]
+
+use std::os::linux;
+
+fn main() {
+    let mut bytes = [0u8; 1024];
+    let answer = linux::getrandom(&mut bytes, 0);
+    println!("expected: 1024, and bytes after the first 256 that are not all zero");
+    println!("got:      {}, all zero after 256: {}", answer, bytes[256..] == [0; 768]);
+}

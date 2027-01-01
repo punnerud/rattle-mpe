@@ -1,0 +1,411 @@
+# Checks two fixes for rattle-foundation/rattle's arm64 macOS backend before they are sent there, and shows three faults.
+# Each fix is a patch in .github/misc-check/ on their commit e0829a52c.
+#   faults  on a Mac, small programs with the compiler that their CI built: what getrandom, nanosleep and --image do now.
+#   cross   the Mac compiler from the patched tree, on Linux, by their script.
+#   mac     the new test must FAIL with their compiler and pass with the patched one; check_native.py and the tests nearby.
+#   linux   the new test is proved and runs on Linux, and is refused without proofs/Lib.antt; the backend's unit tests.
+#   proofs  the verdict of the whole compiler with the patch, since the changed backend is part of what it proves.
+#   ours    our Darwin shim's C tests, with the new line about nanosleep.
+# Reused: their libantt_facade.dylib, antt and Linux compiler of the same tree. Started by a push to pr-misc-check.
+name: pr-misc-check
+
+on:
+  push:
+    branches: [pr-misc-check]
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BASE: e0829a52c40797e838f4fa02828b3be634707d0e
+  # Their rattle-macos-ci on BASE, and their ci on the same tree (5c054efc).
+  BASE_RUN: 53093126542
+  BASE_CI_RUN: 53076963367
+  BASE_SHIMS_SHA256: 8a0476a9844055ad3cf2e736a1b0fe217870ddc7eb55fd5bdaa5ddc704ffd0ab
+  BASE_RATTLE_SHA256: 54f8285cce9c5f180b4a898c6b5c399c44206fdb6cc277b6e379e2adb8c41c26
+  # As in their rattle-macos-ci.yml.
+  GIVEN_URL: https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz
+  GIVEN_ARCHIVE_SHA256: 66f6d9ab1eab50afab4fb327db193996cc01487e0e582042742ddf9201189d79
+  GIVEN_RATTLE_SHA256: 49a6dd26898f02f8bb9246bb3ecb547da404076d3b396b8555c92532fe9a9c2f
+  GIVEN_ANTT_SHA256: a36c9491987b8ed3861bf4c10456c408bf6d6ad55fe7ac03b5899ec236e6b6c3
+
+jobs:
+  faults:
+    name: What their compiler does now, on a Mac
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/misc-check
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          path: theirs
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a
+          path: ${{ runner.temp }}/stage-a
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: facade-and-antt
+          path: ${{ runner.temp }}/built
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Their compiler and library
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          package="$RUNNER_TEMP/package"
+          mkdir -p "$package"
+          echo "$BASE_RATTLE_SHA256  $RUNNER_TEMP/stage-a/rattle" | shasum -a 256 -c -
+          cp "$RUNNER_TEMP/built/libantt_facade.dylib" "$RUNNER_TEMP/stage-a/rattle" "$package/"
+          chmod +x "$package/rattle" "$RUNNER_TEMP/built/antt"
+          python3 -B rattle/bootstrap/macos/generate_mounts.py
+          python3 -B rattle/bootstrap/macos/generate_sources.py "$RUNNER_TEMP/built/antt"
+          for lib in core os access heap global alloc std; do
+            mkdir -p "$package/library/$lib"
+            cp -RL "rattle/library/$lib/src" "$package/library/$lib/src"
+          done
+          "$package/rattle" --version
+      - name: Build the programs
+        run: |
+          set -eo pipefail
+          package="$RUNNER_TEMP/package" lib="$RUNNER_TEMP/package/library" out="$RUNNER_TEMP/probe"
+          mkdir -p "$out" && cp ours/.github/misc-check/probe/* "$out/" && cd "$out"
+          clang -arch arm64 -O1 libc_sleep.c -o libc_sleep
+          clang -arch arm64 -dynamiclib mine.c -install_name "$out/libmine.dylib" -o "$out/libmine.dylib"
+          clang -arch arm64 -dynamiclib -Wl,-reexport-lSystem mine.c -install_name "$out/libboth.dylib" -o "$out/libboth.dylib"
+          build() {
+            name=$1 source=$2; shift 2
+            "$package/rattle" build --unproved --target arm64-macos "$@" --crate-name app --output "$out/$name" \
+              --library-crates core,os,global,access,alloc,heap,std \
+              "core=$lib/core/src/lib.rt" "os=$lib/os/src/lib.rt,core" "global=$lib/global/src/lib.rt,core" \
+              "access=$lib/access/src/lib.rt,core,os" "alloc=$lib/alloc/src/lib.rt,core,global" \
+              "heap=$lib/heap/src/lib.rt,core,os,access,alloc" \
+              "std=$lib/std/src/lib.rt,core,os,access,heap,global,alloc" "app=$out/$source.rt,core,os,std"
+          }
+          build random random
+          build sleep sleep
+          build own own_library --image "$out/libmine.dylib"
+          build two two_libraries --image "$out/libmine.dylib"
+          build two-reexport two_libraries --image "$out/libboth.dylib"
+      - name: Show what they do
+        run: |
+          cd "$RUNNER_TEMP/probe"
+          sw_vers
+          for program in libc_sleep random sleep own two two-reexport; do
+            echo "--- $program"
+            status=0; "./$program" || status=$?
+            echo "exit status $status"
+          done
+
+  cross:
+    name: The Mac compiler with ${{ matrix.fix }}
+    strategy:
+      fail-fast: false
+      matrix:
+        fix: [getrandom, nanosleep]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/misc-check
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          path: theirs
+          persist-credentials: false
+      - name: Build it
+        working-directory: theirs
+        env:
+          FIX: ${{ matrix.fix }}
+          VERSION: 0.1.0-ci
+        run: |
+          git apply --index "../ours/.github/misc-check/$FIX.patch"
+          git diff --cached --stat
+          mkdir -p "$RUNNER_TEMP/given" "$RUNNER_TEMP/out"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/given.tar.xz" "$GIVEN_URL"
+          echo "$GIVEN_ARCHIVE_SHA256  $RUNNER_TEMP/given.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/given.tar.xz" -C "$RUNNER_TEMP/given" --strip-components=1 rattle-x86_64-linux/rattle rattle-x86_64-linux/antt
+          echo "$GIVEN_RATTLE_SHA256  $RUNNER_TEMP/given/rattle" | sha256sum -c -
+          echo "$GIVEN_ANTT_SHA256  $RUNNER_TEMP/given/antt" | sha256sum -c -
+          COMMIT="$BASE" bash .github/scripts/rattle_macos_cross.sh . "$RUNNER_TEMP/given/rattle" "$RUNNER_TEMP/given/antt" "$RUNNER_TEMP/out" 2>&1 | tee "$RUNNER_TEMP/out/cross.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage-a-${{ matrix.fix }}
+          path: |
+            ${{ runner.temp }}/out/rattle
+            ${{ runner.temp }}/out/antt.shims
+            ${{ runner.temp }}/out/cross.txt
+
+  mac:
+    name: ${{ matrix.fix }} on a Mac
+    needs: cross
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {fix: getrandom, test: tests/programs/linux/random_fill}
+          - {fix: nanosleep, test: tests/programs/linux/null_sleep}
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/misc-check
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          path: theirs
+          persist-credentials: false
+      - name: Apply the patch
+        working-directory: theirs
+        env:
+          FIX: ${{ matrix.fix }}
+        run: git apply --index "../ours/.github/misc-check/$FIX.patch" && git diff --cached --stat
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a-${{ matrix.fix }}
+          path: ${{ runner.temp }}/stage-a
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a
+          path: ${{ runner.temp }}/base
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: facade-and-antt
+          path: ${{ runner.temp }}/built
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - name: The two compiler folders
+        working-directory: theirs
+        run: |
+          # Their facade library fits only the same shims.
+          echo "$BASE_SHIMS_SHA256  $RUNNER_TEMP/stage-a/antt.shims" | shasum -a 256 -c -
+          echo "$BASE_RATTLE_SHA256  $RUNNER_TEMP/base/rattle" | shasum -a 256 -c -
+          chmod +x "$RUNNER_TEMP/built/antt"
+          for pair in package:stage-a without:base; do
+            folder="$RUNNER_TEMP/${pair%:*}"
+            mkdir -p "$folder"
+            cp "$RUNNER_TEMP/built/libantt_facade.dylib" "$RUNNER_TEMP/${pair#*:}/rattle" "$folder/"
+            chmod +x "$folder/rattle"
+            for lib in core os access heap global alloc std; do
+              mkdir -p "$folder/library/$lib"
+              cp -RL "rattle/library/$lib/src" "$folder/library/$lib/src"
+            done
+            "$folder/rattle" --version
+          done
+      - name: check_native.py
+        if: ${{ !cancelled() }}
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: python3 -B .github/scripts/rattle_macos_verdict.py native "$RUNNER_TEMP/package/rattle" 2>&1 | tee "$RUNNER_TEMP/check-native.log"
+      - name: antt and the computed crates
+        if: ${{ !cancelled() }}
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          python3 -B rattle/bootstrap/macos/generate_mounts.py
+          python3 -B rattle/bootstrap/macos/generate_sources.py "$RUNNER_TEMP/built/antt"
+      - name: The new test fails without the patch
+        if: ${{ !cancelled() }}
+        working-directory: theirs
+        env:
+          TEST: ${{ matrix.test }}
+        run: |
+          python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/without/rattle" --cache "$RUNNER_TEMP/cache-without" \
+            --jobs 1 --report "$RUNNER_TEMP/without.json" "$TEST" 2>&1 | tee "$RUNNER_TEMP/without.log" || true
+          cat "$RUNNER_TEMP/without.json"
+          python3 -c 'import json, sys; results = json.load(open(sys.argv[1])); sys.exit(not results or any(it["result"] != "FAILED" for it in results))' "$RUNNER_TEMP/without.json"
+      - name: The new test passes with it, and the tests nearby
+        if: ${{ !cancelled() }}
+        working-directory: theirs
+        env:
+          TEST: ${{ matrix.test }}
+        run: |
+          python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/package/rattle" --cache "$RUNNER_TEMP/cache-new" \
+            --jobs 1 --report "$RUNNER_TEMP/new.json" "$TEST" 2>&1 | tee "$RUNNER_TEMP/new.log"
+          python3 -c 'import json, sys; results = json.load(open(sys.argv[1])); sys.exit(not results or any(it["result"] != "ok" for it in results))' "$RUNNER_TEMP/new.json"
+          python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/package/rattle" --cache "$RUNNER_TEMP/cache-new" \
+            --jobs 3 --report "$RUNNER_TEMP/near.json" tests/programs/linux/... tests/library/net/... tests/library/paths/... library/std/tests/... \
+            2>&1 | tee "$RUNNER_TEMP/near.log" || true
+          python3 -B .github/scripts/rattle_macos_verdict.py programs "$RUNNER_TEMP/near.json" "$RUNNER_TEMP/near.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-${{ matrix.fix }}
+          path: |
+            ${{ runner.temp }}/*.log
+            ${{ runner.temp }}/*.json
+          if-no-files-found: ignore
+
+  compiler:
+    name: Their Linux compiler of the same tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rattle-compiler
+          path: ${{ runner.temp }}/kept
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_CI_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rattle-compiler
+          path: ${{ runner.temp }}/kept/rattle
+
+  linux:
+    name: ${{ matrix.test }} is proved and runs on Linux
+    needs: compiler
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {fix: getrandom, test: random_fill}
+          - {fix: nanosleep, test: null_sleep}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          # BASE, written out since `env` can't be read here.
+          ref: e0829a52c40797e838f4fa02828b3be634707d0e
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/misc-check
+          persist-credentials: false
+      - name: Apply the patch
+        env:
+          FIX: ${{ matrix.fix }}
+        run: git apply --index "ours/.github/misc-check/$FIX.patch" && git diff --cached --stat
+      - uses: ./.github/actions/bazel
+        with:
+          compiler: artifact
+      - name: Prove and run
+        working-directory: rattle
+        env:
+          TEST: ${{ matrix.test }}
+        run: |
+          package="//tests/programs/linux/$TEST"
+          bazel test --define checked=off --keep_going --test_output=all --lockfile_mode=error \
+            --jobs=4 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
+            "$package:${TEST}_test" "$package:${TEST}.baseline_test" 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Without proofs/Lib.antt it is refused
+        working-directory: rattle
+        env:
+          TEST: ${{ matrix.test }}
+        run: |
+          mv "tests/programs/linux/$TEST/proofs/Lib.antt" "$RUNNER_TEMP/Lib.antt"
+          if bazel build --define checked=off --keep_going --lockfile_mode=error \
+              --jobs=4 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
+              "//tests/programs/linux/$TEST:$TEST" "//tests/programs/linux/$TEST:$TEST.baseline" \
+              > "$RUNNER_TEMP/control.log" 2>&1; then
+            cat "$RUNNER_TEMP/control.log"
+            echo "::error::the program was built with its goals unanswered"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/control.log"
+          grep -q "has goals that" "$RUNNER_TEMP/control.log"
+          mv "$RUNNER_TEMP/Lib.antt" "tests/programs/linux/$TEST/proofs/Lib.antt"
+      - name: The backend's unit tests
+        if: ${{ !cancelled() }}
+        working-directory: rattle
+        run: |
+          bazel test --define checked=off --keep_going --test_output=errors --lockfile_mode=error \
+            --jobs=4 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
+            //compiler/backend/arm64:arm64_macos_run 2>&1 | tee "$RUNNER_TEMP/unit.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-${{ matrix.fix }}
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: ignore
+
+  proofs:
+    name: The whole compiler's verdict with ${{ matrix.fix }}
+    needs: compiler
+    strategy:
+      fail-fast: false
+      matrix:
+        fix: [getrandom, nanosleep]
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: e0829a52c40797e838f4fa02828b3be634707d0e
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/misc-check
+          persist-credentials: false
+      - name: Apply the patch
+        env:
+          FIX: ${{ matrix.fix }}
+        run: git apply --index "ours/.github/misc-check/$FIX.patch" && git diff --cached --stat
+      - uses: ./.github/actions/bazel
+        with:
+          compiler: artifact
+      - name: Prove
+        working-directory: rattle
+        run: |
+          bazel test --define checked=off --lockfile_mode=error --test_output=errors \
+            --jobs=4 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
+            //compiler/cli/rattle:rattle_verdict_test 2>&1 | tee "$RUNNER_TEMP/verdict.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: proofs-${{ matrix.fix }}
+          path: ${{ runner.temp }}/verdict.log
+          if-no-files-found: ignore
+
+  ours:
+    name: Our Darwin shim's tests
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash rattle/compiler/backend/runtime/darwin/tests/run.sh "$RUNNER_TEMP/shim"
