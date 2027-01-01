@@ -1,0 +1,297 @@
+# Tries the mend of unmap_pages on rattle-foundation/rattle's arm64 macOS backend before it is sent there. It is the
+# patch in .github/unmap-check/ on their commit d38814e0a.
+#   cross: the Mac compiler is built from the patched tree as their rattle-macos-ci does it.
+#   mac:   1. their check_native.py, with the new test, by their verdict script,
+#          2. the new test must FAIL with the compiler that their CI built without the patch,
+#          3. a page that lies whole in an unmapped range must be gone,
+#          4. what is still mapped after 2,000 large blocks, before, after, and without the change to the heap,
+#          5. the tests nearby, by their verdict script.
+#   proofs: on Linux, the theorems of the heap and of the ARM64 backend, without the patch and with it, and the heap's
+#           tests with it. The Linux compiler is one built earlier from their 3e22653e6 plus a test.
+# Reused: their libantt_facade.dylib and antt, only while antt.shims is byte for byte what theirs was, and their stage A
+# for "before". Started by a push to pr-unmap-check. Free runners only.
+name: pr-unmap-check
+
+on:
+  push:
+    branches: [pr-unmap-check]
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BASE: d38814e0a3336db062eda16c394f77262cfcb910
+  BASE_RUN: 53058513971
+  # As in their rattle-macos-ci.yml.
+  GIVEN_URL: https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz
+  GIVEN_ARCHIVE_SHA256: 66f6d9ab1eab50afab4fb327db193996cc01487e0e582042742ddf9201189d79
+  GIVEN_RATTLE_SHA256: 49a6dd26898f02f8bb9246bb3ecb547da404076d3b396b8555c92532fe9a9c2f
+  GIVEN_ANTT_SHA256: a36c9491987b8ed3861bf4c10456c408bf6d6ad55fe7ac03b5899ec236e6b6c3
+
+jobs:
+  cross:
+    name: The Mac compiler with the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/unmap-check
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          path: theirs
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Apply the patch
+        working-directory: theirs
+        run: git apply --index ../ours/.github/unmap-check/unmap.patch && git diff --cached --stat
+      - name: FORK-CHANGES lists every upstream edit
+        working-directory: theirs
+        run: |
+          git fetch -q --filter=blob:none https://github.com/anthropics/rattle.git main
+          git update-ref refs/remotes/upstream/main FETCH_HEAD
+          git -c user.name=ci -c user.email=ci@invalid commit -qm patch
+          python3 -B .github/scripts/fork_changes.py refs/remotes/upstream/main
+      - name: Build it
+        working-directory: theirs
+        env:
+          VERSION: 0.1.0-ci
+        run: |
+          mkdir -p "$RUNNER_TEMP/given" "$RUNNER_TEMP/out"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/given.tar.xz" "$GIVEN_URL"
+          echo "$GIVEN_ARCHIVE_SHA256  $RUNNER_TEMP/given.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/given.tar.xz" -C "$RUNNER_TEMP/given" --strip-components=1 rattle-x86_64-linux/rattle rattle-x86_64-linux/antt
+          echo "$GIVEN_RATTLE_SHA256  $RUNNER_TEMP/given/rattle" | sha256sum -c -
+          echo "$GIVEN_ANTT_SHA256  $RUNNER_TEMP/given/antt" | sha256sum -c -
+          COMMIT="$BASE" bash .github/scripts/rattle_macos_cross.sh . "$RUNNER_TEMP/given/rattle" "$RUNNER_TEMP/given/antt" "$RUNNER_TEMP/out" 2>&1 | tee "$RUNNER_TEMP/out/cross.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage-a-patched
+          path: |
+            ${{ runner.temp }}/out/rattle
+            ${{ runner.temp }}/out/antt.shims
+
+  mac:
+    name: On a Mac
+    needs: cross
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/unmap-check
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          path: theirs
+          persist-credentials: false
+      - name: Keep their library as it is, and apply the patch
+        working-directory: theirs
+        run: |
+          cp -RL rattle/library "$RUNNER_TEMP/library-before"
+          git apply --index ../ours/.github/unmap-check/unmap.patch
+          git diff --cached --stat
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a-patched
+          path: ${{ runner.temp }}/stage-a
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-a
+          path: ${{ runner.temp }}/base
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Take their facade library, if the shims are the same
+        continue-on-error: true
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v4
+        with:
+          name: facade-and-antt
+          path: ${{ runner.temp }}/built
+          repository: rattle-foundation/rattle
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Build the facade library and antt, if there is none to take
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          built="$RUNNER_TEMP/built"
+          if cmp "$RUNNER_TEMP/stage-a/antt.shims" "$RUNNER_TEMP/base/antt.shims" && [ -f "$built/libantt_facade.dylib" ] && [ -f "$built/antt" ]; then
+            echo "reused"
+          else
+            mkdir -p "$built"
+            (cd antt && { rustup show active-toolchain || rustup toolchain install; })
+            python3 -B .github/scripts/rattle_macos_package.py facade "$RUNNER_TEMP/stage-a/antt.shims" "$built/libantt_facade.dylib"
+            (cd antt && cargo build --release --locked -p antt --config profile.release.lto=false --config profile.release.codegen-units=16)
+            cp antt/target/release/antt "$built/"
+          fi
+          shasum -a 256 "$built"/*
+      - name: The two compiler folders
+        working-directory: theirs
+        run: |
+          chmod +x "$RUNNER_TEMP/built/antt"
+          for pair in package:stage-a without:base; do
+            folder="$RUNNER_TEMP/${pair%:*}"
+            mkdir -p "$folder"
+            cp "$RUNNER_TEMP/built/libantt_facade.dylib" "$RUNNER_TEMP/${pair#*:}/rattle" "$folder/"
+            chmod +x "$folder/rattle"
+            for lib in core os access heap global alloc std; do
+              mkdir -p "$folder/library/$lib"
+              if [ "$folder" = "$RUNNER_TEMP/package" ]; then from=rattle/library; else from="$RUNNER_TEMP/library-before"; fi
+              cp -RL "$from/$lib/src" "$folder/library/$lib/src"
+            done
+            "$folder/rattle" --version
+          done
+      - name: antt and the computed crates
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          sw_vers
+          python3 -B rattle/bootstrap/macos/generate_mounts.py
+          python3 -B rattle/bootstrap/macos/generate_sources.py "$RUNNER_TEMP/built/antt"
+      - name: check_native.py, with the new test
+        if: ${{ !cancelled() }}
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          python3 -B .github/scripts/rattle_macos_verdict.py native "$RUNNER_TEMP/package/rattle" 2>&1 | tee "$RUNNER_TEMP/check-native.log"
+          grep -c "^unmap_parts .* OK" "$RUNNER_TEMP/check-native.log"
+      - name: The new test fails without the patch
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/try"
+          source="theirs/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt"
+          for level in --baseline "-O3 --whole-program --no-fallback"; do
+            python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/without/rattle" "$RUNNER_TEMP/library-before" "$source" "$RUNNER_TEMP/try/before" $level
+            status=0; "$RUNNER_TEMP/try/before" || status=$?
+            echo "without the patch, $level: $status" | tee -a "$RUNNER_TEMP/before.log"
+            [ "$status" = 139 ] || [ "$status" = 138 ]
+            python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/package/rattle" theirs/rattle/library "$source" "$RUNNER_TEMP/try/after" $level
+            status=0; "$RUNNER_TEMP/try/after" || status=$?
+            echo "with it, $level: $status" | tee -a "$RUNNER_TEMP/before.log"
+            [ "$status" = 42 ]
+          done
+      - name: A whole page in the range is gone
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/package/rattle" theirs/rattle/library ours/.github/unmap-check/gone.rt "$RUNNER_TEMP/try/gone" --baseline
+          status=0; "$RUNNER_TEMP/try/gone" || status=$?
+          echo "gone: $status"
+          [ "$status" = 139 ] || [ "$status" = 138 ]
+      - name: What is still mapped after 2,000 large blocks
+        if: ${{ !cancelled() }}
+        run: |
+          churn=ours/.github/unmap-check/churn.rt
+          cp -R theirs/rattle/library "$RUNNER_TEMP/library-noheap"
+          rm "$RUNNER_TEMP/library-noheap/heap/src/host.arm64-macos.rt"
+          for it in "before:without:$RUNNER_TEMP/library-before" "after:package:theirs/rattle/library" "without-heap-change:package:$RUNNER_TEMP/library-noheap"; do
+            IFS=: read -r name folder lib <<< "$it"
+            python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/$folder/rattle" "$lib" "$churn" "$RUNNER_TEMP/try/$name" -O3 --whole-program --no-fallback
+            echo "===== $name" | tee -a "$RUNNER_TEMP/maps.log"
+            python3 -B ours/.github/unmap-check/maps.py "$RUNNER_TEMP/try/$name" | tee -a "$RUNNER_TEMP/maps.log"
+          done
+      - name: The tests nearby
+        if: ${{ !cancelled() }}
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/package/rattle" --cache "$RUNNER_TEMP/cache-new" \
+            --jobs 3 --report "$RUNNER_TEMP/near.json" tests/programs/linux/... tests/library/pointers/... library/heap/... library/std/tests/... \
+            2>&1 | tee "$RUNNER_TEMP/near.log" || true
+          python3 -B .github/scripts/rattle_macos_verdict.py programs "$RUNNER_TEMP/near.json" "$RUNNER_TEMP/near.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-mac
+          path: |
+            ${{ runner.temp }}/*.log
+            ${{ runner.temp }}/*.json
+          if-no-files-found: ignore
+
+  proofs:
+    name: "Theorem of ${{ matrix.crate }}, ${{ matrix.tree }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [base, patched]
+        crate: [heap, arm64]
+        include:
+          - {crate: heap, package: library/heap, target: ":heap"}
+          - {crate: arm64, package: compiler/backend/arm64, target: ":arm64_macos"}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      # Theirs at the top of the workspace, where their own actions expect it.
+      - uses: actions/checkout@v4
+        with:
+          repository: rattle-foundation/rattle
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+          sparse-checkout: .github/unmap-check
+          persist-credentials: false
+      - name: Apply the patch
+        if: matrix.tree == 'patched'
+        run: git apply --index ours/.github/unmap-check/unmap.patch && git diff --cached --stat
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiler-1435
+          path: ${{ runner.temp }}/compiler
+          run-id: 53054600492
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiler-${{ matrix.crate }}-${{ matrix.tree }}
+          path: ${{ runner.temp }}/compiler/rattle
+      - uses: ./.github/actions/bazel
+        with:
+          compiler: artifact
+          artifact: compiler-${{ matrix.crate }}-${{ matrix.tree }}
+      - name: Prove
+        working-directory: rattle
+        env:
+          PACKAGE: ${{ matrix.package }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          # A theorem_test proves a crate without building its code.
+          sed -i '0,/^load(/s//load("\/\/tests:defs.bzl", "theorem_test")\nload(/' "$PACKAGE/BUILD.bazel"
+          printf '\ntheorem_test(name = "only_theorem", crate = "%s")\n' "$TARGET" >> "$PACKAGE/BUILD.bazel"
+          bazel test --define checked=off --keep_going --test_output=errors --lockfile_mode=error \
+            --jobs=2 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
+            "//$PACKAGE:only_theorem" 2>&1 | tee "$RUNNER_TEMP/proof.log"
+      - name: The heap's tests
+        if: matrix.tree == 'patched' && matrix.crate == 'heap'
+        working-directory: rattle
+        run: |
+          git checkout library/heap/BUILD.bazel
+          bazel test --define checked=off --keep_going --test_output=errors --lockfile_mode=error \
+            --jobs=4 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
+            //library/heap/... //tests/library/pointers/heap/... 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: proof-${{ matrix.crate }}-${{ matrix.tree }}
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: ignore

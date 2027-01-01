@@ -1,0 +1,23 @@
+#![targets("x86_64-linux")]
+
+//! Maps and frees large zeroed blocks, and then waits, so that a script can look at what is still mapped.
+
+use std::io;
+
+#[unconfined]
+fn main() -> u8 {
+    let mut round = 0;
+    while round < 2000 {
+        let mut block: Vec<u8> = vec![0; 8 << 20];
+        let last = block.len() - 1;
+        block[last] = 1;
+        if block[last] != 1 {
+            return 1;
+        }
+        round += 1;
+    }
+    println!("done");
+    let mut line = String::new();
+    let _ = io::stdin().read_line(&mut line);
+    42
+}
