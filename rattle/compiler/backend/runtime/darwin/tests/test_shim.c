@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -1000,6 +1001,94 @@ static void test_no_room(void) {
     L(close, s[1]);
 }
 
+// A TCP connection whose peer has reset it. Only plain Darwin calls make it.
+static void reset_pair(int *client) {
+    struct sockaddr_in at = {.sin_len = sizeof at, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof at;
+    int server = socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE_EQ(bind(server, (struct sockaddr *)&at, sizeof at), 0);
+    REQUIRE_EQ(listen(server, 1), 0);
+    REQUIRE_EQ(getsockname(server, (struct sockaddr *)&at, &size), 0);
+    *client = socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE_EQ(connect(*client, (struct sockaddr *)&at, sizeof at), 0);
+    int accepted = accept(server, NULL, NULL);
+    struct linger now = {1, 0};
+    REQUIRE_EQ(setsockopt(accepted, SOL_SOCKET, SO_LINGER, &now, sizeof now), 0);
+    close(accepted);
+    close(server);
+    arrived(*client);
+}
+
+// Calls whose lists hold no bytes, and a read with no room. Linux answers from the descriptor and the offset alone.
+static void test_no_bytes(void) {
+    puts("# calls that move no bytes");
+    enum { DONTWAIT = 0x40, AGAIN = 11, SPIPE = 29, RESET = 104 };
+    char got[4];
+    struct iovec empty[2] = {{got, 0}, {got, 0}};
+
+    // No datagram is sent, and a waiting one stays.
+    int s[2];
+    REQUIRE_EQ(L(socketpair, 1, 2, 0, A(s)), 0);
+    for (int count = 0; count <= 2; count += 2) {
+        EQ(L(writev, s[1], A(empty), count), 0);
+        EQ(L(pwritev2, s[1], A(empty), count, -1, 0, 0), 0);
+        EQ(L(recvfrom, s[0], A(got), sizeof got, DONTWAIT, 0, 0), -AGAIN);
+        REQUIRE_EQ(L(sendto, s[1], A("x"), 1, 0, 0, 0), 1);
+        arrived(s[0]);
+        EQ(L(readv, s[0], A(empty), count), 0);
+        EQ(L(preadv2, s[0], A(empty), count, -1, 0, 0), 0);
+        EQ(L(recvfrom, s[0], A(got), sizeof got, DONTWAIT, 0, 0), 1);
+    }
+
+    int pipes[2];
+    REQUIRE_EQ(L(pipe2, A(pipes), 0), 0);
+    long file = L(openat, AT_FDCWD_, A(path_of("no_bytes")), O_CREAT_, 0600);
+    long folder = L(openat, AT_FDCWD_, A(scratch), O_DIRECTORY_, 0);
+    REQUIRE_EQ(file >= 0 && folder >= 0, 1);
+    for (int count = 0; count <= 2; count += 2) {
+        // The wrong end of a pipe.
+        EQ(L(readv, pipes[1], A(empty), count), -9);
+        EQ(L(writev, pipes[0], A(empty), count), -9);
+        // A socket or a pipe has no position.
+        for (int i = 0; i < 2; i++) {
+            int fd = i ? s[0] : pipes[0];
+            EQ(L(preadv, fd, A(empty), count, 0), -SPIPE);
+            EQ(L(pwritev, fd, A(empty), count, 0), -SPIPE);
+            EQ(L(preadv2, fd, A(empty), count, 0, 0, 0), -SPIPE);
+            EQ(L(pwritev2, fd, A(empty), count, 0, 0, 0), -SPIPE);
+            EQ(L(preadv, fd, A(empty), count, -5), -22);
+        }
+        // A file and a folder that are open only to read.
+        for (int i = 0; i < 2; i++) {
+            long fd = i ? folder : file;
+            EQ(L(preadv, fd, A(empty), count, 0), 0);
+            EQ(L(pwritev, fd, A(empty), count, 0), -9);
+            EQ(L(writev, fd, A(empty), count), -9);
+            EQ(L(preadv, fd, A(empty), count, -5), -22);
+            EQ(L(preadv2, fd, A(empty), count, -5, -1, 0), -22);
+        }
+    }
+    L(close, file);
+    L(close, folder);
+    L(close, pipes[0]);
+    L(close, pipes[1]);
+    L(close, s[0]);
+    L(close, s[1]);
+
+    // A reset stays for the read after, whichever call with no room came first.
+    for (int vectored = 0; vectored < 2; vectored++) {
+        int client;
+        reset_pair(&client);
+        if (vectored) EQ(L(readv, client, A(empty), 2), 0);
+        else EQ(L(read, client, A(got), 0), 0);
+        EQ(L(read, client, A(got), 1), -RESET);
+        L(close, client);
+    }
+    long lone = L(socket, 2, 1, 0);
+    EQ(L(read, lone, A(got), 0), 0);
+    L(close, lone);
+}
+
 static void test_sockets(void) {
     puts("# TCP loopback");
     long server = L(socket, 2 /* AF_INET */, 1 | 02000000 /* STREAM | CLOEXEC */, 0);
@@ -1456,6 +1545,7 @@ int main(int argc, char **argv) {
     printf("# control\n");
     test_control();
     test_large_requests();
+    test_no_bytes();
     printf("# sockets\n");
     test_sockets();
     printf("# coverage\n");

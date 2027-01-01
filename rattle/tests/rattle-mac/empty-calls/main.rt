@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+#![dialect(Rust)]
+
+//! A `writev` of no bytes sends no datagram, a list of no bytes still gives the descriptor's and the offset's error,
+//! and a `read` with no room takes nothing, all as on Linux.
+
+use std::fs::File;
+use std::io::{self, IoSlice, IoSliceMut};
+use std::os::fd::AsRawFd;
+use std::os::macos;
+use std::os::unix::net::UnixDatagram;
+
+const EBADF: u16 = 9;
+const EINVAL: u16 = 22;
+const ESPIPE: u16 = 29;
+
+/// The offset -5.
+const NEGATIVE: usize = usize::MAX - 4;
+
+fn main() -> io::Result<()> {
+    let (near, far) = UnixDatagram::pair()?;
+    far.set_nonblocking(true)?;
+    let sender = near.as_raw_fd() as u32;
+    let socket = far.as_raw_fd() as u32;
+
+    let mut byte = [0; 1];
+    let nothing: [IoSlice<'_>; 0] = [];
+    let empty = [IoSlice::new(b""), IoSlice::new(b"")];
+    assert!(matches!(io::write_vectored(sender, &nothing), Ok(0)));
+    assert!(matches!(io::write_vectored(sender, &empty), Ok(0)));
+    assert!(far.recv(&mut byte).is_err());
+
+    near.send(b"a")?;
+    let mut first: [u8; 0] = [];
+    let mut second: [u8; 0] = [];
+    let mut list = [IoSliceMut::new(&mut first), IoSliceMut::new(&mut second)];
+    assert!(matches!(io::read_vectored(socket, &mut list), Ok(0)));
+    assert!(macos::read(socket, &mut []) == 0);
+    assert!(far.recv(&mut byte)? == 1);
+
+    // A socket has no position, and the offset is looked at first.
+    let mut none: [IoSliceMut<'_>; 0] = [];
+    let answer = io::read_vectored_at(socket, &mut none, 0);
+    assert!(matches!(answer, Err(error) if error.0 == ESPIPE));
+    let answer = io::write_vectored_at(socket, &nothing, 0);
+    assert!(matches!(answer, Err(error) if error.0 == ESPIPE));
+    let answer = io::read_vectored_at(socket, &mut none, NEGATIVE);
+    assert!(matches!(answer, Err(error) if error.0 == EINVAL));
+
+    // A file and a folder that are open only to read.
+    for path in ["/dev/null", "/"] {
+        let file = File::open(path)?;
+        let file = file.as_raw_fd() as u32;
+        assert!(matches!(io::read_vectored_at(file, &mut none, 0), Ok(0)));
+        assert!(matches!(io::read_vectored_at(file, &mut list, 0), Ok(0)));
+        let answer = io::write_vectored(file, &nothing);
+        assert!(matches!(answer, Err(error) if error.0 == EBADF));
+        let answer = io::write_vectored_at(file, &empty, 0);
+        assert!(matches!(answer, Err(error) if error.0 == EBADF));
+    }
+
+    // Darwin's read of a TCP socket that isn't connected has an error to give.
+    let lone = macos::socket(2, 1, 0) as u32;
+    assert!(macos::read(lone, &mut []) == 0);
+    Ok(())
+}

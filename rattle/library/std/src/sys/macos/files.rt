@@ -160,6 +160,8 @@ pub(crate) mod raw {
     use super::{L_EBADF, MOST_BYTES, answer, at, at_most, full_sync, origin};
     use super::super::failed;
 
+    const O_RDONLY: i32 = 0;
+    const O_WRONLY: i32 = 1;
     const S_IFMT: u16 = 0o170000;
     const S_IFREG: u16 = 0o100000;
     const S_IFBLK: u16 = 0o060000;
@@ -209,21 +211,36 @@ pub(crate) mod raw {
         false
     }
 
-    /// Linux answers an empty list with 0 (EBADF for a closed descriptor); Darwin says EINVAL.
+    /// Linux's answer to a call whose list holds no bytes, which may be a list of no buffers. It asks only about the
+    /// descriptor. Darwin refuses a list of no buffers, and with empty ones it sends or takes a datagram, or takes the
+    /// error that is pending. `wrong` is the access mode that can't make the call.
     #[partial]
-    fn empty(file: u32) -> isize {
-        let flags = unsafe { darwin::fcntl_get(file.cast_signed(), darwin::F_GETFD) };
-        if flags < 0 { answer(flags as isize) } else { 0 }
+    fn no_bytes(file: u32, wrong: i32) -> isize {
+        let flags = unsafe { darwin::fcntl_get(file.cast_signed(), darwin::F_GETFL) };
+        if flags < 0 {
+            return failed();
+        }
+        if flags & darwin::O_ACCMODE == wrong { -L_EBADF } else { 0 }
+    }
+
+    /// The same at an offset. Linux looks at the offset first, and a pipe or a socket has none.
+    #[partial]
+    fn no_bytes_at(file: u32, offset: usize, wrong: i32) -> isize {
+        if offset.cast_signed() < 0 {
+            return -L_EINVAL;
+        }
+        if unsafe { darwin::lseek(file.cast_signed(), 0, darwin::SEEK_CUR) } < 0 {
+            return failed();
+        }
+        no_bytes(file, wrong)
     }
 
     #[partial]
     pub(crate) unsafe fn readv(file: u32, buffers: *mut IoSliceMut<'_>, count: usize) -> isize {
-        if count == 0 {
-            return empty(file);
+        if count <= IOV_MAX && !unsafe { has_room(buffers as *const u8, count) } {
+            return no_bytes(file, O_WRONLY);
         }
         match unsafe { part(buffers as *const u8, count) } {
-            // As in `read`: with no room, Darwin's throws a datagram away.
-            Part::Buffers(n) if !unsafe { has_room(buffers as *const u8, n as usize) } && super::super::net::is_datagram(file.cast_signed()) => 0,
             Part::Buffers(n) => answer(unsafe { super::readv(file.cast_signed(), buffers as *const u8, n) }),
             Part::Start(start) => answer(unsafe { darwin::read(file.cast_signed(), start, MOST_BYTES) }),
             Part::TooMany => -L_EINVAL,
@@ -232,8 +249,8 @@ pub(crate) mod raw {
 
     #[partial]
     pub(crate) unsafe fn writev(file: u32, buffers: *const IoSlice<'_>, count: usize) -> isize {
-        if count == 0 {
-            return empty(file);
+        if count <= IOV_MAX && !unsafe { has_room(buffers as *const u8, count) } {
+            return no_bytes(file, O_RDONLY);
         }
         match unsafe { part(buffers as *const u8, count) } {
             Part::Buffers(n) => answer(unsafe { super::writev(file.cast_signed(), buffers as *const u8, n) }),
@@ -244,8 +261,8 @@ pub(crate) mod raw {
 
     #[partial]
     pub(crate) unsafe fn preadv(file: u32, buffers: *mut IoSliceMut<'_>, count: usize, offset: usize) -> isize {
-        if count == 0 {
-            return empty(file);
+        if count <= IOV_MAX && !unsafe { has_room(buffers as *const u8, count) } {
+            return no_bytes_at(file, offset, O_WRONLY);
         }
         match unsafe { part(buffers as *const u8, count) } {
             Part::Buffers(n) => answer(unsafe { super::preadv(file.cast_signed(), buffers as *const u8, n, offset.cast_signed() as i64) }),
@@ -256,8 +273,8 @@ pub(crate) mod raw {
 
     #[partial]
     pub(crate) unsafe fn pwritev(file: u32, buffers: *const IoSlice<'_>, count: usize, offset: usize) -> isize {
-        if count == 0 {
-            return empty(file);
+        if count <= IOV_MAX && !unsafe { has_room(buffers as *const u8, count) } {
+            return no_bytes_at(file, offset, O_RDONLY);
         }
         match unsafe { part(buffers as *const u8, count) } {
             Part::Buffers(n) => answer(unsafe { super::pwritev(file.cast_signed(), buffers as *const u8, n, offset.cast_signed() as i64) }),
@@ -334,6 +351,10 @@ pub(crate) mod raw {
         let _ = zero;
         if flags & !(L_RWF_HIPRI | L_RWF_DSYNC | L_RWF_SYNC | L_RWF_APPEND) != 0 {
             return -L_EOPNOTSUPP;
+        }
+        // Nothing is opened again or synced for no bytes.
+        if count <= IOV_MAX && !unsafe { has_room(buffers as *const u8, count) } {
+            return if offset.cast_signed() == -1 { no_bytes(file, O_RDONLY) } else { no_bytes_at(file, offset, O_RDONLY) };
         }
         let syncs = flags & (L_RWF_DSYNC | L_RWF_SYNC) != 0;
         let mut kind = 0;

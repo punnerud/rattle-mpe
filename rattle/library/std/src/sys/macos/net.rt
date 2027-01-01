@@ -474,6 +474,14 @@ pub(crate) fn sendto(file: u32, bytes: &[u8], flags: u32, address: Option<&[u8]>
     answer(unsafe { darwin_sendto(file.cast_signed(), start, at_most(length), flags, to, darwin_size as u32) })
 }
 
+/// Whether the descriptor is a socket.
+#[partial]
+pub(crate) fn is_socket(file: i32) -> bool {
+    let mut kind = [0u8; 4];
+    let mut size: u32 = 4;
+    unsafe { darwin_getsockopt(file, SOL_SOCKET, SO_TYPE, kind.as_mut_ptr(), &raw mut size) == 0 }
+}
+
 /// Whether each receive takes a whole message.
 #[partial]
 pub(crate) fn is_datagram(file: i32) -> bool {

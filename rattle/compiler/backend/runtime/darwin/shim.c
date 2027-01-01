@@ -566,8 +566,15 @@ static bool is_datagram(int fd) {
     return getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) == 0 && type != SOCK_STREAM;
 }
 
+static bool is_socket(int fd) {
+    int type = 0;
+    socklen_t size = sizeof type;
+    return getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) == 0;
+}
+
 HANDLER(read) {
-    if (a2 == 0 && is_datagram(INT(a0))) return 0;  // see is_empty_read
+    // Linux answers this for any socket. Darwin's read takes a datagram, or the error that is pending.
+    if (a2 == 0 && is_socket(INT(a0))) return 0;
     return answer(read(INT(a0), PTR(a1), at_most(a2)));
 }
 HANDLER(write) { return answer(write(INT(a0), PTR(a1), at_most(a2))); }
@@ -597,31 +604,42 @@ static const struct iovec *shorten(const struct iovec *list, int *count, struct 
     return list;
 }
 
-// Linux answers a list of no buffers with 0 (EBADF for a closed descriptor); Darwin says EINVAL.
-// On Linux a read with no room answers 0 and leaves a socket's datagrams. Darwin's throws one away.
-static bool is_empty_read(int fd, const struct iovec *list, int count) {
+static bool holds_nothing(const struct iovec *list, int count) {
     for (int i = 0; i < count; i++) {
         if (list[i].iov_len) return false;
     }
-    return is_datagram(fd);
+    return true;
 }
 
-static long empty_list(int fd) { return fcntl(fd, F_GETFD) < 0 ? fail() : 0; }
+// Linux's answer to a call whose list holds no bytes, which may be a list of no buffers. It asks only about the
+// descriptor, and with an offset about that too. Darwin refuses a list of no buffers, and with empty ones it sends or
+// takes a datagram, or takes the error that is pending. `wrong` is the access mode that can't make the call.
+static long no_bytes(int fd, int wrong) {
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) return fail();
+    return (flags & O_ACCMODE) == wrong ? -L_EBADF : 0;
+}
+
+// The same at an offset. Linux looks at the offset first, and a pipe or a socket has none.
+static long no_bytes_at(int fd, long offset, int wrong) {
+    if (offset < 0) return -L_EINVAL;
+    if (lseek(fd, 0, SEEK_CUR) < 0) return fail();
+    return no_bytes(fd, wrong);
+}
 
 HANDLER(readv) {
     int n = vector_count(a2);
-    if (n == 0) return empty_list(INT(a0));
     if (n < 0) return -L_EINVAL;
+    if (holds_nothing(PTR(a1), n)) return no_bytes(INT(a0), O_WRONLY);
     struct iovec part;
     const struct iovec *list = shorten(PTR(a1), &n, &part);
-    if (is_empty_read(INT(a0), list, n)) return 0;
     return answer(readv(INT(a0), list, n));
 }
 
 HANDLER(writev) {
     int n = vector_count(a2);
-    if (n == 0) return empty_list(INT(a0));
     if (n < 0) return -L_EINVAL;
+    if (holds_nothing(PTR(a1), n)) return no_bytes(INT(a0), O_RDONLY);
     struct iovec part;
     const struct iovec *list = shorten(PTR(a1), &n, &part);
     return answer(writev(INT(a0), list, n));
@@ -629,8 +647,8 @@ HANDLER(writev) {
 
 HANDLER(preadv) {
     int n = vector_count(a2);
-    if (n == 0) return empty_list(INT(a0));
     if (n < 0) return -L_EINVAL;
+    if (holds_nothing(PTR(a1), n)) return no_bytes_at(INT(a0), a3, O_WRONLY);
     struct iovec part;
     const struct iovec *list = shorten(PTR(a1), &n, &part);
     return answer(preadv(INT(a0), list, n, (off_t)a3));
@@ -638,8 +656,8 @@ HANDLER(preadv) {
 
 HANDLER(pwritev) {
     int n = vector_count(a2);
-    if (n == 0) return empty_list(INT(a0));
     if (n < 0) return -L_EINVAL;
+    if (holds_nothing(PTR(a1), n)) return no_bytes_at(INT(a0), a3, O_RDONLY);
     struct iovec part;
     const struct iovec *list = shorten(PTR(a1), &n, &part);
     return answer(pwritev(INT(a0), list, n, (off_t)a3));
@@ -652,7 +670,9 @@ HANDLER(preadv2) {
     int n = vector_count(a2);
     if (n < 0) return -L_EINVAL;
     if (INT(a5) & ~RWF_HIPRI) return refuse(L_EOPNOTSUPP, "preadv2 flags");
-    if (n == 0) return empty_list(INT(a0));
+    if (holds_nothing(PTR(a1), n)) {
+        return a3 == -1 ? no_bytes(INT(a0), O_WRONLY) : no_bytes_at(INT(a0), a3, O_WRONLY);
+    }
     struct iovec part;
     const struct iovec *list = shorten(PTR(a1), &n, &part);
     return answer(a3 == -1 ? readv(INT(a0), list, n) : preadv(INT(a0), list, n, a3));
@@ -696,8 +716,10 @@ HANDLER(pwritev2) {
     if (n < 0) return -L_EINVAL;
     int flags = INT(a5);
     if (flags & ~(RWF_HIPRI | RWF_DSYNC | RWF_SYNC | RWF_APPEND)) return refuse(L_EOPNOTSUPP, "pwritev2 flags");
-    if (n == 0) return empty_list(INT(a0));
     long offset = a3;
+    if (holds_nothing(PTR(a1), n)) {
+        return offset == -1 ? no_bytes(INT(a0), O_RDONLY) : no_bytes_at(INT(a0), offset, O_RDONLY);
+    }
     struct iovec part;
     const struct iovec *list = shorten(PTR(a1), &n, &part);
     struct stat st = {0};
