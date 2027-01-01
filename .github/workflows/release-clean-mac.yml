@@ -1,0 +1,96 @@
+# The published Homebrew release on GitHub's Mac runners, which start from a fresh image for every job: install the
+# previous release, build a project, upgrade, rebuild it with the same build store, look at the binaries and prove a
+# program. Nothing is checked out, so only what Homebrew installs is used. A runner already has Homebrew and Xcode's
+# tools, so it isn't a Mac with nothing on it. macOS 15 is the oldest that GitHub offers.
+name: release-clean-mac
+
+on:
+  push:
+    branches: [release-clean-mac]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PREVIOUS: '2026.12.23.3'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_ANALYTICS: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    steps:
+      - name: The machine, which has no Rattle
+        run: |
+          sw_vers; uname -m; xcodebuild -version
+          test "$(uname -m)" = arm64
+          if command -v rattle rattle-mac; then exit 1; fi
+          test ! -e "$HOME/Library/Caches/rattle-mac"
+      - name: Install the previous release
+        run: |
+          brew tap punnerud/rattle
+          tap=$(brew --repository punnerud/rattle)
+          old=$(git -C "$tap" log --format=%H --grep="^rattle-macos $PREVIOUS:" -1)
+          test -n "$old"
+          git -C "$tap" checkout -q "$old" -- Formula/rattle-macos.rb
+          brew install punnerud/rattle/rattle-macos
+          brew list --versions rattle-macos | grep -F "$PREVIOUS"
+      - name: Build a project with it
+        run: |
+          mkdir "$RUNNER_TEMP/project" && cd "$RUNNER_TEMP/project"
+          echo "hello main.rt std" > app.crates
+          printf '#[unconfined]\nfn main() -> u8 {\n    println!("before the upgrade");\n    0\n}\n' > main.rt
+          rattle-mac app.crates -o hello
+          test "$(./hello)" = "before the upgrade"
+      - name: Upgrade to the current release
+        run: |
+          tap=$(brew --repository punnerud/rattle)
+          git -C "$tap" checkout -q HEAD -- Formula/rattle-macos.rb
+          brew upgrade punnerud/rattle/rattle-macos
+          now=$(brew list --versions rattle-macos | awk '{print $NF}')
+          echo "installed $now"
+          test "$now" != "$PREVIOUS"
+          brew test punnerud/rattle/rattle-macos
+      - name: Rebuild the project with the same build store
+        run: |
+          cd "$RUNNER_TEMP/project"
+          rattle-mac app.crates -o hello
+          test "$(./hello)" = "before the upgrade"
+          sed -i '' 's/before the upgrade/after the upgrade/' main.rt
+          rattle-mac app.crates -o hello
+          test "$(./hello)" = "after the upgrade"
+      - name: The installed compiler is the published file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(brew list --versions rattle-macos | awk '{print $NF}')
+          tag=rattle-native-aarch64-macos-${version//./-}
+          mkdir "$RUNNER_TEMP/release" && cd "$RUNNER_TEMP/release"
+          gh release download "$tag" --repo punnerud/rattle-mpe
+          shasum -a 256 -c SHA256SUMS
+          cmp rattle-aarch64-macos "$(brew --prefix)/bin/rattle"
+      - name: Architecture, oldest macOS, libraries and signature
+        run: |
+          failed=0
+          for f in "$(brew --prefix)/bin/rattle" "$RUNNER_TEMP/project/hello"; do
+            echo "== $f"
+            lipo -archs "$f"; [ "$(lipo -archs "$f")" = arm64 ] || failed=1
+            minos=$(vtool -show-build "$f" | awk '$1 == "minos" {print $2}'); echo "minos $minos"
+            [ "$minos" = 13.0 ] || failed=1
+            otool -L "$f"
+            if otool -L "$f" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/)'; then failed=1; fi
+            codesign --verify --strict --verbose=2 "$f" || failed=1
+          done
+          exit $failed
+      - name: Prove a program with the installed release
+        run: |
+          cd "$RUNNER_TEMP/project"
+          rattle-mac app.crates --prove -o proved
+          test "$(./proved)" = "after the upgrade"
