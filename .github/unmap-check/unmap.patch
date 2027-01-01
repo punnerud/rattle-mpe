@@ -12,7 +12,7 @@ index 0a3204518..5ae84c8a1 100644
    - {"path": "rattle/library/std/src/os/unix.rt", "change": "edited", "why": "`pub mod process;` for `ExitStatusExt` (#237)"}
    - {"path": "rattle/library/third_party/rust/std/src/process.rt", "change": "edited", "why": "The modules `child`, `command`, `spawn` and `status`, and their `pub use`, for `Command`, `Stdio`, `Output`, `Child` and `ExitStatus` (#237)"}
 diff --git a/rattle/bootstrap/macos/README.md b/rattle/bootstrap/macos/README.md
-index 96419ad29..389f41d73 100644
+index 96419ad29..d93936300 100644
 --- a/rattle/bootstrap/macos/README.md
 +++ b/rattle/bootstrap/macos/README.md
 @@ -206,7 +206,7 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
@@ -20,7 +20,7 @@ index 96419ad29..389f41d73 100644
  | `poll` events | IN 1, PRI 2, OUT 4, ERR 8, HUP 0x10, NVAL 0x20 | the same | none needed. WRNORM, RDBAND, WRBAND and RDHUP differ, and `std` uses none of them |
  | Most bytes in one call | 0x7FFFF000, and a call that asks for more moves up to that many | 0x7FFFFFFF, and a call that asks for more gives EINVAL, also if a list of buffers has more in all | `cap_count` and `cap_buffers` cut at Linux's number. `tests/large_counts` on a Mac |
 -| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable |
-+| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` unmaps only the pages of 16 KiB that lie whole in the range. A page that is only partly in it stays mapped until the process ends, even once all of its parts have been unmapped, or when the mapping's size isn't a multiple of 16 KiB. The heap's mappings are, so what comes from it is given back in full. Test `tests/unmap_parts` on a Mac |
++| `mmap`, `munmap` | | PROT 3, MAP_PRIVATE and MAP_ANON 0x1002 (Linux has 0x22) | Only the runtime's own page calls. A program has no `mmap`: not reachable. The language's pages are 4 KiB and macOS's are 16 KiB, so `core::operations::unmap_pages` unmaps only the pages of 16 KiB that lie whole in the range. A page that is only partly in the range stays mapped, also once all of its parts have been unmapped one at a time. So does the last page of a mapping that is unmapped with its own size, if that size, rounded up to 4 KiB, isn't a multiple of 16 KiB. The heap's large blocks are whole units of 512 KiB here, and it rounds the size of its other mappings up to 16 KiB when it gives them back (`library/heap/src/mapping.arm64-macos.rt`), so what it unmaps goes in full. Test `tests/unmap_parts` on a Mac |
  | `uname`, `getrlimit`, `prlimit64`, `statfs` | | | Not reachable. Darwin's `utsname` has 5 fields of 256 bytes, 1,280 in all, and Linux's 390 |
  | Structures | `stat` 144 bytes, `dirent64`, `sockaddr_in6` 28 bytes | `stat` 144 bytes of another order, `dirent` with a 64-bit inode, `sockaddr_in6` with a length byte | `emit_translate_stat_buf`, `Getdents64`, `map_sockaddr`. `timespec` (16 bytes) and `pollfd` (8) are the same. Darwin gives a Unix path address the length that it was bound with, and `shorten_unix` ends it after the path's first zero, as Linux does, if the room shows that zero. Test `tests/programs/linux/unix_address` |
  
@@ -62,19 +62,23 @@ index b5bf3f77a..01e146db2 100644
              check_syscall_verify(compiler, Path(temp), args)
 diff --git a/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt b/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt
 new file mode 100644
-index 000000000..6f0f54ea0
+index 000000000..07a87d1ce
 --- /dev/null
 +++ b/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,64 @@
 +// Copyright 2026 Rattle Foundation contributors
 +// SPDX-License-Identifier: Apache-2.0
 +
 +//! Unmaps parts of a mapping, and reads what is left. macOS's pages are 16 KiB, and the language's are 4 KiB.
-+//! It ends with 42 if what it kept is as it was.
++//! It ends with 42 if what it kept is as it was and the whole pages that it gave back are gone.
 +
 +use core::operations::{addr, load, map_pages, store, unmap_pages, with_addr};
 +
 +const PART: usize = 4096;
++
++unsafe extern "C" {
++    fn msync(start: *mut u8, size: usize, flags: i32) -> i32;
++}
 +
 +/// A pointer to this byte of the mapping.
 +unsafe fn at(start: *mut u8, offset: usize) -> *mut u8 {
@@ -111,6 +115,17 @@ index 000000000..6f0f54ea0
 +        }
 +        if load(high as *const u8) != 23 {
 +            return 5;
++        }
++        // The whole page between is gone.
++        if msync(at(start, 4 * PART), 4 * PART, 1) != -1 {
++            return 6;
++        }
++
++        // An end inside a part goes up to the part's end, as on Linux.
++        let other = map_pages(8 * PART);
++        unmap_pages(at(other, 4 * PART), 3 * PART + 1);
++        if msync(at(other, 4 * PART), 4 * PART, 1) != -1 {
++            return 7;
 +        }
 +        42
 +    }
@@ -225,3 +240,63 @@ index f9a2386f3..2effd3c4f 100644
  mod lent;
  mod local;
  mod mapping;
+diff --git a/rattle/library/heap/src/mapping.arm64-macos.rt b/rattle/library/heap/src/mapping.arm64-macos.rt
+new file mode 100644
+index 000000000..dad0c7d11
+--- /dev/null
++++ b/rattle/library/heap/src/mapping.arm64-macos.rt
+@@ -0,0 +1,54 @@
++// Copyright 2026 Anthropic PBC
++// Copyright 2026 Rattle Foundation contributors
++// SPDX-License-Identifier: Apache-2.0
++
++//! Memory from the host.
++//!
++//! This is `mapping.rt` for macOS, whose pages are 16 KiB. Only `release` differs.
++
++use core::operations;
++
++/// It starts as zeros. This is null if the host refuses.
++pub fn fresh(size: usize) -> *mut u8
++    ensures* { specs.unless_failed result (specs.new_mapping result size) }
++{
++    unsafe { operations::map_pages(size) }
++}
++
++/// Every mapping here starts on a page of 16 KiB and is released whole, so its last page goes too.
++pub unsafe fn release(start: *mut u8, size: usize)
++    requires* { specs.mapping start size }
++{
++    unsafe { operations::unmap_pages(start, (size + 16383) / 16384 * 16384) }
++}
++
++/// For mappings of one size, with one spare that is kept for the next request.
++/// A host that refuses may give back what it kept, so this asks twice.
++pub unsafe fn map(spare: *mut *mut u8, size: usize) -> *mut u8
++    requires* { specs.spare spare size }
++    ensures* { specs.unless_failed result (specs.mapping result size) }
++{
++    unsafe {
++        let kept = operations::swap(spare, 0 as *mut u8);
++        if operations::addr(kept) != 0 {
++            return kept;
++        }
++        let first = fresh(size);
++        if operations::addr(first) != 0 {
++            return first;
++        }
++        fresh(size)
++    }
++}
++
++pub unsafe fn unmap(spare: *mut *mut u8, start: *mut u8, size: usize)
++    requires* { specs.spare spare size }
++    requires* { specs.mapping start size }
++{
++    unsafe {
++        let older = operations::swap(spare, start);
++        if operations::addr(older) != 0 {
++            release(older, size);
++        }
++    }
++}

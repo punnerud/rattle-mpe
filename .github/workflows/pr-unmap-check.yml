@@ -1,13 +1,16 @@
 # Tries the mend of unmap_pages on rattle-foundation/rattle's arm64 macOS backend before it is sent there. It is the
-# patch in .github/unmap-check/ on their commit e0829a52c.
+# patch in .github/unmap-check/ on their commit e0829a52c: the two commits of rattle-foundation/rattle#1558, the second
+# of which is not pushed to them yet.
 #   cross: the Mac compiler is built from the patched tree as their rattle-macos-ci does it.
 #   mac:   1. their check_native.py, with the new test, by their verdict script,
 #          2. the new test must FAIL with the compiler that their CI built without the patch,
 #          3. a page that lies whole in an unmapped range must be gone,
 #          4. what is still mapped after 2,000 large blocks, before, after, and without the change to the heap,
 #          5. the tests nearby, by their verdict script.
+#          It also runs the new test with an unmap_pages that does nothing, and measures what 2,000 ended threads leave.
 #   proofs: on Linux, the theorems of the heap and of the ARM64 backend, without the patch and with it, and the heap's
-#           tests with it. The Linux compiler is the one that their CI built from the head of their #1527.
+#           tests with it. And the theorem of the heap with the macOS release in place of mapping.rt's, which must
+#           FAIL: the logic lets unmap_pages reach only what lies in the block. The Linux compiler is the one that their CI built from the head of their #1527.
 # Reused: their libantt_facade.dylib and antt, only while antt.shims is byte for byte what theirs was, and their stage A
 # for "before". Started by a push to pr-unmap-check. Free runners only.
 name: pr-unmap-check
@@ -197,6 +200,42 @@ jobs:
           status=0; "$RUNNER_TEMP/try/gone" || status=$?
           echo "gone: $status"
           [ "$status" = 139 ] || [ "$status" = 138 ]
+      - name: The new test fails with an unmap_pages that does nothing
+        if: ${{ !cancelled() }}
+        run: |
+          # The test with its own unmap_pages, which does nothing, in place of the runtime's.
+          source="$RUNNER_TEMP/try/nothing.rt"
+          sed -e 's/store, unmap_pages, with_addr/store, with_addr/' \
+            theirs/rattle/bootstrap/macos/tests/unmap_parts/src/main.rt > "$source"
+          printf '\nunsafe fn unmap_pages(_start: *mut u8, _size: usize) {}\n' >> "$source"
+          python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/package/rattle" theirs/rattle/library "$source" "$RUNNER_TEMP/try/nothing" --baseline
+          status=0; "$RUNNER_TEMP/try/nothing" || status=$?
+          echo "with an unmap_pages that does nothing: $status" | tee -a "$RUNNER_TEMP/before.log"
+          [ "$status" = 6 ]
+      - name: What is still mapped after 2,000 ended threads
+        if: ${{ !cancelled() }}
+        run: |
+          cp -R theirs/rattle/library "$RUNNER_TEMP/library-nomend"
+          rm "$RUNNER_TEMP/library-nomend/heap/src/mapping.arm64-macos.rt"
+          for it in "base:without:$RUNNER_TEMP/library-before" "first-commit:package:$RUNNER_TEMP/library-nomend" "both-commits:package:theirs/rattle/library"; do
+            IFS=: read -r name folder lib <<< "$it"
+            python3 -B ours/.github/unmap-check/build.py "$RUNNER_TEMP/$folder/rattle" "$lib" ours/.github/unmap-check/threads.rt "$RUNNER_TEMP/try/threads-$name" -O3 --whole-program --no-fallback
+            echo "===== $name" | tee -a "$RUNNER_TEMP/threads.log"
+            python3 -B ours/.github/unmap-check/maps.py "$RUNNER_TEMP/try/threads-$name" > "$RUNNER_TEMP/threads-$name.vmmap"
+            cat "$RUNNER_TEMP/threads-$name.vmmap" | tee -a "$RUNNER_TEMP/threads.log"
+          done
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import re, sys
+          size = {}
+          for name in ('base', 'first-commit', 'both-commits'):
+              text = open(f'{sys.argv[1]}/threads-{name}.vmmap').read()
+              number, unit = re.search(r'^Physical footprint:\s+([\d.]+)([KMG])', text, re.M).groups()
+              size[name] = float(number) * {'K': 1, 'M': 1024, 'G': 1024 * 1024}[unit] / 1024
+              print(f'{name}: {size[name]:.1f} MB')
+          # 1,999 records of 16 KiB are 31 MB.
+          assert size['first-commit'] > size['base'] + 15, 'the leak did not show'
+          assert size['both-commits'] < size['base'] + 4, 'the leak is still there'
+          PY
       - name: What is still mapped after 2,000 large blocks
         if: ${{ !cancelled() }}
         run: |
@@ -238,6 +277,7 @@ jobs:
         include:
           - {crate: heap, package: library/heap, target: ":heap"}
           - {crate: arm64, package: compiler/backend/arm64, target: ":arm64_macos"}
+          - {tree: mend-as-linux, crate: heap, package: library/heap, target: ":heap"}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
@@ -253,8 +293,11 @@ jobs:
           sparse-checkout: .github/unmap-check
           persist-credentials: false
       - name: Apply the patch
-        if: matrix.tree == 'patched'
+        if: matrix.tree != 'base'
         run: git apply --index ours/.github/unmap-check/unmap.patch && git diff --cached --stat
+      - name: The macOS release in place of mapping.rt's
+        if: matrix.tree == 'mend-as-linux'
+        run: cp rattle/library/heap/src/mapping.arm64-macos.rt rattle/library/heap/src/mapping.rt
       - uses: actions/download-artifact@v4
         with:
           name: rattle-compiler
@@ -279,9 +322,16 @@ jobs:
           # A theorem_test proves a crate without building its code.
           sed -i '0,/^load(/s//load("\/\/tests:defs.bzl", "theorem_test")\nload(/' "$PACKAGE/BUILD.bazel"
           printf '\ntheorem_test(name = "only_theorem", crate = "%s")\n' "$TARGET" >> "$PACKAGE/BUILD.bazel"
+          status=0
           bazel test --define checked=off --keep_going --test_output=errors --lockfile_mode=error \
             --jobs=2 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
-            "//$PACKAGE:only_theorem" 2>&1 | tee "$RUNNER_TEMP/proof.log"
+            "//$PACKAGE:only_theorem" 2>&1 | tee "$RUNNER_TEMP/proof.log" || status=$?
+          if [ "${{ matrix.tree }}" = mend-as-linux ]; then
+            # It has to be refused, and for release: read proof.log.
+            [ "$status" != 0 ] && grep -i 'release' "$RUNNER_TEMP/proof.log"
+          else
+            exit "$status"
+          fi
       - name: The heap's tests
         if: matrix.tree == 'patched' && matrix.crate == 'heap'
         working-directory: rattle

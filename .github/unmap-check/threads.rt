@@ -1,0 +1,37 @@
+#![targets("x86_64-linux")]
+
+//! 2,000 threads that each use the heap and then end, 4 at a time, and then waits, so that a script can look at what is
+//! still mapped.
+
+use std::io;
+use std::sync::{Arc, Barrier};
+use std::thread;
+
+#[unconfined]
+fn main() -> u8 {
+    let mut round = 0;
+    while round < 500 {
+        // All of them allocate before any ends, so none takes the heap record of one that has ended.
+        let barrier = Arc::new(Barrier::new(4));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let barrier = barrier.clone();
+                thread::spawn(move || {
+                    let block = vec![1u8; 100];
+                    barrier.wait();
+                    block.len()
+                })
+            })
+            .collect();
+        for handle in handles {
+            if handle.join().unwrap() != 100 {
+                return 1;
+            }
+        }
+        round += 1;
+    }
+    println!("done");
+    let mut line = String::new();
+    let _ = io::stdin().read_line(&mut line);
+    42
+}
