@@ -1,5 +1,5 @@
 # Tries saadfikri's change for rattle-foundation/rattle's arm64 macOS backend before it is sent there, and our own mend
-# of the same faults. Theirs is .github/vector-check/vector.patch on their commit dbd27a0d8.
+# of the same faults. Theirs is .github/vector-check/vector.patch on their commit fbb02399a.
 #   1. Linux: with a compiler built from the patched tree, Bazel builds and runs empty_read and empty_message as their
 #      ci.yml does. Both are proved, and without proofs/Lib.antt they must be refused. A probe that prints what each
 #      call answers runs too: that is Linux's own answer.
@@ -8,11 +8,13 @@
 #      FAIL with the first and pass with the second, and check_native.py and the tests nearby must be green by their own
 #      verdict script. empty_message, with its new lines, must pass with the second. The probe's answers of both are held
 #      against Linux's.
+#      Their whole_length and peek_length, new in that commit, must pass too: on Linux with theirs and on macos-15.
 #   4. Linux: what the compiler writes for the other targets is byte for byte the same with the patch as without.
 #      empty_read must also FAIL with alone.patch, which is the change without our mend of `preadv` on a folder.
 #   5. Ours: the shim's C tests on macos-15. They must fail with main's shim.
-# Reused: their libantt_facade.dylib and antt from the run of their CI for that commit, if they are there; otherwise both
-# are built. Started by a push to pr-vector-check. Free runners only.
+# Reused: their libantt_facade.dylib and antt from the run of their CI for that commit, if they are there; otherwise (the
+# run has not got so far, or its three days of keeping have passed) the Mac job builds both itself, which takes longer.
+# Started by a push to pr-vector-check. Free runners only.
 name: pr-vector-check
 
 on:
@@ -28,8 +30,8 @@ defaults:
     shell: bash
 
 env:
-  BASE: dbd27a0d8bdf596056bd852373a9360f972ef136
-  BASE_RUN: 53157754847
+  BASE: fbb02399aa427dc3d3a2534cbb941a46ce1f7a1b
+  BASE_RUN: 53185287354
   # punnerud/rattle-mpe's main, which our mend is on.
   OURS_BASE: cca581aab7f892d1eed79e129a4be6d0dd98fdea
   # As in their rattle-macos-ci.yml.
@@ -93,6 +95,7 @@ jobs:
           for name in empty_read empty_message; do
             targets+=("//tests/programs/linux/$name:${name}_test" "//tests/programs/linux/$name:${name}.baseline_test")
           done
+          targets+=(//tests/programs/linux/whole_length/... //tests/programs/linux/peek_length/...)
           bazel test --define checked=off --keep_going --test_output=all --lockfile_mode=error \
             --jobs=4 --local_resources=cpu=4 --local_resources=memory=14000 --noshow_progress --curses=no \
             "${targets[@]}" 2>&1 | tee "$RUNNER_TEMP/test.log"
@@ -370,6 +373,23 @@ jobs:
             --jobs 3 --report "$RUNNER_TEMP/near.json" tests/programs/linux/... tests/library/net/... tests/library/paths/... library/std/tests/... \
             2>&1 | tee "$RUNNER_TEMP/near.log" || true
           python3 -B .github/scripts/rattle_macos_verdict.py programs "$RUNNER_TEMP/near.json" "$RUNNER_TEMP/near.log"
+      # check_programs.py leaves out what needs loopback, even when it is named. A copy beside it does not.
+      - name: whole_length and peek_length pass with it
+        if: ${{ !cancelled() }}
+        working-directory: theirs
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/theirs
+        run: |
+          copy=rattle/bootstrap/macos/check_programs_loopback.py
+          sed 's/ or test.attributes.get("loopback")//' rattle/bootstrap/macos/check_programs.py > "$copy"
+          ! cmp -s "$copy" rattle/bootstrap/macos/check_programs.py
+          for name in whole_length peek_length; do
+            python3 -B "$copy" --compiler "$RUNNER_TEMP/package/rattle" --cache "$RUNNER_TEMP/cache-new" \
+              --jobs 1 --report "$RUNNER_TEMP/$name.json" "tests/programs/linux/$name" 2>&1 | tee "$RUNNER_TEMP/$name.log"
+            cat "$RUNNER_TEMP/$name.json"
+            python3 -c 'import json, sys; results = json.load(open(sys.argv[1])); sys.exit(len(results) < 2 or any(it["result"] != "ok" for it in results))' "$RUNNER_TEMP/$name.json"
+          done
+          rm "$copy"
       - uses: actions/download-artifact@v4
         if: ${{ !cancelled() }}
         with:
