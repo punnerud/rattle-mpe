@@ -6,7 +6,8 @@
 #   2. Linux: the theorem of compiler/backend/arm64 and its unit tests, without the patch and with it.
 #   3. The Mac compiler without the patch and with it, cross-built on Linux by their script. On macos-15 empty_read must
 #      FAIL with the first and pass with the second, and check_native.py and the tests nearby must be green by their own
-#      verdict script. The probe's answers of both are held against Linux's.
+#      verdict script. empty_message, with its new lines, must pass with the second. The probe's answers of both are held
+#      against Linux's.
 #   4. Linux: what the compiler writes for the other targets is byte for byte the same with the patch as without.
 #   5. Ours: the shim's C tests, and a program built by the released compiler with this tree's library, on macos-15.
 #      Both must fail with main's shim and library.
@@ -339,6 +340,14 @@ jobs:
             --jobs 1 --report "$RUNNER_TEMP/new.json" "tests/programs/linux/$TEST" 2>&1 | tee "$RUNNER_TEMP/new.log"
           cat "$RUNNER_TEMP/new.json"
           python3 -c 'import json, sys; results = json.load(open(sys.argv[1])); sys.exit(len(results) < 2 or any(it["result"] != "ok" for it in results))' "$RUNNER_TEMP/new.json"
+      - name: empty_message, with its new lines, passes with it
+        if: ${{ !cancelled() }}
+        working-directory: theirs
+        run: |
+          python3 -B rattle/bootstrap/macos/check_programs.py --compiler "$RUNNER_TEMP/package/rattle" --cache "$RUNNER_TEMP/cache-new" \
+            --jobs 1 --report "$RUNNER_TEMP/message.json" tests/programs/linux/empty_message 2>&1 | tee "$RUNNER_TEMP/message.log"
+          cat "$RUNNER_TEMP/message.json"
+          python3 -c 'import json, sys; results = json.load(open(sys.argv[1])); sys.exit(len(results) < 2 or any(it["result"] != "ok" for it in results))' "$RUNNER_TEMP/message.json"
       - name: The tests nearby
         if: ${{ !cancelled() }}
         working-directory: theirs

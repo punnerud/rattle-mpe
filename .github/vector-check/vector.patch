@@ -181,6 +181,24 @@ index 1bbbeb726b775fb5ee7144e601fbb267cea6e495..db7165ac91fb0a395ba0ac5401008aa3
  - **Proofs.** `cargo-rattle prove` exits with status 1 on macOS. In a [source build](../bootstrap/macos/README.md#proof-boundary), an AnTT verdict for ARM64 covers MIR, the compiler's intermediate code. It stops before instruction selection, the Darwin runtime and the Mach-O writer. The [ARM64 model](../../arm64-model/README.md) covers a subset of the instructions. Matching compilers after a [self-hosted rebuild](../bootstrap/macos/README.md#rebuild-the-full-compiler-and-test-it) demonstrate reproducibility for that build. Neither result proves the executable correct.
  
  ## If it fails
+diff --git a/rattle/tests/programs/linux/empty_message/src/main.rt b/rattle/tests/programs/linux/empty_message/src/main.rt
+index 40cb2f4d87b5763e52fce9a0838bcc694c9540c4..691843f176123a1ff972a3c1bf2b6f31a5f9dab6 100644
+--- a/rattle/tests/programs/linux/empty_message/src/main.rt
++++ b/rattle/tests/programs/linux/empty_message/src/main.rt
+@@ -54,6 +54,13 @@ fn main() -> io::Result<()> {
+     let answer = io::receive_message(socket, &mut none, &mut [], NO_WAIT);
+     assert!(matches!(answer, Err(error) if error.0 == NOTHING_THERE));
+ 
++    // A buffer with room after one of no bytes gets the datagram.
++    near.send(b"z")?;
++    let mut list = [IoSliceMut::new(&mut first), IoSliceMut::new(&mut byte)];
++    let answer = io::receive_message(socket, &mut list, &mut [], 0);
++    assert!(matches!(answer, Ok(it) if it.count == 1 && it.flags == 0));
++    assert!(byte == *b"z");
++
+     // A datagram of no bytes is not cut.
+     near.send(b"")?;
+     let answer = io::receive_message(socket, &mut none, &mut [], 0);
 diff --git a/rattle/tests/programs/linux/empty_read/src/main.rt b/rattle/tests/programs/linux/empty_read/src/main.rt
 index e2bbe85717423b8466c7979aebec8e23d272896f..66766195b0914b2e170e821b8ad22902f252e4dc 100644
 --- a/rattle/tests/programs/linux/empty_read/src/main.rt
