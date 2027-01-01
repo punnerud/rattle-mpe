@@ -198,10 +198,10 @@ index 000000000..3fadbf2f1
 +)
 diff --git a/rattle/tests/programs/linux/whole_length/src/main.rt b/rattle/tests/programs/linux/whole_length/src/main.rt
 new file mode 100644
-index 000000000..af87622a4
+index 000000000..570218e96
 --- /dev/null
 +++ b/rattle/tests/programs/linux/whole_length/src/main.rt
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,72 @@
 +// Copyright 2026 Rattle Foundation contributors
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -212,10 +212,14 @@ index 000000000..af87622a4
 +#![dialect(Rust)]
 +
 +use std::io::{self, Write};
-+use std::os::fd::AsRawFd;
++use std::os::fd::{AsRawFd, FromRawFd};
 +use std::os::linux;
 +use std::os::unix::net::{UnixDatagram, UnixStream};
 +use std::time::Duration;
++
++const UNIX: u32 = 1;
++
++const DATAGRAMS: u32 = 2;
 +
 +const PEEK: u32 = 2;
 +
@@ -232,7 +236,12 @@ index 000000000..af87622a4
 +
 +    let receiver = UnixDatagram::bind("r")?;
 +    receiver.set_read_timeout(Some(Duration::from_secs(2)))?;
-+    let sender = UnixDatagram::bind("s")?;
++    // The sender's path `s` is bound with its zero. Without it, Linux counts one all the same and Darwin doesn't.
++    let sender = linux::socket(UNIX, DATAGRAMS, 0);
++    assert!(sender >= 0);
++    let sender = sender as u32;
++    assert!(linux::bind(sender, Some(&[1, 0, b's', 0]), 4) == 0);
++    let sender = unsafe { UnixDatagram::from_raw_fd(sender as i32) };
 +    let socket = receiver.as_raw_fd() as u32;
 +
 +    let mut data = [0; 4];
