@@ -645,8 +645,8 @@ class Runner:
         t = self.targets[label]
         if variant.startswith("darwin"):
             t = t | {"darwin": True} | ADAPTED[label]
-        elif variant == "interpret-darwin" and set(ADAPTED.get(label, ())) == {"expected_text"}:
-            t = t | ADAPTED[label]  # The program prints its target's own names and numbers, interpreted or not.
+        elif variant == "interpret-darwin" and label in ADAPTED:
+            t = t | ADAPTED[label]  # It runs the Mac's std, so it states the Mac's facts, interpreted as built.
         reason = excluded(t, variant)
         if reason:
             return reason
@@ -665,8 +665,6 @@ class Runner:
                 return "pass", self.shell(t, work)
             if kind == "rattle_test":
                 return "pass", self.crate_tests(t, work)
-            if variant.startswith("interpret"):
-                return "pass", self.interpret(t, work)
             if "root_text" in t:
                 root = work / self.root(t).name
                 text = self.root(t).read_text()
@@ -675,6 +673,8 @@ class Runner:
                     text = text.replace(old, new)
                 root.write_text(text)
                 t["root"] = root
+            if variant.startswith("interpret"):
+                return "pass", self.interpret(t, work)
             exe = self.program(t, {"darwin": "baseline", "darwin-dev": "dev"}.get(variant, variant), work)
             detail = self.run_program(t, exe, work)
             if (work / "route").exists():
