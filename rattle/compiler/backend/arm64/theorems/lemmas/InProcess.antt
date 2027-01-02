@@ -8298,6 +8298,45 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
                     unfilled = λ a value _ held _. absurd (call_unheld it.call (at t last h) (path_scans it.call it.scans) a value
                         (held_call_word it over) held);
                   }
+          by_place (holds_list it owes_nothing) = by (dec_lt it.index 1025)
+            where
+              by : Dec (it.index < 1025) → CameIn memory walked.owed_then mid t j h hear
+              -- A word of the list or of a buffer: its pieces are the turns to come.
+              by (yes under) =
+                  let early : it.index < parts_of it.call = listed_early it under in
+                  let scans : scans_path it.call ≡ true = listed_scans it.call it.listed in
+                  let many : scan_words it.call ≡ 1025 = list_words it.call it.listed in
+                  let kept : ¬ (¬ (it.index < parts_of it.call)) = λ isnt. isnt early in
+                  stays (listing (record {
+                        n = last; from = omega only first_is; to = j_in;
+                        lists_at = (it, under, λ k a low under _. absurd (omega only (low, under, first_is)));
+                      }) owes_nothing)
+                    (says_late word_at t (at t last h) memory (by_part it.call it.index kept) (listed_part_word it under)
+                      (scan_silent it.call it.index kept scans (omega only (under, many))))
+              -- The call's own word, which has no piece: the request and the reply.
+              by (no late) =
+                  let ends : it.index ≡ 1025 = omega only (it.within, late) in
+                  let asked =
+                    lists_replies mid to_mid walked.moved.is_landed t (at t last h) it ends (answers_fit last omega) in
+                  record {
+                    next = asked.next;
+                    owed_then = put walked.owed_then t nothing_owed;
+                    adds = asked.adds;
+                    agrees = λ low same_bytes. asked.agrees memory low same_bytes
+                        ∙ says_move word_at t (at t last h) memory (by_call it.call) (listed_call_word it ends)
+                            (not_start_scans it.call (at t last h) (listed_scans it.call it.listed))
+                            (scan_heard it.call (list_last it.call it.listed));
+                    moved = walked_of asked.moved;
+                    is_within = resting (record {
+                      n = last; from = omega only first_is; to = j_in;
+                      rests = moving asked.moving (put_same walked.owed_then t nothing_owed);
+                    });
+                    owed_there = put_other walked.owed_then t nothing_owed;
+                    is_tabled = still_tabled host walked.is_tabled (quiet_move (walked_of asked.moved) (λ a wrong.
+                        absurd (false≢true (sym (ap (λ task. freeing task a) asked.moving.is_at) ∙ wrong))));
+                    moved_in = inl first_is;
+                    unfilled = λ a value _ held _. absurd (listed_unheld it a value held);
+                  }
           by_place (halfway it late owes_nothing) =
               stays (resting (record { n = last; from = omega only first_is; to = j_in; rests = moving it owes_nothing }))
                 (says_late word_at t (at t last h) memory it.kind it.is_call late)
@@ -10663,6 +10702,9 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
             after_word =
                 its_next t j it.n before it.from it.to word is_word given below
                 ∙ ap (λ op. (after op s (found_by t it.n given)).registers) (first_part_op taken.call taken.index early)
+                ∙ ap (λ (b : Bool). cond b (cond (eqb taken.index 0) (entry_registers s (found_by t it.n given)) (record s { pc = s.pc + 2 ^ 64 }))
+                      (part_after (scans_at taken.call taken.index) (segment_pair taken.call taken.index) (segment_register taken.call taken.index)
+                        (segment_index taken.call taken.index) s (found_by t it.n given))) (path_unlisted taken.call taken.scans)
                 ∙ ap (λ (scans : Bool). part_after scans (segment_pair taken.call taken.index) (segment_register taken.call taken.index)
                     (segment_index taken.call taken.index) s (found_by t it.n given))
                     (counts_here taken.call (path_scans taken.call taken.scans) taken.index counts)

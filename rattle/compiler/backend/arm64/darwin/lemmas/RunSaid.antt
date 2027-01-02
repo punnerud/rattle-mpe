@@ -15,7 +15,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, �
 from Rattle.arm64_order.specs.Lemmas.Calls use scan_words, segment_pair, segment_register, segment_index
 from Rattle.arm64_order.specs.Lemmas.ByShape use two_paths, second_register
 from Rattle.arm64_order.specs.Graph use Graph
-from Rattle.arm64_order.specs.Lemmas.Calls use Op, accesses_of, answers, call_access, with_empty, to_call, to_part, is_part, part_call, part_index, part_is, part_numbers, first_part_op, reads_part, scans_path, scans_at, part_after, sent_access, answered_is, call_base, call_numbered, call_op, kevent_writes, is_answered, macos, moved_count, moved_error, op_of, to_read, to_report, to_write
+from Rattle.arm64_order.specs.Lemmas.Calls use Op, accesses_of, answers, call_access, with_empty, to_call, to_part, is_part, part_call, part_index, part_is, part_numbers, first_part_op, reads_part, scans_path, scans_at, part_after, sent_access, answered_is, call_base, call_numbered, call_op, kevent_writes, is_answered, macos, moved_count, moved_error, op_of, to_read, to_report, to_write, entry_registers, lists_buffers
 from Rattle.arm64_order.specs.Lemmas.Dropped use IsStarted, Starts, nobody, one_more
 from Rattle.arm64_order.specs.Lemmas.Granting use opens, same_opens, gates
 from Rattle.arm64_order.specs.Lemmas.Kept use NextTouches, next_writes
@@ -27,7 +27,7 @@ from Rattle.arm64_order.specs.Lemmas.Stepped use
 from Rattle.arm64_order.specs.Lemmas.Threads use
     Allowed, Code, History, SameBelow, State, and_next, at_first, begins, gave_before, gave_below, gave_here, giving, gives_here, memory_after, or_else, run, slot_here, slot_there, step, then, writes_here
 from Rattle.arm64_theorems.specs.Lemmas.InProcess use
-    received_by, scan_parts, asks_early, asks_last, early_cases, called_of, path_sent, unscanned_part, call_filled, after_part, after_part_of, by_part, is_late, is_unheard, scan_cases, scan_silent, says_late, says_start, starts_move, no_part_moves, part_move, move_of_word, MoveKind, heard_for, asks_then_hears, by_call, by_read, by_report, by_write, received_of, result_for, result_of_transfer, heard_at, says_move, says_nothing, joined_nothing, joined_twice, move_of, move_transfer, move_word, said_at, said_before,
+    received_by, list_cases, scan_parts, asks_early, asks_last, early_cases, called_of, path_sent, unscanned_part, call_filled, after_part, after_part_of, by_part, is_late, is_unheard, scan_cases, scan_silent, says_late, says_start, starts_move, no_part_moves, part_move, move_of_word, MoveKind, heard_for, asks_then_hears, by_call, by_read, by_report, by_write, received_of, result_for, result_of_transfer, heard_at, says_move, says_nothing, joined_nothing, joined_twice, move_of, move_transfer, move_word, said_at, said_before,
     said_at_is, said_before_more, said_before_none, said_from, said_from_next, said_from_none, thread_says, turns_say, turns_say_more, turns_say_none
 from RattleDenotation.Platform use Event, replied, requested, map_refused, spawn_refused
 from RattleLanguage.Bytes use Range, in_range, range
@@ -1034,7 +1034,24 @@ next_of_uncounted : (word_at : (address : ℕ) → ℕ) (s : Registers) (c : Nam
     → op_of (word_at s.pc) ≡ some (reads_part c k) → (arm64 word_at).next s found ≡ record s { pc = s.pc + 2 ^ 64 }
 next_of_uncounted _ s c k found uncounted is =
     ap (λ (op : Option Op). (after_op op s found).registers) is
-    ∙ ap (λ (b : Bool). part_after b (segment_pair c k) (segment_register c k) (segment_index c k) s found) uncounted
+    ∙ by_test (lists_buffers c)
+        (λ listed.
+          -- The list's word counts, so a word of a list that doesn't count isn't the first.
+          let later : eqb k 0 ≡ false =
+            by_test (eqb k 0)
+              (λ first.
+                let zero_ : k ≡ 0 = grind only first in
+                let counts : scans_at c k ≡ true =
+                  ap (λ (i : ℕ). scans_at c i) zero_ ∙ list_cases (λ (c : NamedCall). scans_at c 0 ≡ true) refl refl c listed in
+                absurd (false≢true (sym uncounted ∙ counts)))
+              (λ isnt. isnt) in
+          ap (λ (b : Bool). cond b (cond (eqb k 0) (entry_registers s found) (record s { pc = s.pc + 2 ^ 64 }))
+                (part_after (scans_at c k) (segment_pair c k) (segment_register c k) (segment_index c k) s found)) listed
+          ∙ ap (λ (b : Bool). cond b (entry_registers s found) (record s { pc = s.pc + 2 ^ 64 })) later)
+        (λ unlisted.
+          ap (λ (b : Bool). cond b (cond (eqb k 0) (entry_registers s found) (record s { pc = s.pc + 2 ^ 64 }))
+                (part_after (scans_at c k) (segment_pair c k) (segment_register c k) (segment_index c k) s found)) unlisted
+          ∙ ap (λ (b : Bool). part_after b (segment_pair c k) (segment_register c k) (segment_index c k) s found) uncounted)
 
 next_of_part : (word_at : (address : ℕ) → ℕ) (s : Registers) (c : NamedCall) (k : ℕ) (found : ℕ → ℕ) → scans_path c ≡ false
     → op_of (word_at s.pc) ≡ some (reads_part c k) → (arm64 word_at).next s found ≡ record s { pc = s.pc + 2 ^ 64 }
