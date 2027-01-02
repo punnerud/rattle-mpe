@@ -497,16 +497,27 @@ and may give a descriptor or `ENOENT` (`openat_reads_the_path`, `openat_opens`, 
 
 **The calls with two paths** (`renameatx_np`, `renameat`, `linkat` and `symlinkat`) and **`sysconf`** are followed too, which
 leaves 8 of the 95 names: `utimensat`, `recvfrom`, `writev`, `readv`, `sendmsg`, `preadv`, `pwritev` and `recvmsg`. Each
-two-path call's stand-in reads both paths, one word for each byte, and the kernel holds both while it has the call. That
+two-path call's stand-in reads both paths, one word for each byte, and the kernel holds both while it has the call. The
+stand-in has 8195 words: for each path a word that sets a pair of counting registers and one for each of 4096 bytes (X116
+and X117 for the first, X118 and X119 for the second), then a word that loads the first path whole, where the request and
+the reply are said, and the call's own, which loads the second whole. A word has at most one access, so the two can't be
+loaded by one. So **a run that is cut between these two words has the reply on the trace already**, with a request whose
+second path no word has loaded whole yet. Both paths are held from their first word to the call's own. The scan lemmas are
+stated once for a path's segment of words (`segment_pair`, `segment_register`, `segment_index` in `order/lemmas/Calls.antt`)
+and the calls with one path go through the same ones. Both paths may be one buffer: the example in
+`darwin/lemmas/Behaved.antt` renames "/dev/null" to itself, reads it twice, fills nothing, and may succeed or give `ENOENT`
+(`renameat_reads_both_paths`, `renameat_succeeds`, `renameat_finds_no_file`); it is of `renameat` alone. That
 macOS reads of the program's memory nothing but the two paths, each up to its first zero, and writes nothing, is assumed (item
-30 of `darwin/README.md`) and wasn't tried on a Mac. That the five have addresses of their own in libSystem is item 31.
+30 of `darwin/README.md`, which says what was tried on a Mac). That the five have addresses of their own in libSystem is item 31.
 
-**What the theorem about a safe program no longer says at a word of a path.** Two of its statements about a step at a
-word of a call with more than one, `rest_is` and `finished_silent` (`InSource`, `darwin/lemmas/Sourced.antt`), ask that
-the word isn't one of a path (`scans_path (part_call word) ≡ false`). Of a step at one of these calls' words it is then not
-said that the bytes of a later buffer are what the next step loads, nor, where the step asks for nothing, that its call
-sends nothing. `openat` is neither `write` nor `read`, so what the theorem says is on the trace is as before. Whoever
-applies the statements supplies the premise; it holds at every step of a program that opens no file.
+**What the theorem about a safe program doesn't say at a word of a path.** Two of its statements about a step at a word of
+a call with more than one, `rest_is` and `finished_silent` (`InSource`, `darwin/lemmas/Sourced.antt`), ask something of
+the word. `finished_silent` asks that it isn't one of a path (`scans_path (part_call word) ≡ false`). `rest_is` asks
+`loads_later`: that it isn't a word that counts a path, which holds of the word that loads the first of two paths whole,
+where `rest_is` says that the second path's bytes are what the call's own word loads. Of a step at one of the other words
+of a path it is then not said that the bytes of a later buffer are what the next step loads, nor, where the step asks for
+nothing, that its call sends nothing. None of these calls is `write` or `read`, so what the theorem says is on the trace
+is as before. Whoever applies the statements supplies the premise; it holds at every step of a program that reads no path.
 
 **What is left out, and of which theorem.** A call of 0 bytes whose pointer is neither null nor 1, the address of an empty
 slice: `getentropy`, `pread` and `pwrite`. (An empty Rust slice is followed, and for `getentropy` `NULL` too.) Their rows lend no
@@ -543,7 +554,8 @@ the build:
   The fifteen calls by name were asked by `dlsym` on 28 December, on macOS 26.7.2 (M3) and 26.7.1 (M1): none shares its
   address with a name that the proofs ask about. `getsockname`, `getpeername` and `accept` were asked on 30 December, on
   macOS 26 on the M3 and the M1, with every name that the proofs ask about: none shares its address. (`accept` has the
-  address of `__accept`, which isn't asked about. `__openat`, `mkdirat`, `unlinkat`, `fchmodat`, `fchownat`, `chdir` and `fstatat` were asked on 30 December on the M3 alone.) (The six from `setsockopt` to `connect`, and `fstat`, `pipe`, `socketpair`, `proc_pidpath` and `fcopyfile`, were asked on 29
+  address of `__accept`, which isn't asked about. `__openat`, `mkdirat`, `unlinkat`, `fchmodat`, `fchownat`, `chdir` and `fstatat` were asked on 30 December on the M3 alone. `renameatx_np`, `renameat`, `linkat` and `symlinkat` were asked on 31
+  December, with every name, on the M3 and the M1: none shares its address.) (The six from `setsockopt` to `connect`, and `fstat`, `pipe`, `socketpair`, `proc_pidpath` and `fcopyfile`, were asked on 29
   December, on macOS 26 on the M3 alone.) `getentropy`, `clock_gettime`, `pread` and `pwrite` were asked on 29 December, on macOS 26.7.2 (M3) and
   26.7.1 (M1), with the same answer. (`close$NOCANCEL` and `fsync$NOCANCEL` have addresses in common with
   `__close_nocancel` and `__fsync_nocancel`, which aren't asked about.) **macOS 13 and 14 haven't been tried.** The script passed on macOS 15.8.3, on GitHub's `macos-15` runner (job `hardware` of run 53148061201, commit 555d1fc3c): 87 of 87 names found, none of the 64 guarded names sharing its address. The last five of the list are item 31 of `darwin/README.md`. A library put in front of

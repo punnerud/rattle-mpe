@@ -745,7 +745,7 @@ def refused_in(said): return set(re.findall(r"--> \S*arm64/(?:decoding|processor
 # About several threads: what `arm64_theorems` says of accesses, pages and turns. Each names the module that has to refuse it.
 WRONG_RACES = [
     # Several accesses in one instruction.
-    ("a `pwrite`'s bytes aren't on the trace", [('++ call_filled (sends_of c s)); unshown = 0;', '); unshown = 0;')], "InProcess"),
+    ("a `pwrite`'s bytes aren't on the trace", [('++ call_filled (sends_of c s)));', '));')], "InProcess"),
     ("between the two words of a `sendto` the kernel holds the first buffer only", [
         ("move_transfer (by_part c _ _) s = called_of c s",
          "move_transfer (by_part c _ _) s = record (called_of c s) { sent = call_filled (part_of c 0 s) }")], "InProcess"),
@@ -1780,8 +1780,9 @@ WRONG_MACOS = [
         ('fills_of c_getsockname s = some (s.x 2, 4)',
          'fills_of c_getsockname s = some (s.x 1, 4)')], "InProcess"),
     ('call by name: the answers of the two stores are exchanged', 'theorems/lemmas/InProcess.antt', [
-        ('received_in s (one ∷ two ∷ []) = [ part_in s one, kept_in s two ]',
-         'received_in s (one ∷ two ∷ []) = [ kept_in s one, part_in s two ]')], "InProcess"),
+        ('received_for c s = received_before c s (suc (stored_parts c)) ++ map (kept_in s) (call_filled (fills_of c s))',
+         'received_for c s = map (kept_in s) (call_filled (fills_of c s)) ++ received_before c s (suc (stored_parts c))')],
+     "InProcess"),
     ('call by name: an option of `getsockopt` has another number', 'order/lemmas/ByShape.antt', [
         ('go_option go_rcvtimeo = 4102', 'go_option go_rcvtimeo = 4101')], "CalledByRow"),
     ('call by name: the array of `poll` has entries of another size', 'order/lemmas/ByShape.antt', [

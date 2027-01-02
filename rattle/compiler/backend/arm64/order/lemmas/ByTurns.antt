@@ -239,7 +239,7 @@ loads_keep (some k) s bytes a loads_ none_ = kept k (reads_only k (accesses_of k
       where
         by_store : (stored : Option (ℕ × ℕ)) → part_stored c part s ≡ stored
             → (carries_out (reads_part c part) (record { registers = s; bytes = bytes })).bytes a ≡ bytes a
-        by_store none is = ap (λ (o : Option (ℕ × ℕ)). part_bytes o s bytes a) is
+        by_store none is = ap (λ (o : Option (ℕ × ℕ)). part_bytes o s part bytes a) is
         by_store (some _) is =
             let accessed : accesses_of (reads_part c part) s ≡ call_access (part_stored c part s) (part_of c part s) = refl in
             let stores_ : ReadsAcc (call_access (part_stored c part s) (part_of c part s)) =

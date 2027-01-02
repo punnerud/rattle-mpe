@@ -306,7 +306,7 @@ mod _ (more : More) (abi : Abi (wider more)) (host : Host (processor_of (wider m
         has_zeros = λ _ _ never. absurd (false≢true never);
       };
       copied = λ t _ _ k _ under _ _ _. absurd (omega only (under));
-      stored = λ t _ _ a _ filled _ _ _. absurd (false≢true (sym (unfilled_at_start entered t a) ∙ filled));
+      stored = λ t _ _ a _ filled _ _. absurd (false≢true (sym (unfilled_at_start entered t a) ∙ filled));
     };
     first_there = inl here;
     unfilled = unfilled_at_start entered;

@@ -803,8 +803,15 @@ following.
     nothing. The same is assumed of `symlinkat` with its paths at X0 (what the link is to say) and X2. The two are only
     read, so they may overlap or be one buffer. What is said above of one path is meant of both: each is read in the model
     up to its zero, or 4096 bytes, and both are held until the call returns (`two_paths_word`,
-    `../order/lemmas/ByShape.antt`). No order is assumed, between the two paths either. The trial on a Mac and the reading of
-    Apple's source above weren't done for these four.
+    `../order/lemmas/ByShape.antt`). The stand-in reads the first path and then the second, one word for each byte, so 8195
+    words. No order of the accesses is assumed, between the two paths either, and **a real kernel may read either path once
+    or more, at any time before the call returns**: the call holds both until then. The trial on a Mac and the reading of
+    Apple's source above are of one path; for these four they are these. Where Apple's published kernel does this:
+    `bsd/vfs/vfs_syscalls.c` (`renameat_internal` and `linkat_internal` look both paths up by `namei`, as above;
+    `symlinkat_internal` copies its first string with `copyinstr`, of at most 1024 bytes, and looks the second up), read on
+    31 December and not run. Tried on 31 December on the M3 Pro (macOS 26.7.2) and the M1 (26.7.1): for each of the four,
+    with the first or the second path in a page that may not be read, or running into one, the call gives -1 and `EFAULT`,
+    and with no zero -1 and `ENAMETOOLONG`, and the program's memory is as it was.
 
 31. **`renameatx_np`, `renameat`, `linkat`, `symlinkat` and `sysconf` have addresses of their own** in libSystem, apart from
     those of the other functions that the proofs ask about. It is a part of `GuardedAlone` (`specs/Spoken.antt`), as it is
