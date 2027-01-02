@@ -508,7 +508,7 @@ and the calls with one path go through the same ones. Both paths may be one buff
 `darwin/lemmas/Behaved.antt` renames "/dev/null" to itself, reads it twice, fills nothing, and may succeed or give `ENOENT`
 (`renameat_reads_both_paths`, `renameat_succeeds`, `renameat_finds_no_file`); it is of `renameat` alone. That
 macOS reads of the program's memory nothing but the two paths, each up to its first zero, and writes nothing, is assumed (item
-30 of `darwin/README.md`, which says what was tried on a Mac). That the five have addresses of their own in libSystem is item 31.
+30 of `darwin/README.md`) and wasn't tried on a Mac. That the five have addresses of their own in libSystem is item 31.
 
 **What the theorem about a safe program doesn't say at a word of a path.** Two of its statements about a step at a word of
 a call with more than one, `rest_is` and `finished_silent` (`InSource`, `darwin/lemmas/Sourced.antt`), ask something of

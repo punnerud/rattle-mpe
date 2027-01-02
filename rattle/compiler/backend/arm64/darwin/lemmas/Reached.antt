@@ -12,7 +12,7 @@
 -- had for a kernel that answers a wrong call with something no sound thread gets (`strict_is_sound`).
 
 from Arm64.Decode use Instr
-from Rattle.arm64_theorems.specs.Lemmas.InProcess use IsBounded, IsLowPath, WithLow, called_of, path_from, reports_of, scan_cases, second_from, with_path
+from Rattle.arm64_theorems.specs.Lemmas.InProcess use IsBounded, IsLowPath, WithLow, called_of, path_from, reports_of, scan_cases, second_from, with_path, is_path
 from RattleThreads.Kernel use in_ranges
 from RattleLanguage.Bytes use in_range
 from RattleThreads.Runs use is_pinned
@@ -394,7 +394,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
   low_too true low it = (it, low refl)
 
   -- What a call that reads a path sends: it, and the second where there are two.
-  paths_sent : (c : NamedCall) → scans_path c ≡ true → (w : Registers) → (asked_by c w).sent
+  paths_sent : (c : NamedCall) → is_path c ≡ true → (w : Registers) → (asked_by c w).sent
       ≡ (range (w.x (path_register c) % 2 ^ 64) (w.x 116 % 2 ^ 64)
           ∷ cond (two_paths c) [ range (w.x (second_register c) % 2 ^ 64) (w.x 118 % 2 ^ 64) ] [])
   paths_sent c scans w =
@@ -404,7 +404,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
         refl refl refl refl refl refl refl refl refl refl refl refl c scans
 
   -- A byte of the path that a call's words read is among what the call sends.
-  path_is_held : (c : NamedCall) → scans_path c ≡ true → (bytes : ℕ → ℕ) (w : Registers) (i : ℕ)
+  path_is_held : (c : NamedCall) → is_path c ≡ true → (bytes : ℕ → ℕ) (w : Registers) (i : ℕ)
       → i < path_length (path_from c bytes w) → path_length (path_from c bytes w) ≤ 4096
       → in_ranges (asked_at c bytes w).sent (w.x (path_register c) % 2 ^ 64 + i) ≡ true
   path_is_held c scans bytes w i there small =
@@ -425,7 +425,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
       let here : in_ranges (range start (filled.x 116 % 2 ^ 64) ∷ rest) (start + i) ≡ true = grind_qf only (inside) in
       ap (λ (parts : List Range). in_ranges parts (start + i)) sends ∙ here
 
-  second_is_held : (c : NamedCall) → scans_path c ≡ true → two_paths c ≡ true → (bytes : ℕ → ℕ) (w : Registers) (i : ℕ)
+  second_is_held : (c : NamedCall) → is_path c ≡ true → two_paths c ≡ true → (bytes : ℕ → ℕ) (w : Registers) (i : ℕ)
       → i < path_length (second_from c bytes w) → path_length (second_from c bytes w) ≤ 4096
       → in_ranges (asked_at c bytes w).sent (w.x (second_register c) % 2 ^ 64 + i) ≡ true
   second_is_held c scans two bytes w i there small =
@@ -573,7 +573,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
       let length : ℕ = path_length (path_from c seen asker) in
       let some_ : 0 < length = (length_is_path (path_from c seen asker)).some_ in
       let short : length ≤ 4096 = (length_is_path (path_from c seen asker)).within in
-      let ends_low : scans_path c ≡ true → asker.x (path_register c) % 2 ^ 64 + length ≤ 2 ^ 47 =
+      let ends_low : is_path c ≡ true → asker.x (path_register c) % 2 ^ 64 + length ≤ 2 ^ 47 =
         λ scans.
           let last : ℕ = asker.x (path_register c) % 2 ^ 64 + (length - 1) in
           let here : in_ranges it.sent last ≡ true =
@@ -591,7 +591,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
           omega only (low, some_)
       in
       let alike_length : (bytes : ℕ → ℕ) → ((a : ℕ) → in_ranges it.sent a ≡ true → bytes a ≡ seen a)
-            → scans_path c ≡ true → path_length (path_from c bytes asker) ≡ length =
+            → is_path c ≡ true → path_length (path_from c bytes asker) ≡ length =
         λ bytes alike scans.
           same_length (path_from c seen asker) (path_from c bytes asker) λ i there_.
             let at : ℕ = asker.x (path_register c) % 2 ^ 64 + i in
@@ -604,7 +604,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
       let length_two : ℕ = path_length (second_from c seen asker) in
       let some_two : 0 < length_two = (length_is_path (second_from c seen asker)).some_ in
       let short_two : length_two ≤ 4096 = (length_is_path (second_from c seen asker)).within in
-      let ends_low_two : scans_path c ≡ true → two_paths c ≡ true → asker.x (second_register c) % 2 ^ 64 + length_two ≤ 2 ^ 47 =
+      let ends_low_two : is_path c ≡ true → two_paths c ≡ true → asker.x (second_register c) % 2 ^ 64 + length_two ≤ 2 ^ 47 =
         λ scans two.
           let last : ℕ = asker.x (second_register c) % 2 ^ 64 + (length_two - 1) in
           let here : in_ranges it.sent last ≡ true =
@@ -622,7 +622,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
           omega only (low, some_two)
       in
       let alike_two : (bytes : ℕ → ℕ) → ((a : ℕ) → in_ranges it.sent a ≡ true → bytes a ≡ seen a)
-            → scans_path c ≡ true → two_paths c ≡ true → path_length (second_from c bytes asker) ≡ length_two =
+            → is_path c ≡ true → two_paths c ≡ true → path_length (second_from c bytes asker) ≡ length_two =
         λ bytes alike scans two.
           same_length (second_from c seen asker) (second_from c bytes asker) λ i there_.
             let at : ℕ = asker.x (second_register c) % 2 ^ 64 + i in
@@ -659,7 +659,7 @@ mod _ (address_of : Name → ℕ) (may_call : Name → (sp : ℕ) → Bool) (qui
           ∙ sym (call.finds seen) ∙ found_seen in
       let same : it ≡ called_of c (with_path c (seen_by now.memory t) s) =
         same_at ∙ ap (λ (memory : ℕ → ℕ). asked_at c memory s) seen_same in
-      let lows : scans_path c ≡ true → (path_register c < 4) × (second_register c < 4) =
+      let lows : is_path c ≡ true → (path_register c < 4) × (second_register c < 4) =
         λ scans. scan_cases (λ (c : NamedCall). (path_register c < 4) × (second_register c < 4))
           (omega, omega) (omega, omega) (omega, omega) (omega, omega) (omega, omega) (omega, omega) (omega, omega) (omega, omega) (omega, omega) (omega, omega) (omega, omega) (omega, omega) c scans in
       let moved : (register : ℕ) → register < 4 → (size : ℕ)
