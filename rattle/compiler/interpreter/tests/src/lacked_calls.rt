@@ -34,3 +34,19 @@ fn any_other_call_faults() {
     assert_eq!(outcome_of("fork"), [faulted]);
     assert_eq!(outcome_of("read"), [faulted]);
 }
+
+#[test]
+#[unconfined]
+fn only_macos_exit_ends_the_program() {
+    let mut f = Code::new("main", U64);
+    f.system_call("exit", &[long(3)]);
+    f.returns(long(0));
+    let program = link(vec![f]);
+
+    let mut options = Options::new();
+    let faulted = Outcome::Faulted(Fault::InvalidSystemCall);
+    assert_eq!(outcomes(&program, options, 1), [faulted]);
+    options = Options::new();
+    options.has_macos_calls = true;
+    assert_eq!(outcomes(&program, options, 1), [Outcome::Exited(3)]);
+}

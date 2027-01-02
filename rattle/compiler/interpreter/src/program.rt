@@ -54,6 +54,10 @@ impl Program {
         self.functions.insert(id, NamedFunction { name, function });
     }
 
+    pub fn has_function(&self, id: ItemId) -> bool {
+        self.functions.contains_key(&id)
+    }
+
     /// Adds a type, an impl, a thread local or a static. A static goes by the id inside it.
     pub fn add_declaration(&mut self, id: ItemId, declaration: PackedDeclaration) {
         match static_id(&declaration) {

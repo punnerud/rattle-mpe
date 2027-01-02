@@ -69,6 +69,7 @@ pub fn run(arguments: &Arguments<'_>) -> Result<(), String> {
     let mut options = Options::new();
     options.has_inputs = true;
     options.system_calls = runtime::system_call_names();
+    options.has_macos_calls = program.has_function(crate::foreign::macos_call());
     options.limits = arguments.effort();
     options.seed = arguments.seed.unwrap_or(0);
     let run = program.run(main, &[], &options);

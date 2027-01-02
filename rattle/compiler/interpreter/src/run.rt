@@ -21,6 +21,9 @@ pub struct Options {
     pub has_inputs: bool,
     /// The system calls that a program may make. One that isn't simulated ends the run, but is no fault.
     pub system_calls: Vec<String>,
+    /// Whether the program's system calls are named as macOS names them, as its std there does. Then a
+    /// clock goes by Darwin's number, and `exit` ends the program.
+    pub has_macos_calls: bool,
     /// Whether reads and writes may be short or interrupted, and maps and spawns refused.
     pub is_unreliable: bool,
     /// Whether each new NaN is the usual one, as in a constant, instead of any.
@@ -40,6 +43,7 @@ impl Options {
             stdin: Vec::new(),
             has_inputs: false,
             system_calls: Vec::new(),
+            has_macos_calls: false,
             is_unreliable: false,
             has_one_nan: false,
             cell_type: None,

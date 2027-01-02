@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! Time, which the semantics doesn't have: Linux's `clock_gettime` and `nanosleep`, and when a
+//! Time, which the semantics doesn't have: `clock_gettime` and `nanosleep`, and when a
 //! sleeper's time is up. It passes with the steps, and skips ahead when every thread is asleep.
 
 use crate::language::bytes::{number_bytes, read_number};
@@ -22,8 +22,15 @@ const CLOCK_REALTIME: u64 = 0;
 
 const CLOCK_REALTIME_COARSE: u64 = 5;
 
-/// A program may not name a later one.
+/// Of Linux's clocks, a program may not name a later one.
 const LAST_CLOCK: u64 = 7;
+
+/// Darwin's clocks, by number: `CLOCK_REALTIME` (0, as Linux's, and its only one that tells the date),
+/// `CLOCK_MONOTONIC_RAW` (4) and `_APPROX` (5), `CLOCK_MONOTONIC` (6), `CLOCK_UPTIME_RAW` (8), which
+/// std's `Instant` reads, and `_APPROX` (9), and the process's and the thread's CPU time (12 and 16).
+fn is_darwin_clock(clock: u64) -> bool {
+    matches!(clock, 0 | 4 | 5 | 6 | 8 | 9 | 12 | 16)
+}
 
 /// Of a `timespec`, which has the seconds and then the nanoseconds.
 const TIME_SIZE: u64 = 16;
@@ -45,15 +52,18 @@ impl World {
     }
 
     pub(crate) fn read_clock(&mut self, clock: u64, buffer: Pointer) -> Result<Integer, Fault> {
-        require(
-            !self.is_computing && clock <= LAST_CLOCK,
-            Fault::InvalidSystemCall,
-        )?;
+        let is_clock = if self.has_macos_calls {
+            is_darwin_clock(clock)
+        } else {
+            clock <= LAST_CLOCK
+        };
+        require(!self.is_computing && is_clock, Fault::InvalidSystemCall)?;
         self.count_as_written(buffer, TIME_SIZE)?;
 
         self.pass_steps(1);
         let mut seconds = self.now / NANOSECONDS_PER_SECOND;
-        if clock == CLOCK_REALTIME || clock == CLOCK_REALTIME_COARSE {
+        let is_coarse_date = !self.has_macos_calls && clock == CLOCK_REALTIME_COARSE;
+        if clock == CLOCK_REALTIME || is_coarse_date {
             seconds += START_DATE;
         }
         let rest = self.now % NANOSECONDS_PER_SECOND;

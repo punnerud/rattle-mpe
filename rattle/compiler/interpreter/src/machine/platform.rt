@@ -143,6 +143,10 @@ impl World {
                 Ok(self.sleep(asked.as_pointer()?, left.as_pointer()?)?)
             }
             (b"exit_group", [status]) => Err(Outcome::Exited((as_natural(status)? % 256) as u8)),
+            // macOS's ends the process, where Linux's `exit` ends only a thread.
+            (b"exit", [status]) if self.has_macos_calls => {
+                Err(Outcome::Exited((as_natural(status)? % 256) as u8))
+            }
             (b"read" | b"write" | b"clock_gettime" | b"nanosleep" | b"exit_group", _) => {
                 Err(Outcome::Faulted(Fault::InvalidSystemCall))
             }

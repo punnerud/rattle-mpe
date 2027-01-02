@@ -4,7 +4,7 @@
 //! Reading the clock, sleeping and timing out.
 
 use crate::build::*;
-use interpreter::{Options, Outcome, Program};
+use interpreter::{Fault, Options, Outcome, Program};
 use mir::{Intrinsic, Operand, Ty};
 
 const EINTR: u128 = (1 << 64) - 4;
@@ -90,6 +90,37 @@ fn answer_to_sleep(nanoseconds: u64) -> Program {
 fn a_time_has_less_than_a_second_of_nanoseconds() {
     gives(&answer_to_sleep(999_999_999), 0);
     gives(&answer_to_sleep(1_000_000_000), EINVAL);
+}
+
+fn seconds_of(clock: u64) -> Program {
+    let mut f = Code::new("main", U64);
+    let read = time(&mut f, 0, 0);
+    f.system_call("clock_gettime", &[constant(U32, clock), read]);
+    let seconds = f.load(read, U64);
+    f.returns(seconds);
+    link(vec![f])
+}
+
+#[unconfined]
+fn reads(has_macos_calls: bool, clock: u64, expected: Outcome) {
+    let mut options = Options::new();
+    options.has_macos_calls = has_macos_calls;
+    assert_eq!(outcomes(&seconds_of(clock), options, 1), [expected]);
+}
+
+#[test]
+#[unconfined]
+fn a_clock_goes_by_its_systems_number() {
+    const DATE: u128 = 1 << 30;
+    let faulted = Outcome::Faulted(Fault::InvalidSystemCall);
+    reads(false, 0, Outcome::Returned(DATE));
+    reads(false, 5, Outcome::Returned(DATE));
+    reads(false, 8, faulted);
+    reads(true, 0, Outcome::Returned(DATE));
+    reads(true, 5, Outcome::Returned(0));
+    reads(true, 8, Outcome::Returned(0));
+    reads(true, 1, faulted);
+    reads(true, 7, faulted);
 }
 
 #[test]
