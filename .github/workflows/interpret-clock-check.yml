@@ -180,6 +180,7 @@ jobs:
           out, crate, kind = sys.argv[1], os.environ["CRATE"], os.environ["KIND"]
           prove = ci.load(out)
           result = ci.Result("x86-long-1", out)
+          result.keeps = None  # no store of earlier steps: all is proved here
           proof = ci.for_x86(prove, kind)
           ci.lay_out_x86(prove, prove.OUT + "/tree")
           assert crate in prove.THEOREMS, f"{crate} has no theorem among those of {kind}"
