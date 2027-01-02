@@ -797,7 +797,7 @@ relocations-may_follow-in_bounds-relocations-2 known = omega only (known.require
 pub relocations-may_follow-returns-then-offset-end-clause-follows :
     goal.relocations-may_follow-returns-then-offset-end-clause-follows-goal
 relocations-may_follow-returns-then-offset-end-clause-follows known = λ _ default.
-    let found = get_elem?-eq-get_or known.args.relocations.now known.args.at default known.requires.inside in
+    let found = get_elem?-eq-get_or known.args.relocations.now default known.requires.inside in
     let here : get_or known.args.relocations.now known.args.at default ≡ known.element-relocations.value =
       grind_qf only (found, known.element-relocations.is) in
     inl (grind (known.if-offset-end.is, known.offset.ensures.value, here))
@@ -809,7 +809,7 @@ relocations-may_follow-returns-then-at-eq0-clause-follows known = λ yes. absurd
 pub relocations-may_follow-returns-clause-follows : goal.relocations-may_follow-returns-clause-follows-goal
 relocations-may_follow-returns-clause-follows known = λ yes default.
     let all = known.args.relocations.now in
-    let found = get_elem?-eq-get_or all known.args.at default known.requires.inside in
+    let found = get_elem?-eq-get_or all default known.requires.inside in
     let here : get_or all known.args.at default ≡ known.element-relocations.value =
       grind_qf only (found, known.element-relocations.is) in
     let earlier : known.args.at - 1 < length all = omega only (known.requires.inside) in
@@ -820,13 +820,13 @@ relocations-may_follow-returns-clause-follows known = λ yes default.
       rw (sym before, sym here) at known.completes.ensures.pair yes)
 
 pub relocations-are_apart-cast-end : goal.relocations-are_apart-cast-end-goal
-relocations-are_apart-cast-end known = omega only (known.offset-2.range)
+relocations-are_apart-cast-end known = omega only (known.offset.range)
 
 pub relocations-are_apart-cast-end-2 : goal.relocations-are_apart-cast-end-2-goal
 relocations-are_apart-cast-end-2 known = omega only (known.bytes_taken.range)
 
 pub relocations-are_apart-overflow_add-end : goal.relocations-are_apart-overflow_add-end-goal
-relocations-are_apart-overflow_add-end known = omega only (known.offset-2.range, known.bytes_taken.range)
+relocations-are_apart-overflow_add-end known = omega only (known.offset.range, known.bytes_taken.range)
 
 abbrev is_high : Field → ℕ
 is_high Field.WordHigh = 1
@@ -850,7 +850,7 @@ relocations-are_apart-loop-at-preserved known =
       grind_qf only (inside, known.len.ensures.value, known.len.range, known.target-width, known.wide_words.address_space) in
     let may = known.may_follow.ensures.follows known.if-not-may_follow.is in
     let new_end : known.end.result ≡ element.offset + reach element.field =
-      grind_qf only (known.end.is, known.offset-2.ensures.value, known.bytes_taken.ensures.value, known.field.ensures.value) in
+      grind_qf only (known.end.is, known.offset.ensures.value, known.bytes_taken.ensures.value, known.field.ensures.value) in
     -- The one at `at` starts after all that are checked, or completes the last of them.
     let last : (default : Relocation Symbol) → end ≤ element.offset
           ⊎ ((0 < at) × IsPair (get_or all (at - 1) default) element) = λ default.
