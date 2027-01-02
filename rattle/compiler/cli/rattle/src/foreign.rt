@@ -40,6 +40,13 @@ pub fn check_ids(unit: &Unit, foreign: &[Name]) -> Result<(), String> {
 /// macOS, so a program for another target gets none of them.
 const INTERPRETED: [&str; 6] = ["read", "write", "_exit", "clock_gettime", "nanosleep", "__error"];
 
+/// A function that only macOS's std has, and not one that is built with Linux's calls: a program that has it names its
+/// system calls as macOS does.
+#[never_panics]
+pub fn macos_call() -> ItemId {
+    ItemId::root("std").child("os").child("macos").child("clock_gettime")
+}
+
 /// The libSystem function that the interpreter runs this one in place of, if any.
 #[never_panics]
 pub fn interpreted(id: ItemId) -> Option<&'static str> {

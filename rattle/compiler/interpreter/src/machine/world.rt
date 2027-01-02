@@ -67,6 +67,7 @@ pub(crate) struct World {
     thread_locals: Vec<OwnCopy>,
     is_unreliable: bool,
     pub(crate) system_calls: Vec<String>,
+    pub(crate) has_macos_calls: bool,
 }
 
 impl World {
@@ -88,6 +89,7 @@ impl World {
             thread_locals: Vec::new(),
             is_unreliable: options.is_unreliable,
             system_calls: options.system_calls.clone(),
+            has_macos_calls: options.has_macos_calls,
         }
     }
 
