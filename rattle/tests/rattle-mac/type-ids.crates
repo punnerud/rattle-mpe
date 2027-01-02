@@ -1,2 +1,2 @@
 # The ids of types, whose generic code has recipes with distances to others
-type-ids type-ids/main.rs std
+type_ids type-ids/main.rs std
